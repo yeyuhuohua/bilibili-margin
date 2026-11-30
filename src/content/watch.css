@@ -26,6 +26,7 @@ html.margin-skin {
   --m-sans: var(--margin-sans, "Geist", "Margin Sans SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", "Sinhala MN", "Nirmala UI", "Noto Sans Sinhala", system-ui, sans-serif);
   --m-radius: calc(16px * var(--margin-rk, 1));
   --m-player-radius: calc(16px * var(--margin-player-rk, var(--margin-rk, 1)));
+  --m-wcard-player-radius: calc(20px * var(--margin-player-rk, var(--margin-rk, 1)));
 
   --bg1: #ffffff; --bg2: #f5f4f1; --bg3: #efeeea; --bg1_float: #ffffff; --bg2_float: #f1f0ec;
   --bg1_rgb: 255, 255, 255;
@@ -42,6 +43,7 @@ html.margin-skin {
 }
 html.margin-skin[data-margin-theme="dark"] {
   --m-canvas: #111112; --m-surface: #1a1a1c; --m-ink: #ededee; --m-muted: #b0b1b6; --m-faint: #8a8b90;
+  --margin-duel-ink: var(--m-ink);
   --m-line: rgb(255 255 255 / .08); --m-chip: rgb(255 255 255 / .06);
 
   --bg1: #1a1a1c; --bg2: #111112; --bg3: #232326; --bg1_float: #1f1f22; --bg2_float: #2a2a2d;
@@ -57,14 +59,18 @@ html.margin-skin[data-margin-theme="dark"] {
 }
 html.margin-skin body { background: var(--m-canvas) !important; color: var(--m-ink); }
 
-/* 顶栏：原生顶栏隐藏，换成 MARGIN 顶栏（#margin-watch-top，Shadow DOM） */
+/* 顶栏：原生顶栏隐藏，换成 MARGIN 顶栏（#margin-watch-top，Shadow DOM）。
+   顶栏本身透明，只有搜索框和快捷入口是玻璃；整条放行点击（见 06-watch.css 的 .app.wt），两侧空白不遮下面滚过的内容 */
 html.margin-skin #biliMainHeader,
 html.margin-skin .bili-header.fixed-header { display: none !important; }
-#margin-watch-top { position: fixed; top: 0; left: 0; right: 0; z-index: 10000; height: 72px; }
+#margin-watch-top { position: fixed; top: 0; left: 0; right: 0; z-index: 10000; height: 72px; pointer-events: none; }
+html.margin-header-static #margin-watch-top { position: absolute !important; top: 0; left: 0; right: 0; }
 /* 原生评论图片详情的 bili-popup 默认层级低于顶栏。 */
 html.margin-skin bili-popup { z-index: 10001 !important; }
 #margin-watch-top[hidden] { display: none !important; }
 html.margin-watch .video-container-v1, html.margin-watch .playlist-container { padding-top: 96px !important; }
+/* 「看评论」、#comment 锚点等滚动落点同样让出顶栏（72px + 24px 间距），否则评论标题和输入框会压在顶栏底下；网页全屏或顶栏自动收起后不再让位 */
+html.margin-watch:not(.margin-webscreen):not(.margin-watch-header-hidden):not(.margin-header-static) { scroll-padding-top: 96px; }
 html.margin-watch .follow-btn-inner { background:var(--margin-primary,var(--m-ink))!important;color:var(--margin-primary-fg,var(--m-canvas))!important; }
 
 /* 广告与推广：统一由 global.css 的 html.margin-ads-hide 控制（v0.47） */
@@ -87,7 +93,10 @@ html.margin-watch .video-info-detail svg, html.margin-watch .video-info-detail .
 html.margin-watch #playerWrap { border-radius: var(--m-player-radius); background: transparent !important; }
 /* 播放器后面的黑色占位层：圆角外露出来就是「黑边」 */
 html.margin-watch #bilibili-player-placeholder, html.margin-watch #bilibili-player-placeholder-top,
-html.margin-watch #bilibili-player-placeholder-bottom { background: transparent !important; border-radius: var(--m-player-radius); }
+html.margin-watch #bilibili-player-placeholder-bottom { border-radius: var(--m-player-radius); }
+html.margin-watch #bilibili-player-placeholder, html.margin-watch #bilibili-player-placeholder * {
+  background: transparent !important; box-shadow: none !important;
+}
 html.margin-watch #app.app-v1, html.margin-watch #app { background: transparent !important; }
 /* 原生加载阶段尚未写入 data-screen，先沿用普通模式的圆角。 */
 html.margin-watch .bpx-player-container:not([data-screen]),
@@ -96,13 +105,24 @@ html.margin-watch .bpx-player-container[data-screen="wide"] {
   border-radius: var(--m-player-radius) !important; background: transparent !important;
   box-shadow: var(--sh-md) !important;
 }
-/* 视频层是合成层，单靠父级 overflow:hidden + 圆角在 Chromium 里裁不干净，四角会漏出黑底；
-   直接在视频区域上用 mask 裁圆角 */
+/* 视频区使用圆角裁剪，避免视频帧经过合成遮罩。 */
 html.margin-watch .bpx-player-container:not([data-screen]) .bpx-player-video-area,
 html.margin-watch .bpx-player-container[data-screen="normal"] .bpx-player-video-area,
 html.margin-watch .bpx-player-container[data-screen="wide"] .bpx-player-video-area {
-  border-radius: var(--m-player-radius) var(--m-player-radius) 0 0; overflow: hidden; isolation: isolate;
-  -webkit-mask-image: linear-gradient(#000, #000); mask-image: linear-gradient(#000, #000);
+  border-radius: var(--m-player-radius) var(--m-player-radius) 0 0; overflow: clip;
+}
+html.margin-watch :is(.bpx-player-video-area, .bpx-player-video-perch, .bpx-player-video-wrap) {
+  box-sizing: border-box; min-width: 0; min-height: 0; padding: 0 !important; border: 0 !important; outline: 0 !important;
+}
+html.margin-watch :is(.bpx-player-video-perch, .bpx-player-video-wrap) { width: 100%; height: 100%; }
+html.margin-watch .bpx-player-video-area[data-margin-exact-fit="1"] .bpx-player-video-wrap :is(video, bwp-video) {
+  object-fit: cover !important; width: 100% !important; height: 100% !important;
+}
+html.margin-watch:is(.margin-rtx-compat, .margin-player-square) :is(
+  #playerWrap, .bpx-player-container, .bpx-player-primary-area, .bpx-player-video-area, .bpx-player-video-perch, .bpx-player-video-wrap
+) {
+  border-radius: 0 !important; overflow: visible !important; clip-path: none !important;
+  -webkit-mask-image: none !important; mask-image: none !important; isolation: auto !important;
 }
 html.margin-watch .bpx-player-container:not([data-screen]) .bpx-player-primary-area,
 html.margin-watch .bpx-player-container[data-screen="normal"] .bpx-player-primary-area,
@@ -272,7 +292,7 @@ html.margin-watch.margin-wide .right-container-inner.scroll-sticky { position: r
 html.margin-watch.margin-wide :is(.right-container, .playlist-container--right) #danmukuBox { margin-top: 0 !important; }
 
 /* 映间三连：藏掉原版长按动效（工具栏项里的附加层），用描边进度 + 弹起碎光代替 */
-html.margin-triple .toolbar-left-item-wrap > :not(.video-toolbar-left-item):not(.van-popover):not(.van-popper) { display: none !important; }
+html.margin-triple .toolbar-left-item-wrap:not(button, a[href], [role="button"]) > :not(.video-toolbar-left-item, .van-popover, .van-popper, button, a[href], [role="button"]) { display: none !important; }
 /* 普通点赞 SVGA 挂载时先测量位置再移到 body，必须保留其测量盒子和装扮图标。 */
 html.margin-triple .video-like > :not(svg):not(.video-toolbar-item-icon):not(.video-toolbar-item-text):not(.svga-container),
 html.margin-triple .video-coin > :not(svg):not(.video-toolbar-item-icon):not(.video-toolbar-item-text),
@@ -308,7 +328,7 @@ html.margin-skin[data-margin-theme="dark"].margin-watch .video-info-container .v
 html.margin-watch .video-info-meta { margin-top: 2px; }
 html.margin-watch .video-info-meta > .show-more { display: none !important; }
 html.margin-watch .video-info-meta > .video-info-detail-list, html.margin-watch .video-info-detail-list.video-info-detail-content {
-  --m-meta-radius: min(15px, calc(15px * var(--margin-rk, 1)));
+  --m-meta-radius: min(14px, calc(14px * var(--margin-rk, 1)));
   --m-meta-inner-radius: max(0px, calc(var(--m-meta-radius) - 4px));
   width: fit-content !important; max-width: 100%; flex: 0 1 auto !important;
   display: inline-flex !important; align-items: center; flex-wrap: wrap; gap: 0 !important; height: auto !important;
@@ -469,9 +489,9 @@ html.margin-watch .m-wcard {
 }
 html.margin-watch .m-wcard:not(.from-player) { margin-top: 0; }
 html.margin-wcard.margin-watch .bpx-player-container:not([data-screen]),
-html.margin-wcard.margin-watch .bpx-player-container[data-screen="normal"] { box-shadow: none !important; border-radius: 20px 20px 0 0 !important; }
+html.margin-wcard.margin-watch .bpx-player-container[data-screen="normal"] { box-shadow: none !important; border-radius: var(--m-wcard-player-radius) var(--m-wcard-player-radius) 0 0 !important; }
 html.margin-wcard.margin-watch .bpx-player-container:not([data-screen]) .bpx-player-video-area,
-html.margin-wcard.margin-watch .bpx-player-container[data-screen="normal"] .bpx-player-video-area { border-radius: 20px 20px 0 0; }
+html.margin-wcard.margin-watch .bpx-player-container[data-screen="normal"] .bpx-player-video-area { border-radius: var(--m-wcard-player-radius) var(--m-wcard-player-radius) 0 0; }
 html.margin-wcard.margin-watch .bpx-player-sending-area,
 html.margin-wcard.margin-watch .bpx-player-sending-area .bpx-player-sending-bar { border-radius: 0 !important; background: transparent !important; }
 html.margin-wcard.margin-watch .bpx-player-sending-area { border-bottom: 1px solid var(--m-line, rgb(127 127 127 / .14)); }
@@ -576,9 +596,34 @@ html.margin-webscroll .player-wrap,
 html.margin-webscroll #bilibili-player-wrap,
 html.margin-webscroll .bilibili-player-wrap { height: var(--m-ws-h) !important; }
 html.margin-webscroll .mode-webscreen { position: absolute !important; top: var(--m-ws-y) !important; left: var(--m-ws-x) !important;
-  width: var(--m-ws-w) !important; height: 100dvh !important; box-sizing: border-box; right: auto !important; bottom: auto !important; }
-html.margin-watch .bpx-player-container[data-screen="web"] .bpx-player-shadow-progress-area { bottom: 0 !important; }
+  width: var(--m-ws-w) !important; height: var(--m-ws-vh, 100dvh) !important; max-height: 100dvh !important;
+  overflow: hidden !important; box-sizing: border-box; right: auto !important; bottom: auto !important; }
+html.margin-webscroll .bpx-player-container[data-screen="web"]:not(.mode-webscreen),
+html.margin-webscroll .bpx-player-container[data-screen="web"] :is(.bpx-player-primary-area, .bpx-player-video-area) {
+  height: 100% !important; max-height: 100% !important; min-height: 0 !important; box-sizing: border-box;
+}
+html.margin-watch .bpx-player-container[data-screen="web"] .bpx-player-shadow-progress-area { bottom: 0 !important; z-index: 65 !important; }
 html.margin-webscroll.margin-watch :is(.left-container, .playlist-container--left) > .m-wcard:not([hidden]) { display: block !important; }
+
+html.margin-watch .bpx-player-ctrl-btn.m-hdr-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: auto; min-width: 44px;
+  padding: 0 4px; border: 0; background: transparent; color: #fff; cursor: pointer;
+}
+html.margin-watch .m-hdr-btn span {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border: 1px solid rgb(255 255 255 / .45);
+  border-radius: 999px; font: 500 10px/1 var(--m-mono);
+}
+html.margin-watch .m-hdr-btn span::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .45;
+}
+html.margin-watch .m-hdr-btn[aria-pressed="true"] span { color: #ffd380; border-color: currentColor; }
+html.margin-watch .m-hdr-btn[aria-pressed="true"] span::before { opacity: 1; }
+:where(html.margin-watch) .bpx-player-video-wrap:where(.m-hdr-position) { position: relative; }
+html.margin-watch .m-hdr-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+html.margin-watch .m-hdr-fallback[data-hdr-strength="soft"] { --m-hdr-filter: contrast(1.03) saturate(1.05) brightness(1.01); }
+html.margin-watch .m-hdr-fallback[data-hdr-strength="standard"] { --m-hdr-filter: contrast(1.06) saturate(1.10) brightness(1.03); }
+html.margin-watch .m-hdr-fallback[data-hdr-strength="vivid"] { --m-hdr-filter: contrast(1.09) saturate(1.16) brightness(1.05); }
+html.margin-watch .m-hdr-fallback :is(video, bwp-video):not(bwp-video video) { filter: var(--m-hdr-filter); }
 
 /* v0.48 网页全屏可滚动时的滚轮音量提示 */
 .m-voltip { position: absolute; left: 50%; top: 50%; z-index: 120; transform: translate(-50%, -50%) scale(.96);

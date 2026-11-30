@@ -94,9 +94,10 @@ describe('充电专属动态', () => {
     } } }, { is_only_fans: true }))!;
     expect(d.charging).toBe(true);
     expect(d.blocked).toEqual({
-      message: '为 TA 充电专属动态\n加入 6 元档包月充电即可解锁观看',
+      title: '充电专属动态',
+      hint: '为 TA 充电专属动态\n加入 6 元档包月充电即可解锁观看',
       background: 'https://i0.hdslb.com/charging-bg.png', icon: 'https://i0.hdslb.com/charging-icon.png',
-      url: 'https://space.bilibili.com/1', button: '6元充电',
+      url: 'https://space.bilibili.com/1', action: '6元充电', charging: true,
     });
     expect(d.pics).toEqual([]);
   });
@@ -113,10 +114,12 @@ describe('充电专属动态', () => {
   it('缺少受限卡片详情时显示兜底提示，不把普通受限动态标为充电', () => {
     const d = toDyn(item({ major: { type: 'MAJOR_TYPE_BLOCKED' } }))!;
     expect(d.charging).toBeUndefined();
-    expect(d.blocked?.message).toBe('该动态暂不可查看，请前往详情页');
-    expect(d.blocked?.url).toBe(d.url); expect(d.blocked?.button).toBe('查看详情');
+    expect(d.blocked?.title).toBe('内容暂不可见');
+    expect(d.blocked?.hint).toBe('前往原动态页查看详情');
+    expect(d.blocked?.url).toBe(d.url); expect(d.blocked?.action).toBe('查看详情');
     const charging = toDyn(item({ major: { blocked: { blocked_type: 1 } } }))!;
-    expect(charging.blocked?.message).toBe('为 TA 充电后查看专属动态');
+    expect(charging.blocked?.charging).toBe(true);
+    expect(charging.blocked?.hint).toContain('充电专属');
   });
 
   it('转发保留原动态的受限状态，不使用可执行的图片和入口地址', () => {
@@ -124,8 +127,8 @@ describe('充电专属动态', () => {
       blocked_type: 1, bg_img: { img_src: 'javascript:alert(1)' }, icon: { img_src: 'data:text/html,invalid' },
       jump_url: 'javascript:alert(1)', button: { jump_url: 'javascript:alert(1)' },
     } } }) })!;
-    expect(d.orig?.charging).toBe(true); expect(d.orig?.blocked?.background).toBe('');
-    expect(d.orig?.blocked?.icon).toBe(''); expect(d.orig?.blocked?.url).toBe(d.orig?.url);
+    expect(d.orig?.charging).toBe(true); expect(d.orig?.blocked?.background).toBeUndefined();
+    expect(d.orig?.blocked?.icon).toBeUndefined(); expect(d.orig?.blocked?.url).toBe(d.orig?.url);
     expect(get).not.toHaveBeenCalled();
   });
 });
@@ -221,6 +224,52 @@ describe('动态正文与表情', () => {
   it('转发中的原动态保留自己的表情', () => {
     const original = item({ desc: { text: '[开心]', rich_text_nodes: [emoji] } });
     expect(toDyn({ ...item(), orig: original })?.orig?.richText?.[0].emoji).toContain('happy.gif');
+  });
+  it('未解锁的充电专属动态解析为占位提示卡而非空白', () => {
+    const blocked = toDyn({
+      id_str: '900001', type: 'DYNAMIC_TYPE_NONE',
+      modules: {
+        module_author: { mid: 346563107, name: '波士顿圆脸', icon_badge: { text: '充电专属' } },
+        module_dynamic: {
+          desc: null,
+          major: {
+            type: 'MAJOR_TYPE_BLOCKED',
+            blocked: {
+              blocked_type: 3, title: '仅充电用户可见', hint_message: '加入充电即可解锁完整内容',
+              jump_url: '//space.bilibili.com/346563107', button: { text: '去充电', jump_url: 'javascript:alert(1)' },
+            },
+          },
+        },
+      },
+    })!;
+    expect(blocked.badge).toBe('充电专属');
+    expect(blocked.blocked).toEqual({
+      title: '仅充电用户可见',
+      hint: '加入充电即可解锁完整内容',
+      url: 'https://space.bilibili.com/346563107',
+      action: '去充电',
+      charging: true,
+    });
+
+    const upower = toDyn(item({ major: { type: 'MAJOR_TYPE_UPOWER_COMMON', upower_common: {
+      title_prefix: '充电专属', title: '本周问答汇总', jump_url: '//www.bilibili.com/opus/900002', button: { text: '查看详情' },
+    } } }))!;
+    expect(upower.blocked).toMatchObject({ title: '充电专属 · 本周问答汇总', url: 'https://www.bilibili.com/opus/900002', action: '查看详情', charging: true });
+
+    const fallback = toDyn({
+      id_str: '900003', type: 'DYNAMIC_TYPE_OPUS', basic: { is_only_fans: true },
+      modules: { module_author: { mid: 346563107, name: '波士顿圆脸' }, module_dynamic: { major: { type: 'MAJOR_TYPE_OPUS', opus: { summary: { text: '' } } } } },
+    })!;
+    expect(fallback.badge).toBe('充电专属');
+    expect(fallback.blocked?.charging).toBe(true);
+    expect(fallback.blocked?.title).toBe('充电专属动态');
+
+    const deleted = toDyn(item({ major: { type: 'MAJOR_TYPE_NONE', none: { tips: '源动态已被作者删除' } } }))!;
+    expect(deleted.blocked).toMatchObject({ title: '动态暂不可见', hint: '源动态已被作者删除', charging: false });
+
+    const chargingVideo = toDyn(item({ major: { archive: { bvid: 'BVcharge1', title: '充电专属视频', badge: { text: '充电专属' } } } }))!;
+    expect(chargingVideo.badge).toBe('充电专属');
+    expect(chargingVideo.blocked).toBeUndefined();
   });
 });
 

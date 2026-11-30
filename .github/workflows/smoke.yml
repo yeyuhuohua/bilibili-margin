@@ -31,6 +31,7 @@ jobs:
           SMOKE_OUT: smoke-artifacts/popup-version
       - name: Search return, hover pagination, page preferences and follow avatars
         run: |
+          SMOKE_OUT=smoke-artifacts/search-exact node tests/search-exact.mjs
           SMOKE_OUT=smoke-artifacts/search-return node tests/search-return.mjs
           SMOKE_OUT=smoke-artifacts/hover-list-feedback node tests/hover-list-feedback.mjs
           SMOKE_OUT=smoke-artifacts/page-redesign node tests/page-redesign.mjs
@@ -39,6 +40,7 @@ jobs:
         run: |
           node tests/favorites-loading.mjs
           node tests/dynamic-inline-comments.mjs
+          node tests/dynamic-reply-pictures.mjs
           node tests/dynamic-inline-reply.mjs
           node tests/dynamic-composer-extension.mjs
       - name: Folder pocket optics and cover-independent labels
@@ -51,8 +53,15 @@ jobs:
           SMOKE_OUT: smoke-artifacts/reported-20261118
       - name: Native Lit publish button and motion
         run: node tests/button-motion.mjs
+      - name: In-page video playback, frame isolation and focus
+        run: node tests/video-modal.mjs
+        env:
+          SMOKE_OUT: smoke-artifacts/video-modal
       - name: Favorite actions, message recall and viewport edges
         run: |
+          SMOKE_OUT=smoke-artifacts/message-recall-280 node tests/message-recall-280.mjs
+          node tests/watchlater-resume.mjs
+          SMOKE_OUT=smoke-artifacts/update-reminder-flow node tests/update-reminder-flow.mjs
           node tests/issues-20261110.mjs
           node tests/watch-edges.mjs
           node tests/favorite-transfer.mjs
@@ -121,6 +130,8 @@ jobs:
           SMOKE_OUT=smoke-artifacts/home-width node tests/home-width.mjs
           SMOKE_OUT=smoke-artifacts/account-motion node tests/account-motion.mjs
           SMOKE_OUT=smoke-artifacts/vote-theme node tests/vote-theme.mjs
+          SMOKE_OUT=smoke-artifacts/continuous-corners node tests/continuous-corners.mjs
+          SMOKE_OUT=smoke-artifacts/watchlater-surface node tests/watchlater-surface.mjs
       - name: Native controls follow the selected accent
         run: node tests/accent-controls.mjs
         env:
@@ -260,6 +271,10 @@ jobs:
           SMOKE_OUT=smoke-artifacts/watch-startup node tests/watch-startup.mjs
           SMOKE_OUT=smoke-artifacts/watch-card-startup node tests/watch-card-startup.mjs
           SMOKE_OUT=smoke-artifacts/watch-playlist node tests/watch-playlist.mjs
+          SMOKE_OUT=smoke-artifacts/watch-scroll-padding node tests/watch-scroll-padding.mjs
+          SMOKE_OUT=smoke-artifacts/watch-header-pointer-events node tests/watch-header-pointer-events.mjs
+          SMOKE_OUT=smoke-artifacts/watch-header-autohide node tests/watch-header-autohide.mjs
+          SMOKE_OUT=smoke-artifacts/issues-277-278-279 node tests/issues-277-278-279.mjs
       - name: Reported theme, overlay, automatic mode and authorization regressions
         run: |
           SMOKE_OUT=smoke-artifacts/header-feedback node tests/header-feedback.mjs
@@ -286,6 +301,18 @@ jobs:
           node tests/settings-dependencies.mjs
         env:
           SMOKE_OUT: smoke-artifacts/settings-page
+      - name: Home search handoff, watch RTX/HDR, feed updates and ported PR regressions
+        run: |
+          SMOKE_OUT=smoke-artifacts/home-search-scroll-handoff node tests/home-search-scroll-handoff.mjs
+          SMOKE_OUT=smoke-artifacts/watch-rtx-hdr node tests/watch-rtx-hdr.mjs
+          SMOKE_OUT=smoke-artifacts/watch-usercard node tests/watch-usercard.mjs
+          SMOKE_OUT=smoke-artifacts/feed-updates-and-font node tests/feed-updates-and-font.mjs
+          SMOKE_OUT=smoke-artifacts/feed-creator-tab-filter node tests/feed-creator-tab-filter.mjs
+          SMOKE_OUT=smoke-artifacts/footprint-recovery-and-search node tests/footprint-recovery-and-search.mjs
+          SMOKE_OUT=smoke-artifacts/message-refresh node tests/message-refresh.mjs
+          SMOKE_OUT=smoke-artifacts/history-delete-pagination node tests/history-delete-pagination.mjs
+          SMOKE_OUT=smoke-artifacts/classic-throwback-sources node tests/classic-throwback-sources.mjs
+          SMOKE_OUT=smoke-artifacts/space-native-header-layout node tests/space-native-header-layout.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -311,6 +338,10 @@ jobs:
           node tests/firefox-message-extension.mjs
         env:
           SMOKE_OUT: privacy-performance/message-editor
+      - name: Folder scaling, header glass rim, capsule alignment and favorites search
+        run: node tests/quick-fixes-263-237-219-261.mjs
+        env:
+          SMOKE_OUT: privacy-performance/quick-fixes
       - name: Native recommendation username rendering
         run: node tests/watch-upnames.mjs
         env:

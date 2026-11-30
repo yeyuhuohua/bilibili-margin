@@ -1,3 +1,5 @@
+import { type BiliId } from '../../shared/json';
+import { parseVideoUrl } from '../../shared/video-modal';
 import type { Settings } from '../../shared/settings';
 import { openBili } from '../navigation';
 import { nav } from '../api/http';
@@ -6,6 +8,7 @@ import { bvidFromHref } from '../tags';
 import { dayBucket, fmtDuration, h, icon, ICONS } from './dom';
 import { segmented, toast } from './controls';
 import { PageShell } from './shell';
+import { cardPlayButton } from './card-play';
 import { targetOfHistory } from '../filter-targets';
 
 const KINDS: [HistKind, string][] = [['all', '全部'], ['archive', '视频'], ['live', '直播'], ['article', '专栏']];
@@ -106,6 +109,10 @@ export class HistoryApp {
     this.load();
   }
 
+  private updateCount(): void {
+    this.count.textContent = this.total ? (this.done ? `${this.total} 条` : `${this.total}+ 条`) : '';
+  }
+
   private async load(): Promise<void> {
     if (this.loading || this.done) return;
     this.loading = true;
@@ -129,7 +136,7 @@ export class HistoryApp {
       for (const it of items) this.add(it);
       this.applyFilters();
       this.total += items.length;
-      this.count.textContent = this.total ? (this.done ? `${this.total} 条` : `${this.total}+ 条`) : '';
+      this.updateCount();
       if (!this.total) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, this.keyword ? `没有找到「${this.keyword}」` : '这里还空着')));
       else if (this.done) this.status.textContent = '— 到底了 —';
     } catch (e) {
@@ -144,7 +151,7 @@ export class HistoryApp {
 
   private add(it: HistItem): void {
     const b = dayBucket(it.viewAt, true);
-    if (b !== this.bucket || !this.group) {
+    if (b !== this.bucket || !this.group?.isConnected) {
       this.bucket = b;
       this.group = h('ol', { class: 'hi-group' });
       this.list.append(h('div', { class: 'ms-day hi-day' }, h('span', {}, b)), this.group);
@@ -161,11 +168,12 @@ export class HistoryApp {
       it.duration && it.kind !== 'live' ? h('span', { class: 'dur' }, fmtDuration(it.duration)) : null,
       it.live ? h('span', { class: 'hi-live' }, 'LIVE') : null,
       pct ? h('span', { class: 'hi-prog' }, h('i', { style: `width:${pct}%` })) : null);
-    const del = h('button', { class: 'hi-del', type: 'button', 'aria-label': '删除这条记录', title: '删除这条记录' }, icon(ICONS.close));
+    const del = h('button', { class: 'hi-del', type: 'button', 'aria-label': '删除这条记录', title: '删除这条记录' }, icon(ICONS.close)) as HTMLButtonElement;
+    const video = it.kind === 'archive' ? parseVideoUrl(it.url) : null;
     const li = h('li', { class: 'hi-row' },
       h('time', { class: 'hi-time' }, clock(it.viewAt)),
       h('i', { class: 'hi-dot' }),
-      h('a', { class: 'hi-card', href: it.url, ...ext },
+      h('div', { class: 'hi-media' }, h('a', { class: 'hi-card', href: it.url, ...ext },
         cover,
         h('span', { class: 'hi-body' },
           h('span', { class: 'hi-title' }, it.title),
@@ -174,14 +182,44 @@ export class HistoryApp {
             upLink(it.author, it.mid),
             it.badge ? h('span', { class: 'hi-badge' }, it.badge) : null),
           h('span', { class: 'hi-note' }, h('span', { class: 'hi-kind' }, KIND_LABEL[it.kind] ?? it.kind.toUpperCase()), h('span', {}, it.device), prog ? h('span', {}, prog) : null))),
+        video ? cardPlayButton({ ...video, title: it.title, t: video.t || (done ? 0 : Math.max(0, Math.floor(it.progress))) }) : null),
       del);
+    del.disabled = !it.kid;
     del.addEventListener('click', async (e) => {
       e.preventDefault();
+      if (del.disabled) return;
+      const gen = this.gen;
+      del.disabled = true;
       li.classList.add('out');
       try {
         await deleteHistory(it.kid);
-        setTimeout(() => { const g = li.parentElement; li.remove(); if (g && !g.children.length) { g.previousElementSibling?.remove(); g.remove(); } }, 260);
-      } catch (err) { li.classList.remove('out'); toast(this.shell.app, `删除失败：${(err as Error).message}`); }
+        if (gen !== this.gen) return;
+        this.total = Math.max(0, this.total - 1);
+        this.updateCount();
+        setTimeout(() => {
+          if (gen !== this.gen) return;
+          const g = li.parentElement;
+          li.remove();
+          if (g && !g.children.length) {
+            g.previousElementSibling?.remove();
+            g.remove();
+            if (g === this.group) { this.group = null; this.bucket = ''; }
+          }
+          if (!this.list.querySelector('.hi-row:not(.sk)')) {
+            if (this.done) {
+              this.status.textContent = '';
+              this.list.replaceChildren(h('div', { class: 'ms-empty' }, h('p', {}, this.keyword ? `没有找到「${this.keyword}」` : '这里还空着')));
+            } else if (this.sentinel.getBoundingClientRect().top < innerHeight + 900) {
+              void this.load();
+            }
+          }
+        }, 260);
+      } catch (err) {
+        if (gen !== this.gen) return;
+        del.disabled = false;
+        li.classList.remove('out');
+        toast(this.shell.app, `删除失败：${(err as Error).message}`);
+      }
     });
     histData.set(li, it);
     li.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfHistory(it)));
@@ -210,7 +248,7 @@ export class HistoryApp {
 }
 
 /** 卡片本身是链接，UP 主名不能再嵌一个 <a>；做成可聚焦的 role=link，点了去空间（#2） */
-function upLink(name: string, mid: number): HTMLElement {
+function upLink(name: string, mid: BiliId): HTMLElement {
   const el = h('span', { class: `hi-up${mid ? ' link' : ''}` }, name || ' ');
   if (!mid) return el;
   el.setAttribute('role', 'link');

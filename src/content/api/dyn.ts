@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { decimalId, positiveId, readJson, parseJson, type BiliId } from '../../shared/json';
+import { httpUrl } from '../../shared/url';
 import type { DynamicPicture } from './dynamic-publish';
 import { getJSON, postForm, postJSON } from './http';
 import { parseCountText, parseDurationText } from '../parse';
@@ -18,7 +20,7 @@ export interface DynReserve {
   button?: { type: number; status: number; check?: ReserveStyle; uncheck?: ReserveStyle; jump_style?: ReserveStyle };
 }
 export interface Dyn {
-  id: string; type: string; author: string; face: string; mid: number; ts: number; time: string;
+  id: string; type: string; author: string; face: string; mid: BiliId; ts: number; time: string;
   text: string; emotes?: Record<string, string>; richText?: DynText[]; title?: string;
   video?: { bvid: string; title: string; cover: string; dur: string; play: string; danmaku?: string; desc: string; ad?: boolean };
   pics: string[];
@@ -29,8 +31,11 @@ export interface Dyn {
   link?: { title: string; cover: string; desc: string; url: string; kind: string };
   attachment?: Dyn['link'];
   reserve?: DynReserve;
+  /** 充电专属等来源角标（如 module_author.icon_badge / major.archive.badge / basic.is_only_fans） */
+  badge?: string;
   charging?: boolean;
-  blocked?: { title?: string; message: string; background: string; icon: string; url: string; button: string };
+  /** 未解锁的充电专属动态、受限或失效动态占位（MAJOR_TYPE_BLOCKED / module_blocked / MAJOR_TYPE_UPOWER_COMMON / MAJOR_TYPE_NONE） */
+  blocked?: { title: string; hint: string; url: string; action?: string; charging?: boolean; background?: string; icon?: string };
   orig?: Dyn | null;
   stat: { comment: number; forward: number; like: number };
   url: string;
@@ -39,12 +44,17 @@ export interface Dyn {
   liked?: boolean; cmtType?: number; cmtOid?: string;
 }
 
-const https = (u: unknown) => String(u ?? '').replace(/^\/\//, 'https://').replace(/^http:/, 'https:');
-const reserveUrl = (u: unknown) => /^https:\/\//.test(https(u)) ? https(u) : '';
-const dynamicFeatures = 'itemOpusStyle,listOnlyfans,onlyfansVote,onlyfansAssetsV2';
-const textValue = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+export const DYN_FEATURES = 'itemOpusStyle,listOnlyfans,onlyfansVote,onlyfansAssetsV2';
+const https = (u: unknown) => httpUrl(u)?.replace(/^http:/, 'https:') ?? '';
+const cleanText = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const nodeText = (node: any): string => String(node.text ?? node.orig_text ?? node.emoji?.text ?? '');
-const descText = (desc: any): string => textValue(desc?.text) || (desc?.rich_text_nodes ?? []).map(nodeText).join('').trim();
+const descText = (desc: any): string => cleanText(desc?.text) || (desc?.rich_text_nodes ?? []).map(nodeText).join('').trim();
+const safePendant = (u: unknown): string => {
+  const url = https(u);
+  if (url) return url;
+  const raw = cleanText(u);
+  return raw && !raw.includes('..') && /^[\w./-]+$/.test(raw) ? raw : '';
+};
 
 export function toDyn(it: any): Dyn | null {
   if (!it?.modules) return null;
@@ -70,24 +80,11 @@ export function toDyn(it: any): Dyn | null {
   const out: Dyn = {
     id: it.id_str, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0, ts: a.pub_ts ?? 0, time: a.pub_time ?? '',
     text, emotes, richText: nodes.length && nodes.map((n) => n.text).join('').trim() === text ? nodes : undefined,
-    title: textValue(opus?.title) || textValue(m.module_title?.text) || textValue(it.basic?.title) || undefined, pics: [],
+    title: cleanText(opus?.title) || cleanText(m.module_title?.text) || cleanText(it.basic?.title) || undefined, pics: [],
     stat: { comment: s.comment?.count ?? 0, forward: s.forward?.count ?? 0, like: s.like?.count ?? 0 },
     url: `https://www.bilibili.com/opus/${it.id_str}`,
-    liked: s.like?.status === true, cmtType: Number(it.basic?.comment_type) || undefined, cmtOid: it.basic?.comment_id_str || undefined,
+    liked: s.like?.status === true, cmtType: Number(it.basic?.comment_type) || undefined, cmtOid: decimalId(it.basic?.comment_id_str) ?? decimalId(it.basic?.comment_id),
   };
-  const blocked = major.blocked ?? m.module_blocked;
-  out.charging = it.basic?.is_only_fans === true || it.basic?.is_only_fans === 1
-    || blocked?.blocked_type === 1 || /充电/.test(String(blocked?.hint_message ?? '')) || undefined;
-  if (blocked || major.type === 'MAJOR_TYPE_BLOCKED') {
-    out.blocked = {
-      title: textValue(blocked?.title) || undefined,
-      message: String(blocked?.hint_message ?? '').trim() || (out.charging ? '为 TA 充电后查看专属动态' : '该动态暂不可查看，请前往详情页'),
-      background: reserveUrl(blocked?.bg_img?.img_src || blocked?.bg_img?.img_dark || blocked?.bg_img?.img_day),
-      icon: reserveUrl(blocked?.icon?.img_src || blocked?.icon?.img_dark || blocked?.icon?.img_day),
-      url: reserveUrl(blocked?.button?.jump_url) || reserveUrl(blocked?.jump_url) || out.url,
-      button: String(blocked?.button?.text ?? '').trim() || '查看详情',
-    };
-  }
   const menu = m.module_more?.three_point_items;
   if (Array.isArray(menu)) {
     out.editable = it.basic?.editable === true && menu.some(item => item.type === 'THREE_POINT_EDIT');
@@ -99,7 +96,7 @@ export function toDyn(it: any): Dyn | null {
     const ad = v.is_ad === true || Boolean(v.ad_info) || Boolean(v.business_info) || undefined;
     out.video = { bvid: v.bvid, title: v.title, cover: https(v.cover), dur: v.duration_text ?? '', play: String(v.stat?.play ?? ''), danmaku: v.stat?.danmaku == null ? undefined : String(v.stat.danmaku), desc: v.desc ?? '', ad };
     out.url = `https://www.bilibili.com/video/${v.bvid}`;
-    if (!out.cmtType && !out.cmtOid && v.aid) { out.cmtType = 1; out.cmtOid = String(v.aid); }
+    if (!out.cmtType && !out.cmtOid && positiveId(v.aid)) { out.cmtType = 1; out.cmtOid = decimalId(v.aid); }
   }
   if (opus?.pics) out.pics = opus.pics.map((p: any) => https(p.url));
   else if (major.draw?.items) out.pics = major.draw.items.map((p: any) => https(p.src));
@@ -109,7 +106,7 @@ export function toDyn(it: any): Dyn | null {
   }
   if (major.live_rcmd) {
     let c: any = {};
-    try { c = JSON.parse(major.live_rcmd.content || '{}'); } catch { /* ignore */ }
+    try { c = parseJson(major.live_rcmd.content || '{}'); } catch { /* ignore */ }
     const li = c.live_play_info ?? {};
     const url = https(li.link || (li.room_id ? `https://live.bilibili.com/${li.room_id}` : ''));
     out.live = { title: li.title ?? '', cover: https(li.cover), url, on: li.live_status === 1 || c.live_status === 1 || !!li.live_start_time, meta: [li.area_name, li.watched_show?.text_large].filter(Boolean).join(' · ') };
@@ -133,12 +130,93 @@ export function toDyn(it: any): Dyn | null {
   }
   const reserve = d.additional?.reserve;
   if (reserve) {
-    out.reserve = { ...reserve, rid: String(reserve.rid ?? ''), title: String(reserve.title ?? ''),
-      jump_url: reserveUrl(reserve.jump_url),
-      desc3: reserve.desc3 ? { text: String(reserve.desc3.text ?? ''), jump_url: reserveUrl(reserve.desc3.jump_url) } : undefined,
-      premiere: reserve.premiere ? { ...reserve.premiere, cover: reserveUrl(reserve.premiere.cover) } : undefined };
+    out.reserve = { ...reserve, rid: decimalId(reserve.rid) ?? '', title: String(reserve.title ?? ''),
+      jump_url: https(reserve.jump_url),
+      desc3: reserve.desc3 ? { text: String(reserve.desc3.text ?? ''), jump_url: https(reserve.desc3.jump_url) } : undefined,
+      premiere: reserve.premiere ? { ...reserve.premiere, cover: https(reserve.premiere.cover) } : undefined };
+  }
+  const isOnlyFans = it.basic?.is_only_fans === true || it.basic?.is_only_fans === 1;
+  const rawBlocked = major.blocked ?? m.module_blocked;
+  const rawBadge = cleanText(a.icon_badge?.text)
+    || cleanText(major.archive?.badge?.text)
+    || cleanText(major.upower_common?.title_prefix)
+    || (cleanText(m.module_tag?.text).includes('充电') ? cleanText(m.module_tag?.text) : '')
+    || (isOnlyFans || cleanText(a.pub_action).includes('充电') ? '充电专属' : '');
+  if (rawBadge) out.badge = rawBadge;
+  if (isOnlyFans) out.charging = true;
+  if (rawBlocked || major.type === 'MAJOR_TYPE_BLOCKED') {
+    const b = rawBlocked ?? {};
+    const charging = b.blocked_type === 1 || b.blocked_type === 3 || b.blocked_type === 4 || isOnlyFans
+      || /充电|专属/.test(`${b.title ?? ''}${b.hint_message ?? ''}${b.text ?? ''}${b.sub_title ?? ''}${out.badge ?? ''}${a.pub_action ?? ''}`);
+    const title = cleanText(b.title) || (charging ? '充电专属动态' : '内容暂不可见');
+    const hint = [cleanText(b.hint_message) || cleanText(b.text), cleanText(b.sub_title)].filter(Boolean).join(' · ')
+      || (charging ? '该动态为充电专属，未开启充电时无法直接展示正文，前往原动态页可查看详情或开通充电' : '前往原动态页查看详情');
+    const jump = https(b.button?.jump_url) || https(b.jump_url) || out.url;
+    const action = cleanText(b.button?.text) || (charging ? '去充电查看' : '查看详情');
+    const background = https(b.bg_img?.img_src || b.bg_img?.img_dark || b.bg_img?.img_day);
+    const iconUrl = https(b.icon?.img_src || b.icon?.img_dark || b.icon?.img_day);
+    out.blocked = {
+      title, hint, url: jump, action, charging,
+      ...(background ? { background } : {}),
+      ...(iconUrl ? { icon: iconUrl } : {}),
+    };
+    if (charging) {
+      out.charging = true;
+      if (!out.badge) out.badge = '充电专属';
+    }
+  } else if (major.upower_common || major.type === 'MAJOR_TYPE_UPOWER_COMMON') {
+    const u = major.upower_common ?? {};
+    const title = [cleanText(u.title_prefix), cleanText(u.title)].filter(Boolean).join(' · ') || '充电专属动态';
+    const hint = cleanText(u.sub_title) || '该动态为充电专属内容，前往原动态页查看详情';
+    const jump = https(u.button?.jump_url) || https(u.jump_url) || out.url;
+    const action = cleanText(u.button?.text) || '查看详情';
+    out.blocked = { title, hint, url: jump, action, charging: true };
+    out.charging = true;
+    if (!out.badge) out.badge = cleanText(u.title_prefix) || '充电专属';
+  } else if (major.none || major.type === 'MAJOR_TYPE_NONE') {
+    const tips = cleanText(major.none?.tips);
+    const charging = isOnlyFans || /充电|专属/.test(`${tips}${out.badge ?? ''}${a.pub_action ?? ''}`);
+    if (tips || charging) {
+      out.blocked = {
+        title: charging ? '充电专属动态' : '动态暂不可见',
+        hint: tips || '该动态为充电专属，前往原动态页查看详情',
+        url: out.url,
+        action: charging ? '去充电查看' : undefined,
+        charging,
+      };
+      if (charging) {
+        out.charging = true;
+        if (!out.badge) out.badge = '充电专属';
+      }
+    }
   }
   if (it.orig) out.orig = toDyn(it.orig);
+  const emptyBody = !out.title && !out.text && !out.video && !out.pics.length
+    && !out.article && !out.live && !out.link && !out.attachment && !out.reserve && !out.orig && !out.blocked;
+  if (emptyBody) {
+    const pubAction = cleanText(a.pub_action);
+    const charging = isOnlyFans
+      || /充电|专属/.test(`${out.badge ?? ''}${pubAction}${major.type ?? ''}`);
+    if (charging) {
+      out.blocked = {
+        title: '充电专属动态',
+        hint: '未开启充电时无法直接展示正文，前往原动态页可查看详情或开通充电',
+        url: out.url,
+        action: '去充电查看',
+        charging: true,
+      };
+      out.charging = true;
+      if (!out.badge) out.badge = '充电专属';
+    } else if (pubAction || major.type) {
+      out.blocked = {
+        title: pubAction || '暂不支持直接预览此动态',
+        hint: '前往 B 站原动态页查看完整内容',
+        url: out.url,
+        action: '查看详情',
+        charging: false,
+      };
+    }
+  }
   return out;
 }
 
@@ -194,18 +272,23 @@ export async function deleteSpaceDynamic(d: Dyn): Promise<void> {
   await postJSON('/x/dynamic/feed/operate/remove', { ...d.deleteParams, dyn_id_str: d.id }, { platform: 'web' });
 }
 
-export async function spaceDynamics(mid: number, offset: string): Promise<{ list: Dyn[]; offset: string; more: boolean }> {
-  const d = await getJSON<any>('/x/polymer/web-dynamic/v1/feed/space', { host_mid: mid, offset, timezone_offset: -480, features: dynamicFeatures });
+export async function spaceDynamics(mid: BiliId, offset: string): Promise<{ list: Dyn[]; offset: string; more: boolean }> {
+  const d = await getJSON<any>('/x/polymer/web-dynamic/v1/feed/space', { host_mid: mid, offset, timezone_offset: -480, features: DYN_FEATURES });
   return { list: (d.items ?? []).map(toDyn).filter(Boolean) as Dyn[], offset: d.offset ?? '', more: !!d.has_more };
 }
 
 export type FeedType = 'all' | 'video' | 'pgc' | 'article';
 /** 关注动态流；hostMid 只看某个 UP */
-export async function followFeed(type: FeedType, offset: string, hostMid = 0, signal?: AbortSignal): Promise<{ list: Dyn[]; offset: string; more: boolean; baseline: string }> {
-  const p: Record<string, string | number> = { type, offset, timezone_offset: -480, features: dynamicFeatures };
+export async function followFeed(type: FeedType, offset: string, hostMid: BiliId = 0, signal?: AbortSignal): Promise<{ list: Dyn[]; offset: string; more: boolean; baseline: string }> {
+  const p: Record<string, string | number> = { type, offset, timezone_offset: -480, features: DYN_FEATURES };
   if (hostMid) p.host_mid = hostMid;
   const d = await getJSON<any>('/x/polymer/web-dynamic/v1/feed/all', p, signal);
   return { list: (d.items ?? []).map(toDyn).filter(Boolean) as Dyn[], offset: d.offset ?? '', more: !!d.has_more, baseline: d.update_baseline ?? '' };
+}
+
+export async function followFeedUpdates(type: FeedType, baseline: string, signal?: AbortSignal): Promise<number> {
+  const d = await getJSON<{ update_num?: number }>('/x/polymer/web-dynamic/v1/feed/all/update', { type, update_baseline: baseline }, signal);
+  return Math.max(0, Number(d.update_num) || 0);
 }
 
 /** 首页「关注」只取作者直接投稿的视频，沿用动态流顺序和游标。 */
@@ -223,17 +306,17 @@ export async function followedVideos(offset: string, signal: AbortSignal): Promi
   return { list, offset: page.offset, more: page.more && !!page.offset && page.offset !== offset };
 }
 
-export interface Up { mid: number; name: string; face: string; fresh: boolean }
-export interface LiveUp { mid: number; name: string; face: string; title: string; url: string }
+export interface Up { mid: BiliId; name: string; face: string; fresh: boolean }
+export interface LiveUp { mid: BiliId; name: string; face: string; title: string; url: string }
 /** The native followed-live list is read only after the user asks for more. */
 export async function followingLive(): Promise<LiveUp[]> {
   const response = await fetch('https://api.live.bilibili.com/xlive/web-ucenter/v1/xfetter/GetWebList?hit_ab=true', { credentials: 'include', signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error('直播列表暂时不可用');
-  const body = await response.json();
+  const body = await readJson(response);
   if (body.code !== 0) throw new Error(body.message || body.msg || '直播列表暂时不可用');
   return (body.data?.rooms ?? body.data?.list ?? []).flatMap((u: any) => {
-    const room = Number(u.room_id ?? u.roomid);
-    return Number.isSafeInteger(room) && room > 0 ? [{ mid: Number(u.uid ?? u.mid) || 0, name: String(u.uname || ''), face: https(u.face), title: String(u.title || ''), url: `https://live.bilibili.com/${room}` }] : [];
+    const room = positiveId(u.room_id ?? u.roomid);
+    return room ? [{ mid: positiveId(u.uid ?? u.mid) ?? 0, name: String(u.uname || ''), face: https(u.face), title: String(u.title || ''), url: `https://live.bilibili.com/${room}` }] : [];
   });
 }
 /** 顶部「最常访问」头像条 + 正在直播 */
@@ -247,14 +330,14 @@ export async function portal(): Promise<{ ups: Up[]; live: LiveUp[]; liveCount: 
 }
 
 /** #16：关注列表分页（动态页左侧「关注」区用），按最近互动排序 */
-export async function followings(me: number, pn: number, ps = 30): Promise<{ list: Up[]; hasMore: boolean; total: number }> {
+export async function followings(me: BiliId, pn: number, ps = 30): Promise<{ list: Up[]; hasMore: boolean; total: number }> {
   const d = await getJSON<any>('/x/relation/followings', { vmid: me, pn, ps, order: 'mtime' });
   const list = (d.list ?? []).map((u: any) => ({ mid: u.mid, name: u.uname, face: https(u.face), fresh: false }));
   return { list, hasMore: list.length >= ps, total: d.total ?? 0 };
 }
 
 /** v0.49：在自己的关注里按昵称搜 UP（关注多时头像条翻不完，B 站评论反馈） */
-export async function searchFollowing(me: number, name: string): Promise<Up[]> {
+export async function searchFollowing(me: BiliId, name: string): Promise<Up[]> {
   const d = await getJSON<any>('/x/relation/followings/search', { vmid: me, pn: 1, ps: 30, name });
   return (d.list ?? []).map((u: any) => ({ mid: u.mid, name: u.uname, face: https(u.face), fresh: false }));
 }
@@ -282,7 +365,7 @@ export async function dynCommentTarget(d: Dyn): Promise<{ type: number; oid: str
 }
 
 export interface Reply {
-  rpid: string; name: string; face: string; mid: number; text: string; emotes?: Record<string, string>; richText?: DynText[]; like: number; liked: boolean; ts: number; rcount: number;
+  rpid: string; name: string; face: string; mid: BiliId; text: string; emotes?: Record<string, string>; richText?: DynText[]; like: number; liked: boolean; ts: number; rcount: number;
   pics: string[];
   location?: string; level: number; senior: boolean; pendant?: string; nameplate?: { name: string; image: string }; top?: boolean;
   medal?: { name: string; level: number; color: string; endColor: string; borderColor: string; nameColor: string; levelColor: string; firstIcon: string; secondIcon: string };
@@ -301,8 +384,9 @@ function medalColor(value: unknown): string {
 }
 export function toReply(r: any): Reply {
   const m = r.member ?? {};
+  const mid = decimalId(r.mid ?? m.mid);
   const out: Reply = {
-    rpid: String(r.rpid_str ?? r.rpid), name: m.uname ?? '', face: https(m.avatar), mid: Number(r.mid ?? m.mid) || 0,
+    rpid: decimalId(r.rpid_str) ?? decimalId(r.rpid) ?? '', name: m.uname ?? '', face: https(m.avatar), mid: mid && mid.length > 15 ? mid : Number(mid ?? 0),
     text: r.content?.message ?? '',
     pics: (Array.isArray(r.content?.pictures) ? r.content.pictures : [])
       .map((p: any) => https(p?.img_src)).filter((url: string) => /^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(url)),
@@ -315,7 +399,7 @@ export function toReply(r: any): Reply {
     location: typeof r.reply_control?.location === 'string' ? r.reply_control.location.trim() || undefined : undefined,
     level: Math.max(0, Math.min(6, Math.trunc(Number(m.level_info?.current_level) || 0))),
     senior: !!m.is_senior_member,
-    pendant: https(m.pendant?.image_enhance || m.pendant?.image || m.pendant?.image_enhance_frame) || undefined,
+    pendant: safePendant(m.pendant?.image_enhance || m.pendant?.image || m.pendant?.image_enhance_frame) || undefined,
   };
   const medal = m.fans_detail;
   if (medal?.medal_name) out.medal = {
@@ -335,7 +419,7 @@ export async function dynReplies(type: number, oid: string, ps = 8, pn = 1): Pro
   const seen = new Set<string>();
   const rows = d.replies ?? [];
   const pinned: any[] = pn === 1 ? [...(d.top_replies ?? []), ...(d.upper?.top ? [d.upper.top] : [])] : [];
-  const pinnedIds = new Set(pinned.map(r => String(r.rpid_str ?? r.rpid)));
+  const pinnedIds = new Set(pinned.map(r => decimalId(r.rpid_str) ?? decimalId(r.rpid) ?? ''));
   const list = [...pinned, ...rows].map(raw => {
     const reply = toReply(raw);
     if (pinnedIds.has(reply.rpid)) reply.top = true;
@@ -350,7 +434,7 @@ export async function dynSubReplies(type: number, oid: string, root: string, pn:
   const list: Reply[] = (d.replies ?? []).map(toReply);
   return { list, more: list.length > 0 && pn * (d.page?.size || ps) < (d.page?.count ?? 0) };
 }
-export async function dynReply(type: number, oid: string, message: string, target?: { root: string; parent: string }, extra?: { mentions: Record<string, number>; pictures: DynamicPicture[] }): Promise<Reply | null> {
+export async function dynReply(type: number, oid: string, message: string, target?: { root: string; parent: string }, extra?: { mentions: Record<string, BiliId>; pictures: DynamicPicture[] }): Promise<Reply | null> {
   const data = await postForm<any>('/x/v2/reply/add', { type, oid, message, plat: 1, ...target,
     ...(extra && Object.keys(extra.mentions).length ? { at_name_to_mid: JSON.stringify(extra.mentions) } : {}),
     ...(extra?.pictures.length ? { pictures: JSON.stringify(extra.pictures) } : {}), });

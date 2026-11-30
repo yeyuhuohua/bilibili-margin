@@ -1,6 +1,15 @@
-/* 播放页顶栏：同一套 .app 变量，只占顶部 72px，抽屉仍覆盖全屏 */
-.app.wt { position: fixed; inset: 0 0 auto 0; height: 72px; overflow: visible; background: transparent; scrollbar-gutter: auto; }
-.app.wt .top { position: relative; }
+/* 播放页顶栏：同一套 .app 变量，只占顶部 72px，抽屉仍覆盖全屏。
+   顶栏整条透明，但它横贯全宽、层级最高：带子本身（宿主、.app.wt、.top）放行点击，
+   否则两侧空白会遮住滚过下面的标题和评论（#258）；只有顶栏的直接控件和抽屉、悬浮菜单等其他子元素接收事件 */
+.app.wt { position: fixed; inset: 0 0 auto 0; height: 72px; overflow: visible; background: transparent; scrollbar-gutter: auto; pointer-events: none; }
+.app.wt.header-static { position: relative; inset: auto; }
+/* 用 :where() 把特异性降到零：子元素自己声明的 pointer-events（如工具提示 .tt 的 none）始终优先 */
+:where(.app.wt > :not(.top), .app.wt .top > *) { pointer-events: auto; }
+.app.wt .top { position: relative; transition: transform .22s var(--ease-out), opacity .18s var(--ease-out); }
+.app.wt[data-header-hidden] .top:not(:focus-within) { transform: translateY(-100%); opacity: 0; }
+.app.wt[data-header-hidden] .top:not(:focus-within) > * { pointer-events: none; }
+.app.wt.margin-reduce .top, .app.wt.margin-ui-still .top { transition: none; }
+@media (prefers-reduced-motion: reduce) { .app.wt .top { transition: none; } }
 .app.wt .top:has(.et-labels) { display: flex; padding-inline: clamp(16px, 3vw, 64px); }
 .app.wt .top:has(.et-labels) .search { flex: 1 1 120px; max-width: 520px; }
 .app.wt .top:has(.et-labels) .acts { margin-left: auto; }
@@ -36,9 +45,9 @@
   background: transparent; backdrop-filter: none; border-bottom: 0;
 }
 /* 整条顶栏保持透明，避免图片背景和滚动内容上出现横向渐变 / 模糊分界。
-   搜索框和快捷入口胶囊各自保留玻璃效果。 */
-.top :is(.brand .tv,.hd-settings > svg) { filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--canvas) 80%, transparent)); }
-.et { position: relative; isolation: isolate; border-radius: 99em; padding: 4px 6px; gap: 6px; }
+   搜索框、快捷入口胶囊和设置钮各自保留玻璃效果。 */
+.top .brand .tv { filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--canvas) 80%, transparent)); }
+.et { position: relative; isolation: isolate; border-radius: 99em; padding: 4px; gap: 6px; }
 .top :is(.search,.et) { outline: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); outline-offset: -1px; }
 .et-sep { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 .et-btn { border-radius: 99em; color: color-mix(in srgb, var(--ink) 72%, transparent); }
@@ -71,13 +80,13 @@
 .fm-box {
   position: relative; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
   width: 46px; height: 46px; border-radius: 72px; cursor: pointer; font-family: var(--sans);
-  box-shadow: var(--sh-sm);
+  box-shadow: var(--ring), var(--sh-sm);
   transition: width .8s var(--fm-ease), height .15s var(--fm-ease), border-radius .8s var(--fm-ease), transform .3s var(--fm-ease), opacity .2s var(--ease-out);
 }
 .fm[data-open="false"] .fm-box:hover { transform: scale(1.05); }
-.fm[data-open="true"] .fm-box { width: 248px; border-radius: 30px; cursor: default; transition: width .8s var(--fm-ease), height .8s var(--fm-ease), border-radius .8s var(--fm-ease); }
+.fm[data-open="true"] .fm-box { width: 248px; border-radius: 30px; cursor: default; box-shadow: var(--ring), var(--sh-lg); transition: width .8s var(--fm-ease), height .8s var(--fm-ease), border-radius .8s var(--fm-ease); }
 .fm-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--surface); border: var(--hair) solid var(--line); }
-.fm-ink { position: absolute; left: 50%; width: 200%; height: 200%; border-radius: 50%; background: var(--surface); transform: translateX(-50%); bottom: -200%; transition: bottom .8s var(--fm-ease); }
+.fm-ink { position: absolute; left: 50%; width: 200%; height: 200%; border-radius: 50%; background: color-mix(in srgb, var(--surface) 92%, var(--ink) 8%); transform: translateX(-50%); bottom: -200%; transition: bottom .8s var(--fm-ease); }
 .fm[data-open="true"] .fm-ink { bottom: -20%; transition-delay: .1s; }
 .fm-list { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 28px 0 20px; opacity: 0; pointer-events: none; }
 .fm[data-open="true"] .fm-list { opacity: 1; pointer-events: auto; }
@@ -85,8 +94,8 @@
 .fm[data-open="true"] .fm-item { opacity: 1; transition-delay: calc(.4s + .08s * var(--i)); }
 .fm-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 .fm-chars { display: flex; justify-content: center; }
-.fm-en { font: 400 11px/1 "Margin Grotesk", "Geist", var(--sans); letter-spacing: .12em; text-transform: uppercase; opacity: .5; transition: opacity .3s var(--fm-ease); }
-.fm-item.hover .fm-en { opacity: .8; }
+.fm-en { font: 400 11px/1 "Margin Grotesk", "Geist", var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); opacity: .75; transition: opacity .3s var(--fm-ease); }
+.fm-item.hover .fm-en { opacity: 1; }
 .fm-ch { display: inline-block; height: 1.3em; overflow: hidden; }
 .fm-col { display: flex; flex-direction: column; transform: translateY(0); transition: transform 0s var(--ease-out); }
 .fm-col > span { display: block; height: 1.3em; line-height: 1.3em; }
@@ -96,7 +105,6 @@
 .fm[data-open="true"] .fm-bar { justify-content: space-between; }
 .fm[data-open="true"] .fm-bar { padding: 0 24px; }
 .fm-label { white-space: nowrap; font: 500 14px/1 "Margin Sans SC", var(--sans); letter-spacing: .08em; color: var(--ink); transition: color .3s var(--fm-ease); }
-.fm[data-open="true"] .fm-label { color: var(--ink); }
 .fm-burger { position: relative; width: 24px; height: 24px; }
 .fm[data-open="false"] .fm-burger { width: 12px; }
 .fm-burger i { position: absolute; left: 3px; top: 11px; width: 18px; height: 2px; border-radius: 2px; background: var(--ink); transition: transform .4s var(--fm-ease), background .4s var(--fm-ease); }
@@ -104,7 +112,6 @@
 .fm[data-open="true"] .fm-burger i { left: 3px; width: 18px; }
 .fm-burger i:first-child { transform: translateY(-3px); }
 .fm-burger i:last-child { transform: translateY(3px); }
-.fm[data-open="true"] .fm-burger i { background: var(--ink); }
 .fm[data-open="true"] .fm-burger i:first-child { transform: rotate(45deg); }
 .fm[data-open="true"] .fm-burger i:last-child { transform: rotate(-45deg); }
 .fm-bar:focus-visible .fm-label { text-decoration: underline; }

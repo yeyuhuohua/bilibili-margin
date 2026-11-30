@@ -8,7 +8,7 @@ import { installMocks } from './mocks.mjs';
 const ext=resolve(process.env.SMOKE_EXT || 'dist'),out=resolve(process.env.SMOKE_OUT || 'delivery/continuous-corners');
 mkdirSync(out,{recursive:true});
 const context=await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(),'margin-corners-')),{
-  executablePath:process.env.CHROMIUM_PATH || 'C:/Users/asus/AppData/Local/ms-playwright/chromium-1248/chrome-win64/chrome.exe',
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
   headless:true,viewport:{width:1440,height:1000},args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`],
 });
 const results=[];
@@ -22,9 +22,10 @@ try{
   await worker.evaluate(()=>chrome.storage.local.set({'margin:settings':{intro:false,theme:'dark',bg:{mode:'off'}}}));
   const page=await context.newPage();
   await page.goto('https://www.bilibili.com/',{waitUntil:'domcontentloaded'});
-  await page.locator('#margin-root .grid .card').first().waitFor();
+  const cover = page.locator('#margin-root .grid .card a.cover[href]').first();
+  await cover.waitFor();
   check('test browser supports native corner-shape',await page.evaluate(()=>CSS.supports('corner-shape','squircle')));
-  check('video covers use continuous corners',squircle(await shape(page.locator('#margin-root .cover').first())));
+  check('video covers use continuous corners',squircle(await shape(cover)));
   check('footprint panel uses continuous corners',squircle(await shape(page.locator('#margin-root .fp-card'))));
   check('collapsed hero search stays a capsule',round(await shape(page.locator('#margin-root .hero-search'))));
   check('theme track stays round',round(await shape(page.locator('#margin-root .ts'))));
@@ -40,7 +41,7 @@ try{
       await chrome.storage.local.set({'margin:settings':{...s,radius}});
     },radius);
     await page.waitForTimeout(80);
-    const value=await page.locator('#margin-root .cover').first().evaluate(el=>parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    const value=await cover.evaluate(el=>parseFloat(getComputedStyle(el).borderTopLeftRadius));
     check(`radius control ${radius} retains expected dimensions`,Math.abs(value-12*radius/100)<.01);
   }
   await worker.evaluate(()=>chrome.storage.local.set({'margin:settings':{intro:false,theme:'dark',bg:{mode:'off'},radius:100}}));

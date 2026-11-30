@@ -1,6 +1,8 @@
+import type { BiliId } from '../../shared/json';
 import { dynCommentTarget, dynLike, dynPreview, dynReplies, dynReply, dynReplyLike, dynRepost, dynReserve, dynSubReplies, type Dyn, type DynText, type Reply } from '../api/dyn';
 import { fmtAgo, fmtCount, h, icon, ICONS, safeUrl } from './dom';
 import { laterButton } from './later-btn';
+import { cardPlayButton } from './card-play';
 import { openLightbox } from './lightbox';
 import { appUrl, openBili } from '../navigation';
 import { decorateSendButton } from './send-button';
@@ -29,7 +31,7 @@ function replyText(text: string, emotes: Record<string, string> = {}): (Node | s
   return out;
 }
 
-function replyUser(r: Reply, ownerMid = 0): HTMLElement {
+function replyUser(r: Reply, ownerMid: BiliId = 0): HTMLElement {
   const m = r.medal;
   const medalStyle = m ? [
     m.color && `--medal-bg:${m.color}`, m.endColor && `--medal-end:${m.endColor}`,
@@ -37,7 +39,7 @@ function replyUser(r: Reply, ownerMid = 0): HTMLElement {
   ].filter(Boolean).join(';') : '';
   return h('div', { class: 'dy-r-user' },
     h('a', { class: 'dy-r-name', href: `https://space.bilibili.com/${r.mid}`, ...ext }, r.name),
-    ownerMid > 0 && r.mid === ownerMid ? h('span', { class: 'dy-r-tag dy-r-up', 'aria-label': '动态作者' }, 'UP') : null,
+    ownerMid && String(r.mid) === String(ownerMid) ? h('span', { class: 'dy-r-tag dy-r-up', 'aria-label': '动态作者' }, 'UP') : null,
     r.level ? h('img', { class: 'dy-r-level', src: `https://i0.hdslb.com/bfs/seed/jinkela/short/webui/user-profile/img/level_${r.senior ? 'h' : r.level}.svg`, alt: r.senior ? '硬核会员' : `Lv${r.level}`, title: r.senior ? '硬核会员' : `用户等级 Lv${r.level}`, width: '30', height: '30', loading: 'lazy' }) : null,
     m ? h('span', { class: `dy-r-medal${m.firstIcon || m.secondIcon ? ' has-icon' : ''}`, title: `${m.name} ${m.level} 级粉丝勋章`, style: medalStyle },
       m.firstIcon ? h('img', { class: 'dy-r-medal-first', src: m.firstIcon, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
@@ -98,21 +100,20 @@ function observePreview(card: HTMLElement, d: Dyn, update: () => void): void {
   previewObserver.observe(card);
 }
 
-function kindBadge(d: Dyn): HTMLElement {
-  return h('span', { class: d.charging ? 'dy-kind dy-charge' : 'dy-kind' },
-    d.charging ? icon(ICONS.coin) : null, kindLabel(d));
-}
-
 /** 动态卡：杂志式单栏。日期眉标 + 正文 + 媒体（视频横卡 / 图片网格 / 专栏）+ 等宽统计 */
 export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: () => void): HTMLElement {
   const media: (Node | null)[] = [];
   if (d.video) {
-    media.push(h('a', { class: 'dy-video', href: `https://www.bilibili.com/video/${d.video.bvid}`, ...ext },
-      h('span', { class: 'dy-vcover', 'data-bvid': d.video.bvid }, img(d.video.cover, 480, 270), d.video.dur ? h('span', { class: 'dur' }, d.video.dur) : null, laterButton(d.video.bvid)),
+    const link = h('a', { class: 'dy-video', href: `https://www.bilibili.com/video/${d.video.bvid}`, ...ext },
+      h('span', { class: 'dy-vcover', 'data-bvid': d.video.bvid },
+        img(d.video.cover, 480, 270),
+        d.badge ? h('span', { class: 'tag-charge' }, d.badge) : null,
+        d.video.dur ? h('span', { class: 'dur' }, d.video.dur) : null),
       h('span', { class: 'dy-vbody' },
         h('span', { class: 'dy-vtitle' }, d.video.title),
         d.video.desc ? h('span', { class: 'dy-vdesc' }, d.video.desc) : null,
-        h('span', { class: 'dy-vmeta' }, d.video.play ? `${d.video.play} 播放` : 'VIDEO'))));
+        h('span', { class: 'dy-vmeta' }, d.video.play ? `${d.video.play} 播放` : 'VIDEO')));
+    media.push(h('div', { class: 'dy-media' }, link, cardPlayButton(d.video), laterButton(d.video.bvid)));
   }
   if (d.pics.length) {
     const n = Math.min(d.pics.length, 9);
@@ -144,16 +145,7 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
       h('span', {}, h('b', {}, link.title), h('span', {}, [link.kind, link.desc].filter(Boolean).join(' · ')))));
   }
   if (d.reserve) media.push(reserveCard(d));
-  if (d.blocked) {
-    const blocked = d.blocked;
-    media.push(h('section', { class: 'dy-blocked', 'aria-label': d.charging ? '充电专属动态' : '受限动态' },
-      blocked.background ? h('img', { class: 'dy-blocked-bg', src: blocked.background, alt: '', loading: 'lazy', 'aria-hidden': 'true' }) : null,
-      h('div', { class: 'dy-blocked-body' },
-        blocked.icon ? h('img', { class: 'dy-blocked-icon', src: blocked.icon, alt: '', loading: 'lazy' }) : icon(d.charging ? ICONS.coin : ICONS.block),
-        h('strong', {}, blocked.title || (d.charging ? '充电专属动态' : '暂不可查看')),
-        h('p', {}, blocked.message),
-        h('a', { class: 'dy-blocked-action', href: blocked.url, ...ext }, blocked.button))));
-  }
+  if (d.blocked) media.push(blockedCard(d));
   if (d.orig) {
     const original = h('div', { class: 'dy-orig' }, h('div', { class: 'dy-orig-by' }, `@${d.orig.author}`), dynCard(d.orig, true, false, onPreview));
     observeDynamicGlass(original); media.push(original);
@@ -166,28 +158,42 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
     copy = dynamicCopy(d); body.prepend(...copy); onPreview?.();
   };
   if (nested) {
-    const card = clickable(h('div', { class: 'dy nested' }, d.charging ? kindBadge(d) : null, body), d.url);
+    const card = clickable(h('div', { class: 'dy nested' }, body), d.url);
     observePreview(card, d, updatePreview);
     return card;
   }
   const open = () => h('a', { class: 'dy-open', href: d.url, ...ext, title: '查看详情' }, icon(ICONS.arrow));
+  const badgeEl = () => d.badge && !d.blocked?.charging ? h('span', { class: 'dy-charge-badge' }, d.badge) : null;
   // 动态首页：21st SocialPostCard 的作者行（头像 · 名字 · 时间/类型），空间页作者固定所以只留眉标
   const by = withAuthor ? h('div', { class: 'dy-by' },
     h('a', { class: 'dy-by-face', href: `https://space.bilibili.com/${d.mid}`, 'aria-label': `${d.author} 的个人空间`, ...ext }, h('img', { src: d.face ? `${d.face}@80w_80h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })),
     h('div', { class: 'dy-by-b' },
       h('a', { class: 'dy-by-name', href: `https://space.bilibili.com/${d.mid}`, ...ext }, d.author),
-      h('div', { class: 'dy-eyebrow' }, h('span', {}, d.ts ? fmtAgo(d.ts) : d.time), kindBadge(d))),
+      h('div', { class: 'dy-eyebrow' }, h('span', {}, d.ts ? fmtAgo(d.ts) : d.time), h('span', { class: 'dy-kind' }, kindLabel(d)), badgeEl())),
     open()) : null;
-  const el = clickable(h('article', { class: `dy${withAuthor ? ' with-by' : ''}${d.charging ? ' dy-charging' : ''}` },
+  const el = clickable(h('article', { class: `dy${withAuthor ? ' with-by' : ''}` },
     by ?? h('div', { class: 'dy-eyebrow' },
       h('span', {}, d.ts ? fmtAgo(d.ts) : d.time),
-      kindBadge(d),
+      h('span', { class: 'dy-kind' }, kindLabel(d)),
+      badgeEl(),
       h('a', { class: 'dy-open', href: d.url, ...ext, title: '查看详情' }, icon(ICONS.arrow))),
     body,
     actions(d)), d.url);
   dynData.set(el, d);
   observePreview(el, d, updatePreview);
   return el;
+}
+
+function blockedCard(d: Dyn): HTMLElement {
+  const b = d.blocked!;
+  const tag = b.charging ? h('span', { class: 'dy-blocked-tag' }, d.badge || '充电专属') : null;
+  const detail = h('div', { class: 'dy-blocked-body' },
+    h('div', { class: 'dy-blocked-head' }, tag, h('b', {}, b.title)),
+    b.hint ? h('span', { class: 'dy-blocked-hint' }, b.hint) : null);
+  const action = b.action && b.url && safeUrl(b.url)
+    ? h('a', { class: 'dy-blocked-action', href: b.url, ...ext }, b.action, icon(ICONS.arrow))
+    : null;
+  return h('section', { class: b.charging ? 'dy-blocked is-charging' : 'dy-blocked', 'aria-label': b.title }, detail, action);
 }
 
 function reserveCard(d: Dyn): HTMLElement {
@@ -264,20 +270,20 @@ function clickable(el: HTMLElement, url: string): HTMLElement {
 
 function kindLabel(d: Dyn): string {
   if (d.orig) return 'REPOST';
-  if (d.charging) return '充电专属';
-  if (d.blocked) return '受限动态';
   if (d.live) return 'LIVE';
   if (d.video) return 'VIDEO';
   if (d.article) return 'ARTICLE';
   if (d.pics.length) return 'PHOTO';
+  if (d.blocked?.charging) return 'CHARGING';
+  if (d.blocked) return 'NOTICE';
   return 'NOTE';
 }
 
-function replyRow(r: Reply, ownerMid: number, type: number, oid: string, onReply?: () => void): HTMLElement {
+function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply?: () => void): HTMLElement {
   const pictures = r.pics.length ? h('div', { class: `dy-r-pics n${Math.min(r.pics.length, 3)}` },
     ...r.pics.map((src, i) => {
       const link = h('a', { href: src, 'aria-label': `查看评论图片 ${i + 1}`, ...ext },
-        h('img', { src, alt: `评论图片 ${i + 1}`, loading: 'lazy', decoding: 'async' }));
+        h('img', { src, alt: `评论图片 ${i + 1}`, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
       link.addEventListener('click', (e) => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
         e.preventDefault(); e.stopPropagation();
@@ -316,7 +322,7 @@ function replyRow(r: Reply, ownerMid: number, type: number, oid: string, onReply
 }
 
 /** 21st 嵌套回复的缩进与收起交互；B 站楼中楼按根评论分页，首次展开才请求。 */
-function replyThread(r: Reply, type: number, oid: string, active: () => boolean, ownerMid: number,
+function replyThread(r: Reply, type: number, oid: string, active: () => boolean, ownerMid: BiliId,
   onReply: (target: Reply, root: string, append: (reply: Reply | null, message: string, name: string) => void) => void): HTMLElement {
   const choose = (target: Reply) => onReply(target, r.rpid, append);
   const row = replyRow(r, ownerMid, type, oid, () => choose(r));

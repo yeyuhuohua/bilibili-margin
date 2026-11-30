@@ -1,5 +1,6 @@
 /** Local activity and conservative Bilibili history estimates. */
 import { dayKey, hhmm, sanitizeActivity, type Activity, type DayRecord, type FpMessage } from '../../shared/activity';
+import { decimalId, readJson, type BiliId } from '../../shared/json';
 export { dayKey, type Activity, type DayRecord };
 
 const ITEM_CAP = 20 * 60;
@@ -18,17 +19,34 @@ export interface BackfillResult {
 }
 export const failedBackfill = (reason: BackfillReason): BackfillResult => ({ status: 'fail', reason, pages: 0, days: 0, entries: 0 });
 
-/** Reject both transport errors and an explicit { ok: false } from the worker. */
+export class ContextInvalidatedError extends Error {
+  readonly code = 'contextInvalidated';
+  constructor() { super('Extension context invalidated'); }
+}
+
+const RETRY_DELAYS = [250, 600];
+// A content script always has a runtime ID until its extension context is invalidated.
+const isContextInvalidated = () => typeof document !== 'undefined' && !chrome.runtime?.id;
+const TRANSIENT_MESSAGE_ERROR = /receiving end does not exist|(?:message channel|message port|connection) (?:was )?closed|disconnected port|timed?\s*out|timeout|超时/i;
+
+/** Retry transport failures and reject an explicit { ok: false } from the worker. */
 async function send(m: FpMessage): Promise<{ ok: true; data?: unknown }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const reply = await Promise.race([
-      chrome.runtime.sendMessage(m),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('足迹后台响应超时')), 8_000); }),
-    ]);
-    if (!reply || reply.ok !== true) throw new Error('足迹后台未确认保存，请刷新页面后重试');
-    return reply;
-  } finally { if (timer !== undefined) clearTimeout(timer); }
+  for (let attempt = 0; ; attempt++) {
+    if (isContextInvalidated()) throw new ContextInvalidatedError();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const reply = await Promise.race([
+        chrome.runtime.sendMessage(m),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('足迹后台响应超时')), 8_000); }),
+      ]);
+      if (!reply || reply.ok !== true) throw new Error('足迹后台未确认保存，请刷新页面后重试');
+      return reply;
+    } catch (error) {
+      if (isContextInvalidated() || /extension context invalidated/i.test(String(error))) throw new ContextInvalidatedError();
+      if (attempt >= RETRY_DELAYS.length || !TRANSIENT_MESSAGE_ERROR.test(String(error))) throw error;
+    } finally { if (timer !== undefined) clearTimeout(timer); }
+    await new Promise<void>((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt]));
+  }
 }
 
 export async function loadActivity(): Promise<Activity> {
@@ -47,7 +65,7 @@ interface HistoryItem {
   view_at: number; duration?: number; progress?: number;
   history?: { business?: string; oid?: number | string; bvid?: string; epid?: number | string; cid?: number | string; page?: number };
 }
-interface Cursor { max?: number; view_at?: number; business?: string }
+interface Cursor { max?: BiliId; view_at?: number; business?: string }
 interface HistoryPage { code: number; data?: { list?: HistoryItem[]; cursor?: Cursor } }
 class HistoryError extends Error { constructor(readonly reason: BackfillReason) { super(reason); } }
 
@@ -73,7 +91,7 @@ async function requestPage(query: URLSearchParams, signal?: AbortSignal): Promis
     });
     if (!r.ok) throw new HistoryError('http');
     let j: HistoryPage;
-    try { j = await r.json(); } catch { throw new HistoryError('malformed'); }
+    try { j = await readJson<HistoryPage>(r, ['max']); } catch { throw new HistoryError('malformed'); }
     if (!j || typeof j.code !== 'number') throw new HistoryError('malformed');
     if (j.code === -101) throw new HistoryError('nologin');
     if (j.code !== 0) throw new HistoryError('api');
@@ -94,7 +112,7 @@ async function collectHistory(since: Date, signal?: AbortSignal, options: ReadOp
   const sums: Record<string, number> = {}, firsts: Record<string, string> = {};
   const seenCursors = new Set<string>(['0|0|']);
   const seenItems = new Set<string>();
-  let max = 0, viewAt = 0, business = '', oldest = Infinity;
+  let max = '0', viewAt = 0, business = '', oldest = Infinity;
   let reached = false, pages = 0, entries = 0, malformed = false;
   let reason: BackfillReason | undefined;
   for (let page = 0; page < (options.deep ? DEEP_HISTORY_PAGES : HISTORY_PAGES); page++) {
@@ -125,11 +143,11 @@ async function collectHistory(since: Date, signal?: AbortSignal, options: ReadOp
       options.onProgress?.(pages, entries);
       if (reached || !list.length) { reached = true; break; }
       const c = j.data!.cursor;
-      const nextMax = c?.max ?? 0, nextView = c?.view_at ?? 0;
-      if (!c || !Number.isFinite(nextMax) || !Number.isFinite(nextView) || nextMax < 0 || nextView < 0 || (c.business !== undefined && typeof c.business !== 'string')) {
+      const nextMax = decimalId(c?.max ?? 0), nextView = c?.view_at ?? 0;
+      if (!c || nextMax === undefined || !Number.isFinite(nextView) || nextView < 0 || (c.business !== undefined && typeof c.business !== 'string')) {
         reason = 'cursor'; break;
       }
-      if (!nextMax && !nextView) { reached = true; break; }
+      if (nextMax === '0' && !nextView) { reached = true; break; }
       const nextBusiness = c.business ?? '';
       const key = `${nextMax}|${nextView}|${nextBusiness}`;
       if (seenCursors.has(key)) { reason = 'cursor'; break; }

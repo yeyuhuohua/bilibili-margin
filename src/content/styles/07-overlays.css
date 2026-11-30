@@ -1,7 +1,7 @@
 /* ── 吸顶分类栏：液态玻璃胶囊（与顶栏同一套） ── */
 .bar-mark { height: 6px; margin-bottom: -6px; pointer-events: none; }
 .bar .eyebrow { max-height: 20px; overflow: hidden; transition: opacity .2s var(--ease-out); }
-.bar .tabs, .bar .refresh { backdrop-filter: none; }
+.bar .tabs, .bar .refresh, .bar .rank-link, .bar .batch-bar, .bar .classic-sources { backdrop-filter: none; }
 .bar.stuck, .app:not([data-bg="off"]) .bar.stuck {
   padding-top: 12px; padding-bottom: 0; background: none; backdrop-filter: none; border-bottom-color: transparent; pointer-events: none;
 }
@@ -9,7 +9,7 @@
 .bar.stuck .bar-row > * { pointer-events: auto; }
 .bar .tabs { border-radius: 99em; }
 .bar .tab { transition: color .2s var(--ease-out), background-color .2s var(--ease-out); border-radius: 99em; white-space: nowrap; }
-.bar.stuck .tabs, .bar.stuck .refresh {
+.bar.stuck .tabs, .bar.stuck .refresh, .bar.stuck .rank-link, .bar.stuck .batch-bar, .bar.stuck .classic-sources {
   background-color: color-mix(in srgb, var(--c-glass) 12%, color-mix(in srgb, var(--canvas) 50%, transparent));
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--c-light) calc(var(--reflex-light) * 10%), transparent),
@@ -23,14 +23,18 @@
     0 6px 16px 0 color-mix(in srgb, var(--c-dark) calc(var(--reflex-dark) * 8%), transparent);
   border-color: transparent;
 }
-.bar:not(.stuck) .tabs, .bar:not(.stuck) .refresh { backdrop-filter: none !important; }
+.bar:not(.stuck) .tabs, .bar:not(.stuck) .refresh, .bar:not(.stuck) .rank-link, .bar:not(.stuck) .batch-bar, .bar:not(.stuck) .classic-sources { backdrop-filter: none !important; }
 .bar.stuck .tabs { gap: 2px; padding: 4px; }
 .bar.stuck .tab { font-size: 16px; padding: 8px 20px; color: color-mix(in srgb, var(--ink) 62%, transparent); }
 .bar.stuck .tab[aria-selected="true"] { color: var(--ink); background-color: color-mix(in srgb, var(--ink) 9%, transparent); }
 .bar.stuck .tab[aria-selected="true"]::after { opacity: 0; }
-.bar.stuck .refresh { height: 40px; color: color-mix(in srgb, var(--ink) 72%, transparent); }
+.bar.stuck .refresh, .bar.stuck .rank-link { height: 40px; color: color-mix(in srgb, var(--ink) 72%, transparent); }
+.bar.stuck .classic-sources { height: 40px; }
 .bar:not([data-tab="popular"]) .rank-link { display: none; }
 .bar .rank-link { white-space: nowrap; }
+@media (max-width: 760px) {
+  .bar[data-tab="classic"] .bar-row { gap: 8px; flex-wrap: wrap; }
+}
 @media (max-width: 680px) {
   .bar-row { gap: 8px; flex-wrap: wrap; }
   .bar .tabs { gap: 13px; }
@@ -38,9 +42,11 @@
   .bar .tab { font-size: 16px; }
   .bar.stuck .tab { padding: 6px 9px; }
   .bar .bar-acts > .ghost { padding-inline: 9px; }
+  .bar[data-tab="classic"] .bar-acts { max-width: 100%; flex-wrap: wrap; gap: 6px; }
+  .bar .classic-sources button { padding-inline: 6px; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .bar.stuck .tabs, .bar.stuck .refresh { backdrop-filter: none !important; background-color: var(--surface); }
+  .bar.stuck .tabs, .bar.stuck .refresh, .bar.stuck .rank-link, .bar.stuck .batch-bar, .bar.stuck .classic-sources { backdrop-filter: none !important; background-color: var(--surface); }
 }
 
 /* ── 命令面板（21st Command Palette 移植） ── */
@@ -109,6 +115,9 @@
 .cp-chip[aria-selected="true"] { background: var(--ink); color: var(--canvas); }
 .cp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
 .cp-list, .cp-side { overflow: auto; padding: 6px 0 8px; overscroll-behavior: contain; scrollbar-width: none; }
+.cp-hist-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px 8px; border-bottom: 1px solid var(--line); color: var(--muted); font: 12px/1.4 var(--sans); }
+.cp-hist-enable { flex: none; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--chip); color: var(--ink); font: 500 12px/1.3 var(--sans); cursor: pointer; }
+.cp-hist-enable:hover { background: var(--surface); border-color: var(--muted); }
 .cp-side { border-left: 1px solid var(--line); background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
 .cp-side .cp-item { min-height: 36px; }
 .cp-side .cp-t { font-size: 13px; }
@@ -236,6 +245,8 @@
 @media (prefers-reduced-motion: reduce) { .card.sk .cover::after, .card.sk .line::after, .dw-item.sk .dw-cover::after, .dw-item.sk .line::after { animation: none; } }
 
 /* ── 刻度尺滚动进度（21st Scroll Bars 移植，播放页右缘） ── */
+.page-back-top { position: fixed; right: 24px; bottom: 24px; z-index: 10; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--surface); color: var(--ink); box-shadow: var(--ring), var(--sh-sm); }
+.page-back-top[hidden], .app.sheeted .page-back-top { display: none; }
 .sr { position: fixed; right: 4px; top: 50%; z-index: 25; transform: translateY(-50%); padding: 16px 8px 16px 6px; opacity: 0; transition: opacity .3s var(--ease-out); }
 .sr[data-on="true"] { opacity: 1; }
 .app.sheeted .sr { visibility: hidden; pointer-events: none; }
@@ -250,3 +261,44 @@
 .sr:hover .sr-pct { opacity: 1; }
 .sr:not([data-on="true"]) .sr-track i { transition-delay: 0s; }
 
+.vm-layer { position: fixed; inset: 0; z-index: 85; pointer-events: none; }
+.vm-layer[hidden], .vm-layer [hidden] { display: none; }
+.vm-layer[data-state="open"] { pointer-events: auto; }
+.app:not(.wt):has(> .vm-layer[data-state="open"]) { overflow: hidden; }
+.vm-scrim { position: absolute; inset: 0; background: rgb(13 14 16 / .52); backdrop-filter: blur(10px); }
+.vm-panel {
+  position: absolute; inset: 0; margin: auto; width: min(1320px, calc(100% - 32px)); height: min(860px, calc(100% - 32px));
+  display: flex; flex-direction: column; overflow: hidden; pointer-events: auto;
+  border-radius: 22px; background: var(--canvas); color: var(--ink); box-shadow: var(--lg-rim), var(--sh-lg);
+  outline: 1px solid color-mix(in srgb, var(--ink) 15%, transparent); outline-offset: -1px;
+}
+.vm-top { position: absolute; top: 10px; right: 12px; left: 16px; z-index: 2; display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.vm-title-text {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 13px/1.4 var(--sans);
+  padding: 6px 12px; border-radius: 999px; background: var(--surface); color: var(--ink);
+}
+.vm-layer[data-state="open"] .vm-title-text { display: none; }
+.vm-controls {
+  flex: none; display: inline-flex; gap: 3px; padding: 4px; margin-left: auto; border-radius: 999px; pointer-events: auto;
+  background: color-mix(in srgb, var(--surface) 78%, transparent); box-shadow: var(--lg-rim), var(--sh-sm);
+}
+.vm-ctrl { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer; }
+.vm-ctrl:hover, .vm-ctrl:focus-visible { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.vm-ctrl-close:hover { background: color-mix(in srgb, #e5484d 18%, transparent); }
+.vm-ctrl svg { width: 16px; height: 16px; }
+.vm-frame-wrap { position: relative; flex: 1; min-height: 0; }
+.vm-frame { display: block; border: 0; width: 100%; height: 100%; }
+.vm-loading { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 12px; background: var(--canvas); color: var(--ink); }
+.vm-layer[data-state="minimized"] .vm-scrim, .vm-layer[data-state="minimized"] .vm-frame-wrap { visibility: hidden; pointer-events: none; }
+.vm-layer[data-state="minimized"] .vm-panel {
+  inset: auto 16px 16px auto; width: min(344px, calc(100% - 32px)); height: 52px; border-radius: 26px;
+  background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(16px) saturate(140%);
+}
+.vm-layer[data-state="minimized"] .vm-top { inset: 6px; }
+.vm-layer[data-state="minimized"] .vm-title-text { background: transparent; }
+.app[data-glass="flat"] :is(.vm-controls, .vm-panel) { background: var(--surface); backdrop-filter: none; }
+.app[data-glass="flat"] .vm-scrim { backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .vm-controls, .vm-layer[data-state="minimized"] .vm-panel { background: var(--surface); backdrop-filter: none; }
+  .vm-scrim { backdrop-filter: none; }
+}

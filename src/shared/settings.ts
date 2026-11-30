@@ -1,6 +1,14 @@
 import { BATCH_DEFAULT, clampBatchSize } from './batch';
 
 export type Theme = 'auto' | 'light' | 'dark';
+export type ClassicSource = 'follow' | 'like' | 'coin' | 'fav';
+export const CLASSIC_SOURCES: readonly ClassicSource[] = ['follow', 'like', 'coin', 'fav'];
+
+export function normalizeClassicSources(value: unknown): ClassicSource[] {
+  const active = Array.isArray(value) ? CLASSIC_SOURCES.filter(source => value.includes(source)) : [];
+  return active.length ? active : [...CLASSIC_SOURCES];
+}
+
 export const REDESIGN_PAGES = ['home', 'feed', 'live', 'watch'] as const;
 export type RedesignPage = typeof REDESIGN_PAGES[number];
 export const REDESIGN_LABELS: Record<RedesignPage, string> = { home: '首页', feed: '动态', live: '直播', watch: '播放页' };
@@ -10,8 +18,8 @@ export type ShaderId = 'aurora' | 'silk' | 'mesh' | 'grain' | 'ice' | 'veil' | '
 export type BgMode = 'random' | 'fixed' | 'image' | 'off';
 
 /** 首页可以隐藏的部件（v0.43）：首页顶部的搜索框、日期栏、换一批按钮，以及卡片上的各项信息 */
-export type HomeBit = 'search' | 'date' | 'refresh' | 'author' | 'views' | 'danmaku' | 'ago' | 'dur' | 'reason';
-export const HOME_BITS: HomeBit[] = ['search', 'date', 'refresh', 'author', 'views', 'danmaku', 'ago', 'dur', 'reason'];
+export type HomeBit = 'search' | 'date' | 'refresh' | 'author' | 'views' | 'danmaku' | 'ago' | 'dur' | 'reason' | 'modalPlay';
+export const HOME_BITS: HomeBit[] = ['search', 'date', 'refresh', 'author', 'views', 'danmaku', 'ago', 'dur', 'reason', 'modalPlay'];
 
 /** 首页可排序的板块（v0.47）：搜索区、足迹+天气、分类栏、视频流、页脚 */
 export type HomeSection = 'hero' | 'dash' | 'toolbar' | 'feed' | 'footer';
@@ -81,6 +89,9 @@ export interface Settings {
   autoWeb: boolean;
   /** 网页全屏时可以往下滚动看评论（播放器跟着滚走） */
   webScroll: boolean;
+  /** 播放页向下滚动时自动隐藏固定顶栏，上滚或移到顶部边缘时恢复（#258） */
+  watchHeaderHide: boolean;
+  headerStatic: boolean;
   /** v0.49：播放页 X / C 减速加速 0.1×、Z 在当前倍速与 1× 之间切换（B 站评论建议） */
   speedKeys: boolean;
   /** v0.49：楼中楼按回复关系缩进成对话树（参考 BewlyCat，B 站评论建议） */
@@ -88,13 +99,16 @@ export interface Settings {
   /** 首页每行几个视频：0 = 按窗口宽度自动，4 / 5 = 固定 */
   cols: 0 | 4 | 5 | 6;
   homeDefaultTab: 'rcmd' | 'popular' | 'following' | 'classic';
+  classicSources: ClassicSource[];
   homeWidth: 'current' | 'compact' | 'fluid';
-  /** 点击「推荐 / 热门 / 关注老片」分类标签刷新列表 */
+  /** 点击当前分类标签刷新列表 */
   tabRefresh: boolean;
   /** 推荐批次导航：每次「换一批」只加载一页，按每批视频数切窗，底部左右箭头翻批 */
   batchNav: boolean;
   /** 每批视频数 */
   batchSize: number;
+  /** 按网格列数显示两行 */
+  batchAutoSize: boolean;
   /** 批次条中间的刷新按钮；关闭后只剩左右箭头 */
   batchRefresh: boolean;
   /** 每次加载或换一批后预载下一轮；关闭则到末批点右箭头才请求 */
@@ -110,6 +124,10 @@ export interface Settings {
   headOrder: string[];
   headLabels: boolean;
   feedLayout: 'classic' | 'sidebar';
+  /** 动态正文字号（px，#272）：14 / 16 默认 / 18 / 20 */
+  dynamicSize: 14 | 16 | 18 | 20;
+  /** 动态页自动刷新：停在顶部时发现新动态自动刷新（关闭时仅显示顶部新动态提示胶囊） */
+  feedAutoRefresh: boolean;
   /** 内容缩放（v0.47.1，评论区：字有点小）：首页和接管页正文区整体放大，100 / 110 / 120 */
   zoom: 100 | 110 | 120;
   /** Ctrl+K 打开命令面板（v0.47.2，评论区：和浏览器 / 其他扩展的 Ctrl+K 冲突时可以关掉，/ 键仍可用） */
@@ -129,10 +147,18 @@ export interface Settings {
   /** 搜索框展开成命令面板的动画速度（%）：50–200，100 = 默认 */
   paletteSpeed: number;
   searchStyle: 'classic' | 'new';
+  /** 隐藏热搜：关闭搜索框热搜轮播、搜索面板热搜词与动态页右侧热搜榜 */
+  hideHotSearch: boolean;
   /** 有 B 站播放器时自动进入宽屏（v0.47），番剧、列表等页面同样生效 */
   wide: boolean;
   /** 播放器独立圆角，关闭时不影响页面卡片 */
   playerCorners: boolean;
+  /** RTX 视频增强直通兼容：关闭播放器圆角裁剪与叠加层滤镜，确保视频直通 Windows DirectComposition 硬件叠加层 */
+  rtxCompat: boolean;
+  /** 播放页 SDR 转 HDR 增强（默认关闭，可用播放器 HDR 按钮或 Alt+H 一键开关） */
+  hdrEnhance: boolean;
+  /** SDR 转 HDR 增强强度 */
+  hdrStrength: 'soft' | 'standard' | 'vivid';
   /** 连播方式扩展：按合集/分P/番剧/推荐分别控制连播；默认关闭，开启后才接管 */
   autoplayExt: boolean;
   /** 隐藏广告与推广（v0.47），默认开启；只做展示层过滤 */
@@ -195,14 +221,18 @@ export const DEFAULTS: Settings = {
   favColumns: 3,
   autoWeb: false,
   webScroll: true,
+  watchHeaderHide: false,
+  headerStatic: false,
   speedKeys: true,
   replyTree: true,
   cols: 0,
   homeDefaultTab: 'rcmd',
+  classicSources: [...CLASSIC_SOURCES],
   homeWidth: 'current',
   tabRefresh: false,
   batchNav: false,
   batchSize: BATCH_DEFAULT,
+  batchAutoSize: true,
   batchRefresh: true,
   batchPrefetch: false,
   homeHide: [],
@@ -212,6 +242,8 @@ export const DEFAULTS: Settings = {
   headOrder: [],
   headLabels: false,
   feedLayout: 'classic',
+  dynamicSize: 16,
+  feedAutoRefresh: false,
   zoom: 100,
   cmdK: true,
   cdn: '',
@@ -222,8 +254,12 @@ export const DEFAULTS: Settings = {
   uiEffects: true,
   paletteSpeed: 100,
   searchStyle: 'classic',
+  hideHotSearch: false,
   wide: false,
   playerCorners: true,
+  rtxCompat: false,
+  hdrEnhance: false,
+  hdrStrength: 'standard',
   autoplayExt: false,
   hideAds: true,
   sponsorSkip: false,
@@ -264,8 +300,8 @@ function strList(v: unknown): string[] {
 const KEY = 'margin:settings';
 export const BG_IMAGE_KEY = 'margin:bg-image';
 
-function merge(raw: Partial<Settings> | undefined): Settings {
-  const r = raw ?? {};
+function merge(raw: (Partial<Settings> & { autoUpdate?: unknown }) | undefined): Settings {
+  const { autoUpdate: _legacy, ...r } = raw ?? {};
   return {
     ...DEFAULTS,
     ...r,
@@ -284,12 +320,16 @@ function merge(raw: Partial<Settings> | undefined): Settings {
     headOrder: strList(r.headOrder),
     headLabels: r.headLabels === true,
     feedLayout: r.feedLayout === 'sidebar' ? 'sidebar' : 'classic',
+    dynamicSize: r.dynamicSize === 14 || r.dynamicSize === 18 || r.dynamicSize === 20 ? r.dynamicSize : 16,
+    feedAutoRefresh: r.feedAutoRefresh === true,
     zoom: r.zoom === 110 || r.zoom === 120 ? r.zoom : 100,
     homeDefaultTab: r.homeDefaultTab === 'popular' || r.homeDefaultTab === 'following' || r.homeDefaultTab === 'classic' ? r.homeDefaultTab : 'rcmd',
+    classicSources: normalizeClassicSources(r.classicSources),
     homeWidth: r.homeWidth === 'compact' || r.homeWidth === 'fluid' ? r.homeWidth : 'current',
     tabRefresh: r.tabRefresh === true,
     batchNav: r.batchNav === true,
     batchSize: clampBatchSize(r.batchSize),
+    batchAutoSize: typeof r.batchAutoSize === 'boolean' ? r.batchAutoSize : clampBatchSize(r.batchSize) === BATCH_DEFAULT,
     batchRefresh: r.batchRefresh !== false,
     batchPrefetch: r.batchPrefetch === true,
     cmdK: r.cmdK !== false,
@@ -301,8 +341,14 @@ function merge(raw: Partial<Settings> | undefined): Settings {
     uiEffects: r.uiEffects !== false,
     paletteSpeed: clampPaletteSpeed(r.paletteSpeed),
     searchStyle: r.searchStyle === 'new' ? 'new' : 'classic',
+    hideHotSearch: r.hideHotSearch === true,
     wide: r.wide === true,
+    watchHeaderHide: r.watchHeaderHide === true,
+    headerStatic: r.headerStatic === true,
     playerCorners: r.playerCorners !== false,
+    rtxCompat: r.rtxCompat === true,
+    hdrEnhance: r.hdrEnhance === true,
+    hdrStrength: r.hdrStrength === 'soft' || r.hdrStrength === 'vivid' ? r.hdrStrength : 'standard',
     autoplayExt: r.autoplayExt === true,
     hideAds: r.hideAds !== false,
     sponsorSkip: r.sponsorSkip === true,
@@ -332,17 +378,39 @@ export function redesignEnabled(s: Settings, page?: RedesignPage): boolean {
   return s.enabled && (page === 'home' || s.watch) && (!page || !s.pageOff.includes(page));
 }
 
-export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
-  const next = merge({ ...(await loadSettings()), ...patch });
-  await chrome.storage.local.set({ [KEY]: next });
-  return next;
+type SettingsPatch = Omit<Partial<Settings>, 'filters' | 'bg'> & { filters?: Partial<Filters>; bg?: Partial<Background> };
+export type SettingsWrite = { margin: 'settings'; patch: SettingsPatch; replace?: boolean };
+
+let writes: Promise<void> = Promise.resolve();
+export function writeSettings({ patch, replace }: SettingsWrite): Promise<Settings> {
+  const write = writes.then(async () => {
+    const current = replace ? DEFAULTS : await loadSettings();
+    const next = merge({ ...current, ...patch, filters: { ...current.filters, ...patch.filters }, bg: { ...current.bg, ...patch.bg } });
+    await chrome.storage.local.set({ [KEY]: next });
+    return next;
+  });
+  writes = write.then(() => {}, () => {});
+  return write;
 }
 
-export function onSettingsChange(cb: (s: Settings, prev: Settings) => void): void {
-  chrome.storage.onChanged.addListener((changes, area) => {
+async function submitSettings(message: SettingsWrite): Promise<Settings> {
+  // All live tabs and the popup share the worker's FIFO. Storage-only callers share the local FIFO.
+  if (!chrome.runtime?.sendMessage) return writeSettings(message);
+  const reply = await chrome.runtime.sendMessage(message);
+  if (!reply?.settings) throw new Error('设置保存失败');
+  return reply.settings;
+}
+export function saveSettings(patch: SettingsPatch): Promise<Settings> {
+  return submitSettings({ margin: 'settings', patch });
+}
+
+export function onSettingsChange(cb: (s: Settings, prev: Settings) => void): () => void {
+  const listener: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
     if (area !== 'local' || !changes[KEY]) return;
     cb(merge(changes[KEY].newValue as Partial<Settings>), merge(changes[KEY].oldValue as Partial<Settings>));
-  });
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
 }
 
 /**
@@ -362,10 +430,11 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.uiEffects === 'boolean') out.uiEffects = r.uiEffects;
   if (typeof r.dynamicVideoOnly === 'boolean') out.dynamicVideoOnly = r.dynamicVideoOnly;
   if (r.favColumns === 2 || r.favColumns === 3 || r.favColumns === 4) out.favColumns = r.favColumns;
-  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'speedKeys' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
+  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'watchHeaderHide' | 'headerStatic' | 'speedKeys' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
   bool('sponsorSkip'); bool('danmakuJump');
   bool('danmakuAirborne');
-  bool('enabled'); bool('hoverPreview'); bool('watch'); bool('intro'); bool('footprint'); bool('weather'); bool('favDirect'); bool('autoWeb'); bool('webScroll'); bool('speedKeys'); bool('replyTree'); bool('idDrag'); bool('monoNum');
+  bool('headerStatic');
+  bool('enabled'); bool('hoverPreview'); bool('watch'); bool('intro'); bool('footprint'); bool('weather'); bool('favDirect'); bool('autoWeb'); bool('webScroll'); bool('watchHeaderHide'); bool('speedKeys'); bool('replyTree'); bool('idDrag'); bool('monoNum');
   bool('reduceMotion'); bool('wide'); bool('hideAds'); bool('msgRemind'); bool('appFeed'); bool('rerank'); bool('headHover'); bool('tabRefresh');
   if (r.radius === 0 || r.radius === 50 || r.radius === 100 || r.radius === 150) out.radius = r.radius;
   if (r.commentSize === 14 || r.commentSize === 15 || r.commentSize === 16 || r.commentSize === 17) out.commentSize = r.commentSize;
@@ -374,21 +443,29 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (Array.isArray(r.headOrder)) out.headOrder = strList(r.headOrder);
   if (typeof r.headLabels === 'boolean') out.headLabels = r.headLabels;
   if (r.feedLayout === 'classic' || r.feedLayout === 'sidebar') out.feedLayout = r.feedLayout;
+  if (r.dynamicSize === 14 || r.dynamicSize === 16 || r.dynamicSize === 18 || r.dynamicSize === 20) out.dynamicSize = r.dynamicSize;
+  if (typeof r.feedAutoRefresh === 'boolean') out.feedAutoRefresh = r.feedAutoRefresh;
   if (typeof r.cmdK === 'boolean') out.cmdK = r.cmdK;
   if (typeof r.cdn === 'string') out.cdn = cleanHost(r.cdn);
   if (r.zoom === 100 || r.zoom === 110 || r.zoom === 120) out.zoom = r.zoom;
   if (r.titleFont === 'serif' || r.titleFont === 'sans') out.titleFont = r.titleFont;
   if (r.cols === 0 || r.cols === 4 || r.cols === 5 || r.cols === 6) out.cols = r.cols;
   if (r.homeDefaultTab === 'rcmd' || r.homeDefaultTab === 'popular' || r.homeDefaultTab === 'following' || r.homeDefaultTab === 'classic') out.homeDefaultTab = r.homeDefaultTab;
+  out.classicSources = normalizeClassicSources(r.classicSources);
   if (r.homeWidth === 'current' || r.homeWidth === 'compact' || r.homeWidth === 'fluid') out.homeWidth = r.homeWidth;
   if (typeof r.playerCorners === 'boolean') out.playerCorners = r.playerCorners;
+  if (typeof r.rtxCompat === 'boolean') out.rtxCompat = r.rtxCompat;
+  if (typeof r.hdrEnhance === 'boolean') out.hdrEnhance = r.hdrEnhance;
+  if (r.hdrStrength === 'soft' || r.hdrStrength === 'standard' || r.hdrStrength === 'vivid') out.hdrStrength = r.hdrStrength;
   if (typeof r.autoplayExt === 'boolean') out.autoplayExt = r.autoplayExt;
   if (typeof r.feedFollowList === 'boolean') out.feedFollowList = r.feedFollowList;
   if (typeof r.paletteSpeed === 'number') out.paletteSpeed = clampPaletteSpeed(r.paletteSpeed);
   if (r.searchStyle === 'classic' || r.searchStyle === 'new') out.searchStyle = r.searchStyle;
+  if (typeof r.hideHotSearch === 'boolean') out.hideHotSearch = r.hideHotSearch;
   if (typeof r.batchNav === 'boolean') out.batchNav = r.batchNav;
   if (typeof r.batchRefresh === 'boolean') out.batchRefresh = r.batchRefresh;
   if (typeof r.batchPrefetch === 'boolean') out.batchPrefetch = r.batchPrefetch;
+  if (typeof r.batchAutoSize === 'boolean') out.batchAutoSize = r.batchAutoSize;
   if (typeof r.batchSize === 'number') out.batchSize = clampBatchSize(r.batchSize);
   if (Array.isArray(r.homeHide)) out.homeHide = HOME_BITS.filter((b) => (r.homeHide as unknown[]).includes(b));
   if (Array.isArray(r.homeOrder)) out.homeOrder = normalizeHomeOrder(r.homeOrder);
@@ -414,5 +491,5 @@ export function sanitizeSettings(raw: unknown): Settings | null {
 
 /** 整份替换设置（导入用） */
 export async function replaceSettings(next: Settings): Promise<void> {
-  await chrome.storage.local.set({ [KEY]: merge(next) });
+  await submitSettings({ margin: 'settings', patch: next, replace: true });
 }

@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
-  loadSettings, saveSettings, sanitizeSettings, normalizeHomeOrder,
+  loadSettings, saveSettings, onSettingsChange, writeSettings, sanitizeSettings, normalizeHomeOrder,
   cleanFont, cleanHost, DEFAULTS, clampPaletteSpeed, redesignEnabled,
 } from '../../src/shared/settings';
 
@@ -19,6 +19,40 @@ const setChromeMock = () => {
 };
 
 describe('settings 迁移（merge / loadSettings）', () => {
+  it('后台保存失败后队列仍处理其他页面的 patch', async () => {
+    const sendMessage = vi.fn(async request => ({ settings: await writeSettings(request) }));
+    Object.assign(chrome, { runtime: { sendMessage } });
+    vi.spyOn(chrome.storage.local, 'set').mockRejectedValueOnce(new Error('disk full'));
+    const failure = expect(saveSettings({ theme: 'dark' })).rejects.toThrow('disk full');
+    const next = saveSettings({ filters: { keywords: ['cats'] } });
+    await failure;
+    expect(await next).toMatchObject({ theme: 'auto', filters: { keywords: ['cats'] } });
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('退订时移除原始 settings 监听器', () => {
+    const callbacks = new Set<Function>();
+    Object.assign(chrome.storage.onChanged, {
+      addListener: (cb: Function) => callbacks.add(cb),
+      removeListener: (cb: Function) => callbacks.delete(cb),
+    });
+    const changed = vi.fn();
+    const off = onSettingsChange(changed);
+    const fire = () => callbacks.forEach(cb => cb({ 'margin:settings': { newValue: { theme: 'dark' } } }, 'local'));
+    fire(); off(); fire();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(callbacks.size).toBe(0);
+  });
+  it('并发 patch 按提交顺序合并最新的顶层及嵌套字段', async () => {
+    await Promise.all([
+      saveSettings({ theme: 'dark', filters: { ups: ['42'] }, bg: { shader: 'gate' } }),
+      saveSettings({ privacyExternal: true, filters: { minViews: 20 }, bg: { mode: 'fixed' } }),
+      saveSettings({ filters: { minViews: 25 } }),
+    ]);
+    expect(await loadSettings()).toMatchObject({
+      theme: 'dark', privacyExternal: true, filters: { ups: ['42'], minViews: 25 }, bg: { shader: 'gate', mode: 'fixed' },
+    });
+  });
   it('按页面重设计默认保持现状，保存和导入仅接受已知页面', async () => {
     expect((await loadSettings()).pageOff).toEqual([]);
     await saveSettings({ pageOff: ['home', 'feed'] });
@@ -57,6 +91,24 @@ describe('settings 迁移（merge / loadSettings）', () => {
     expect(sanitizeSettings({playerCorners:false})?.playerCorners).toBe(false);
     expect(sanitizeSettings({playerCorners:'false'})?.playerCorners).toBe(true);
   });
+  it('播放页顶栏下滚自动隐藏默认关闭，仅接受显式布尔值', async () => {
+    expect(DEFAULTS.watchHeaderHide).toBe(false);
+    expect((await loadSettings()).watchHeaderHide).toBe(false);
+    await saveSettings({ watchHeaderHide: true });
+    expect((await loadSettings()).watchHeaderHide).toBe(true);
+    expect(sanitizeSettings({ watchHeaderHide: true })?.watchHeaderHide).toBe(true);
+    expect(sanitizeSettings({ watchHeaderHide: 'true' })?.watchHeaderHide).toBe(false);
+  });
+  it('静态顶栏默认关闭，可保存并且只接受布尔值', async () => {
+    expect(DEFAULTS.headerStatic).toBe(false);
+    for (const [stored, expected] of [[undefined, false], ['true', false], [false, false], [true, true]] as const) {
+      store.set('margin:settings', { headerStatic: stored });
+      expect((await loadSettings()).headerStatic).toBe(expected);
+      expect(sanitizeSettings({ headerStatic: stored })?.headerStatic).toBe(expected);
+    }
+    await saveSettings({ headerStatic: false });
+    expect((await loadSettings()).headerStatic).toBe(false);
+  });
   it('旧设置使用经典搜索，切换新版可以保存和重新载入', async () => {
     store.set('margin:settings', {});
     expect((await loadSettings()).searchStyle).toBe('classic');
@@ -79,6 +131,24 @@ describe('settings 迁移（merge / loadSettings）', () => {
   it('空存储 → 全部默认值', async () => {
     const s = await loadSettings();
     expect(s).toEqual(DEFAULTS);
+  });
+
+  it.each([
+    [undefined, ['follow', 'like', 'coin', 'fav']],
+    [['fav', 'like'], ['like', 'fav']],
+    [['coin', false, 'unknown', 'coin', 'follow'], ['follow', 'coin']],
+    [[], ['follow', 'like', 'coin', 'fav']],
+    [['unknown'], ['follow', 'like', 'coin', 'fav']],
+    ['like', ['follow', 'like', 'coin', 'fav']],
+  ])('老片回顾来源 %j 从存储和导入统一校验', async (classicSources, expected) => {
+    store.set('margin:settings', { classicSources });
+    expect((await loadSettings()).classicSources).toEqual(expected);
+    expect(sanitizeSettings({ classicSources })?.classicSources).toEqual(expected);
+  });
+
+  it('保存部分回顾来源后按标准顺序重新载入', async () => {
+    await saveSettings({ classicSources: ['fav', 'like'] });
+    expect((await loadSettings()).classicSources).toEqual(['like', 'fav']);
   });
 
   it('控件动效独立保存，旧设置默认开启，平面质感可导入', async () => {
@@ -131,6 +201,56 @@ describe('settings 迁移（merge / loadSettings）', () => {
     expect(sanitizeSettings({ batchNav: true })?.batchNav).toBe(true);
     expect(sanitizeSettings({ batchSize: 1 })?.batchSize).toBe(1);
     expect(sanitizeSettings({ batchSize: 999 })?.batchSize).toBe(100);
+  });
+
+  it('自动批次默认开启，旧版自定义条数继续使用手动模式', async () => {
+    expect(DEFAULTS.batchAutoSize).toBe(true);
+    store.set('margin:settings', { batchSize: DEFAULTS.batchSize });
+    expect((await loadSettings()).batchAutoSize).toBe(true);
+    store.set('margin:settings', { batchSize: 8 });
+    expect(await loadSettings()).toMatchObject({ batchSize: 8, batchAutoSize: false });
+    await saveSettings({ batchAutoSize: true });
+    expect(await loadSettings()).toMatchObject({ batchSize: 8, batchAutoSize: true });
+    expect(sanitizeSettings({ batchSize: 8, batchAutoSize: 'true' })?.batchAutoSize).toBe(false);
+    expect(sanitizeSettings({ batchSize: 8, batchAutoSize: true })?.batchAutoSize).toBe(true);
+    expect(sanitizeSettings({ batchAutoSize: false })?.batchAutoSize).toBe(false);
+  });
+
+  it('RTX、HDR、热搜和动态设置使用默认值，合法设置可保存和导入', async () => {
+    const defaults = {
+      rtxCompat: false, hdrEnhance: false, hdrStrength: 'standard',
+      hideHotSearch: false, dynamicSize: 16, feedAutoRefresh: false,
+    };
+    const valid = {
+      rtxCompat: true, hdrEnhance: true, hdrStrength: 'vivid',
+      hideHotSearch: true, dynamicSize: 20, feedAutoRefresh: true,
+    } as const;
+    expect(await loadSettings()).toMatchObject(defaults);
+    expect(sanitizeSettings({})).toMatchObject(defaults);
+    expect(sanitizeSettings(valid)).toMatchObject(valid);
+    await saveSettings(valid);
+    expect(await loadSettings()).toMatchObject(valid);
+    for (const hdrStrength of ['soft', 'standard', 'vivid'] as const) {
+      expect(sanitizeSettings({ hdrStrength })?.hdrStrength).toBe(hdrStrength);
+    }
+    for (const dynamicSize of [14, 16, 18, 20] as const) {
+      expect(sanitizeSettings({ dynamicSize })?.dynamicSize).toBe(dynamicSize);
+    }
+  });
+
+  it('存储和导入拒绝非布尔开关、非法档位与字符串字号', async () => {
+    const invalid = {
+      rtxCompat: 'true', hdrEnhance: 1, hdrStrength: 'strong',
+      hideHotSearch: {}, dynamicSize: '18', feedAutoRefresh: 'false',
+    };
+    const defaults = {
+      rtxCompat: false, hdrEnhance: false, hdrStrength: 'standard',
+      hideHotSearch: false, dynamicSize: 16, feedAutoRefresh: false,
+    };
+    store.set('margin:settings', invalid);
+    expect(await loadSettings()).toMatchObject(defaults);
+    expect(sanitizeSettings(invalid)).toMatchObject(defaults);
+    expect(sanitizeSettings({ dynamicSize: 15 })?.dynamicSize).toBe(16);
   });
 
   it('撤回的播放页评论布局选项不再导入或作为默认设置', () => {

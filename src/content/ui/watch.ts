@@ -1,7 +1,7 @@
 import { every } from '../sched';
 import type { Settings } from '../../shared/settings';
 import { loadSettings } from '../../shared/settings';
-import { h, ICONS, guardTyping } from './dom';
+import { h, icon, ICONS, guardTyping } from './dom';
 import { toast } from './controls';
 import { addWatchLater } from '../api/search';
 import { resumeWatchLater } from '../api/watchlater-resume';
@@ -22,6 +22,8 @@ import css from '../styles/index';
 import { mountUpdateNotice } from './update-notice';
 import { mountSearchControls } from './search-controls';
 import { mountSearchHistorySync } from './search-history-sync';
+import { mountSearchPlayButtons } from './search-play';
+import { mountCardPlayback } from './card-play';
 import { attachNavigationGlass } from './navigation-glass';
 import { BackgroundLayer } from '../bg/background';
 import { startTriple } from './triple';
@@ -30,11 +32,19 @@ import { uiReducedMotion as reducedMotion } from '../motion';
 import { FilterRuntime } from '../filter-runtime';
 import { openBili } from '../navigation';
 import { ThemeWriter } from './theme-writer';
+import { WatchHdrController } from './watch-hdr';
 
 // IconMCP headphones, normalized from its 16-unit grid to the shared 24-unit wrapper.
 const LISTEN_ICON = '<g data-iconmcp="headphones" transform="scale(1.5)" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10 L2.25 8 A5.75 5.75 0 0 1 13.75 8 L13.75 10"/><rect x="2.25" y="9" width="3.25" height="4.75" rx="1"/><rect x="10.5" y="9" width="3.25" height="4.75" rx="1"/></g>';
 
 export type SkinKind = 'watch' | 'search' | 'page' | 'live';
+const hasCommentHash = () => /^#(?:reply\d+|comment)/i.test(location.hash);
+function playerVideo(pageFallback = false): HTMLVideoElement | null {
+  const wrap = document.querySelector('.bpx-player-video-wrap');
+  return wrap?.querySelector('video') ?? wrap?.querySelector<HTMLVideoElement>('bwp-video')
+    ?? document.querySelector<HTMLVideoElement>(':is(.bpx-player-container, #bilibili-player, .bilibili-player, .bilibili-player-video) :is(video, bwp-video)')
+    ?? (pageFallback ? document.querySelector<HTMLVideoElement>('video, bwp-video') : null);
+}
 
 /**
  * 播放页：不替换 B 站原生播放器、弹幕、评论，只做两件事——
@@ -51,10 +61,12 @@ export class WatchSkin {
   private panel: SettingsPanel;
   private fav: Sheet;
   private screenSync?: () => void;
+  private syncHeaderHide?: () => void;
   private autoDone = '';
   private wideDone = '';
   private media = matchMedia('(prefers-color-scheme: dark)');
   private themeWriter = new ThemeWriter();
+  private hdr?: WatchHdrController;
   private music: Promise<{ open: () => void }> | null = null;
 
   constructor(private settings: Settings, private kind: SkinKind = 'watch') {
@@ -64,6 +76,7 @@ export class WatchSkin {
     if (isWatch) this.bg.cap(30);
     // 全局换皮样式（watch.css + pages.css）由入口脚本在 document_start 挂上（见 main.ts skinStyle），这里只补类名
     de.classList.add('margin-skin', `margin-${kind}`);
+    if (isWatch) this.syncPlayerCompatibility();
 
     // Shader 背景：独立宿主，fixed 铺满、z-index -1，在 B 站内容之下、画布底色之上
     const bgHost = h('div', { id: 'margin-bg' });
@@ -90,6 +103,7 @@ export class WatchSkin {
       { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
       { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
+      { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: 'Alt+H', run: () => this.hdr?.toggle() },
       { id: 'w-later', title: '把这个视频加入稍后再看', cat: '操作', icon: ICONS.later, keys: ['稍后'], run: async () => { const bv = location.href.match(/BV\w+/)?.[0]; if (!bv) return; const r = await addWatchLater(bv); toast(this.app, r.msg, r.ok ? { label: '查看', run: () => later.open() } : undefined); } },
       { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(location.href.split('?')[0]).then(() => toast(this.app, '链接已复制')) },
     ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => scrollTo({ top: 0, behavior: 'smooth' }) }];
@@ -128,15 +142,22 @@ export class WatchSkin {
         { label: '看评论', en: 'Comments', run: () => document.querySelector('#commentapp, bili-comments, .comment-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
         { label: '网页全屏', en: 'Web Fullscreen', run: () => click('.bpx-player-ctrl-web') },
         { label: '宽屏模式', en: 'Wide Mode', run: () => click('.bpx-player-ctrl-wide') },
+        { label: 'HDR 增强', en: 'SDR → HDR', run: () => this.hdr?.toggle() },
       ] : []),
       { label: '收藏夹', en: 'Favorites', run: () => this.fav.open() },
     ]);
-    this.app = h('div', { class: 'app wt', 'data-bg': 'off','data-glass':settings.glass,'data-kind':kind }, this.head.el, quick.el, createScrollRuler(), this.panel.sheet.el, this.fav.el, palette.el, later.el, cm.el);
+    const backTop = kind === 'search' ? h('button', { type: 'button', class: 'page-back-top', hidden: true, 'aria-label': '返回顶部',
+      onclick: () => window.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' }) }, icon(ICONS.arrowUp)) : undefined;
+    this.app = h('div', { class: 'app wt', 'data-bg': 'off','data-glass':settings.glass,'data-kind':kind }, this.head.el, quick.el, createScrollRuler(backTop), backTop ?? null, this.panel.sheet.el, this.fav.el, palette.el, later.el, cm.el);
     // 标记抽屉状态；大面板使用实底，可见背景保持动态。
-    this.app.addEventListener('margin:sheet', () => { const on = !!this.app.querySelector('.sheet-layer[data-open="true"]'); this.app.classList.toggle('sheeted', on); });
+    const playback = mountCardPlayback(root, this.app, this.bg);
     root.append(this.app);
     mountUpdateNotice(this.app);
-    if (kind === 'search') { mountSearchControls(); mountSearchHistorySync(); }
+    if (kind === 'search') {
+      playback.addEventListener('abort', mountSearchControls(), { once: true });
+      mountSearchHistorySync();
+      mountSearchPlayButtons(cm, playback);
+    }
     if (isWatch) { skinComments(); alignAuthorCard(); }
     const lg = filtersIn(root);
     attachNavigationGlass(this.head, lg);
@@ -148,7 +169,7 @@ export class WatchSkin {
     this.media.addEventListener('change', () => this.applyTheme(false));
     // 搜索页没有播放器；普通视频、番剧、列表等换皮页都运行播放器相关设置
     if (kind !== 'search') this.watchScreen();
-    if (isWatch) { startTriple(); podProgress(); startWatchCard(); }
+    if (isWatch) { this.watchHeaderAutoHide(); this.ensureReplySeek(); startTriple(); podProgress(); startWatchCard(); }
   }
 
   update(s: Settings): void {
@@ -157,6 +178,12 @@ export class WatchSkin {
     this.app.classList.toggle('margin-ui-still', !s.uiEffects);
     const prev = this.settings;
     this.settings = s;
+    document.documentElement.classList.toggle('margin-header-static', this.settings.headerStatic);
+    this.app.classList.toggle('header-static', this.settings.headerStatic);
+    if (this.kind === 'watch') {
+      this.syncPlayerCompatibility();
+      this.hdr?.update(s);
+    }
     this.filter.update(s);
     if (prev.reduceMotion !== s.reduceMotion || prev.theme !== s.theme || JSON.stringify(prev.bg) !== JSON.stringify(s.bg)) this.applyTheme(false);
     if (prev.webScroll !== s.webScroll || prev.wide !== s.wide || prev.autoWeb !== s.autoWeb) {
@@ -164,6 +191,7 @@ export class WatchSkin {
       this.wideDone = '';
       this.screenSync?.();
     }
+    if (prev.watchHeaderHide !== s.watchHeaderHide || prev.headerStatic !== s.headerStatic) this.syncHeaderHide?.();
     this.head.setMsgRemind(s.msgRemind);
     this.panel.sync(s);
   }
@@ -190,11 +218,13 @@ export class WatchSkin {
     this.bgApp.dataset.theme = t;
     this.app.classList.toggle('margin-reduce', this.settings.reduceMotion);
     this.app.classList.toggle('margin-ui-still', !this.settings.uiEffects);
+    document.documentElement.classList.toggle('margin-header-static', this.settings.headerStatic);
+    this.app.classList.toggle('header-static', this.settings.headerStatic);
     this.bgApp.classList.toggle('margin-reduce', this.settings.reduceMotion);
     this.head.sunMoon.set(t, animate && !reducedMotion());
     const mode = this.settings.bg.mode;
     document.documentElement.classList.toggle('margin-has-bg', mode !== 'off');
-    this.bg.apply(this.settings.bg, t, this.settings.palette).then(() => {
+    this.bg.apply(this.settings.bg, t, this.settings.palette).catch(() => console.warn('[MARGIN] 背景暂时不可用')).then(() => {
       document.documentElement.classList.toggle('margin-has-bg', this.bg.el.dataset.mode !== 'off');
       this.panel.sync(this.settings);
     });
@@ -209,6 +239,87 @@ export class WatchSkin {
       this.update(await loadSettings().catch(() => this.settings));
       toast(this.app, '主题设置保存失败，请重试');
     }
+  }
+
+  /** 评论组件可能在进入视口后才挂载。仅在原站还没滚动时补一次定位。 */
+  private ensureReplySeek(): void {
+    let stopWaiting: (() => void) | undefined;
+    let timer = 0;
+    const seek = () => {
+      stopWaiting?.();
+      clearTimeout(timer);
+      if (!/^#reply\d+/i.test(location.hash)) return;
+      const url = location.href;
+      const stop = every(100, () => {
+        if (document.querySelector('[data-server-rendered]')) return;
+        stop();
+        timer = window.setTimeout(() => {
+          if (location.href !== url || scrollY > 4) return;
+          const r = document.getElementById('commentapp')?.getBoundingClientRect();
+          if (!r || r.top < innerHeight) return;
+          scrollTo({ top: Math.max(0, scrollY + r.top - (this.settings.headerStatic ? 24 : 96)), behavior: 'instant' });
+        }, 1000);
+      }, { immediate: true });
+      stopWaiting = stop;
+    };
+    addEventListener('hashchange', seek);
+    seek();
+  }
+
+  private syncPlayerCompatibility(): void {
+    const de = document.documentElement;
+    de.classList.toggle('margin-rtx-compat', this.settings.rtxCompat);
+    de.classList.toggle('margin-player-square', !this.settings.playerCorners);
+  }
+
+  private watchVideo(volTip: (text: string) => void): () => void {
+    const de = document.documentElement;
+    const hdr = this.hdr = new WatchHdrController(this.settings, volTip);
+    let video: HTMLVideoElement | null = null;
+    let area: HTMLElement | null = null;
+    let events: AbortController | undefined;
+    const syncPlaying = () => this.bg.hold('playing', !!video && !video.paused && !video.ended && video.readyState >= 2
+      && !de.classList.contains('margin-listening-bg'));
+    const syncVideoFit = () => {
+      if (!area) return;
+      const { width, height } = area.getBoundingClientRect();
+      const boxRatio = width / height;
+      const fit = !!video && video.videoWidth > 0 && video.videoHeight > 0 && width > 0 && height > 0
+        && !document.fullscreenElement && area.closest('.bpx-player-container')?.getAttribute('data-screen') !== 'full'
+        && Math.abs(video.videoWidth / video.videoHeight - boxRatio) / boxRatio < 0.022;
+      if (fit === (area.dataset.marginExactFit === '1')) return;
+      if (fit) area.dataset.marginExactFit = '1';
+      else delete area.dataset.marginExactFit;
+      hdr.refreshFrame();
+    };
+    const resize = new ResizeObserver(syncVideoFit);
+    const sync = () => {
+      const nextVideo = playerVideo();
+      const nextArea = nextVideo?.closest<HTMLElement>('.bpx-player-video-area') ?? null;
+      if (nextArea !== area) {
+        if (area) { resize.unobserve(area); delete area.dataset.marginExactFit; }
+        area = nextArea;
+        if (area) resize.observe(area);
+      }
+      if (nextVideo !== video) {
+        events?.abort();
+        events = new AbortController();
+        video = nextVideo;
+        for (const event of ['loadedmetadata', 'resize', 'emptied']) video?.addEventListener(event, syncVideoFit, { signal: events.signal });
+        for (const event of ['play', 'playing', 'pause', 'ended', 'loadeddata', 'emptied']) video?.addEventListener(event, syncPlaying, { signal: events.signal });
+      }
+      syncVideoFit();
+      syncPlaying();
+      hdr.sync(video);
+    };
+    const playerNodes = 'video, bwp-video, .bpx-player-video-area, .bpx-player-control-bottom-right, .bpx-player-ctrl-wide, .bpx-player-ctrl-web';
+    new MutationObserver(records => {
+      if ((video && !video.isConnected) || records.some(record => [...record.addedNodes, ...record.removedNodes].some(node =>
+        node instanceof Element && (node.matches(playerNodes) || node.querySelector(playerNodes))))) sync();
+    }).observe(de, { childList: true, subtree: true });
+    every(1500, sync);
+    sync();
+    return sync;
   }
 
   /** 网页全屏 / 全屏时收起顶栏，不挡播放器 */
@@ -227,6 +338,7 @@ export class WatchSkin {
       return 'normal';
     };
     let lastState = '';
+    let syncVideo: (() => void) | undefined;
     const sync = (force = false) => {
       const screen = playerScreen();
       const full = !!document.fullscreenElement;
@@ -240,6 +352,7 @@ export class WatchSkin {
       webScroll(screen === 'web' && !full && this.settings.webScroll);
       this.bg.hold('screen', hide && (!document.documentElement.classList.contains('margin-listening-bg') || full));
       document.documentElement.classList.toggle('margin-webscreen', hide);
+      syncVideo?.();
       // 小窗只移动播放器本体，文档仍沿用进入小窗前的宽屏布局。
       wide(screen === 'wide' || (screen === 'mini' && de.classList.contains('margin-wide')));
     };
@@ -307,7 +420,7 @@ export class WatchSkin {
       if (!on) {
         webHeading?.disconnect(); webHeading = null;
         cancelAnimationFrame(webFrame); webFrame = 0;
-        if (de.classList.contains('margin-webscroll')) { de.classList.remove('margin-webscroll'); for (const k of ['y', 'x', 'w', 'h']) de.style.removeProperty(`--m-ws-${k}`); }
+        if (de.classList.contains('margin-webscroll')) { de.classList.remove('margin-webscroll'); for (const k of ['y', 'x', 'w', 'h', 'vh']) de.style.removeProperty(`--m-ws-${k}`); }
         return;
       }
       const wrap = document.querySelector<HTMLElement>('.player-wrap, #bilibili-player-wrap, .bilibili-player-wrap');
@@ -325,6 +438,7 @@ export class WatchSkin {
         de.style.setProperty('--m-ws-y', `${-top}px`);
         de.style.setProperty('--m-ws-x', `${-left}px`);
         de.style.setProperty('--m-ws-w', `${de.clientWidth}px`);
+        de.style.setProperty('--m-ws-vh', `${de.clientHeight}px`);
         de.style.setProperty('--m-ws-h', `${Math.max(0, innerHeight - top)}px`);
         if (!webHeading) {
           const title = document.querySelector('.video-info-container');
@@ -346,7 +460,7 @@ export class WatchSkin {
       if (t.closest('.bpx-player-ctrl-setting-box, .bpx-player-ctrl-volume, .bpx-player-dm-wrap input')) return;
       // 想往下看评论（已经滚下去了，或者在底部控制栏那一条）：只滚页面，不让 B 站顺手把音量也调了
       if (scrollY > 4 || e.clientY > innerHeight - 96) { e.stopPropagation(); return; }
-      const v = document.querySelector<HTMLVideoElement>('.bpx-player-video-wrap video, .bilibili-player-video video, video');
+      const v = playerVideo(true);
       if (!v) return;
       e.preventDefault();
       const v0 = v.volume, m0 = v.muted, up = e.deltaY < 0;
@@ -361,7 +475,8 @@ export class WatchSkin {
     let tipEl: HTMLElement | null = null, tipT = 0;
     const volTip = (text: string) => {
       const host = document.querySelector<HTMLElement>('.bpx-player-video-area') ?? document.body;
-      if (!tipEl || !tipEl.isConnected) {
+      if (tipEl?.parentElement !== host) {
+        tipEl?.remove();
         tipEl = document.createElement('div');
         tipEl.className = 'm-voltip';
         host.appendChild(tipEl);
@@ -401,7 +516,7 @@ export class WatchSkin {
       if (k !== 'x' && k !== 'c' && k !== 'z') return;
       const t = e.composedPath()[0] as HTMLElement | undefined;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      const v = document.querySelector<HTMLVideoElement>('.bpx-player-video-wrap video, .bilibili-player-video video, video');
+      const v = playerVideo(true);
       if (!v) return;
       checkShortcut();
       if (shortcut && shortcut.video !== v) { releaseShortcut(); lastRate = 1; }
@@ -418,6 +533,7 @@ export class WatchSkin {
       v.addEventListener('loadstart', checkShortcut);
       volTip(`${n.toFixed(1)}×`);
     }, true);
+    if (this.kind === 'watch') syncVideo = this.watchVideo(volTip);
     this.screenSync = () => sync(true);
     addEventListener('resize', () => { if (de.classList.contains('margin-webscroll')) webScroll(true); });
     new MutationObserver(() => sync()).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-screen'] });
@@ -434,13 +550,12 @@ export class WatchSkin {
     const keyOf = () => location.pathname.match(/BV\w+|ep\d+|ss\d+/)?.[0] ?? location.search;
     const webBtn = () => document.querySelector<HTMLElement>('.bpx-player-ctrl-web, .bilibili-player-video-btn-webscreen, [aria-label="网页全屏"]');
     const wideBtn = () => document.querySelector<HTMLElement>('.bpx-player-ctrl-wide, .bilibili-player-video-btn-widescreen, [aria-label="宽屏"]');
-    const video = () => document.querySelector<HTMLVideoElement>('.bpx-player-video-wrap video, .bpx-player-video-wrap bwp-video, #bilibili-player video, .bilibili-player video');
     const alignWide = (bv: string, startY: number) => {
       if (startY > 4) return;
       const started = performance.now();
       let stableSince = started, lastTop = NaN, lastHeight = NaN, entered = playerScreen() === 'wide';
       const align = () => {
-        if (!this.settings.wide || this.settings.autoWeb || keyOf() !== bv || document.fullscreenElement || Math.abs(scrollY - startY) > 2) return;
+        if (!this.settings.wide || this.settings.autoWeb || hasCommentHash() || keyOf() !== bv || document.fullscreenElement || Math.abs(scrollY - startY) > 2) return;
         const p = player(), screen = playerScreen(), now = performance.now();
         if (!p || screen !== 'wide') {
           if (!entered && screen === 'normal' && now - started < 1000) requestAnimationFrame(align);
@@ -450,7 +565,7 @@ export class WatchSkin {
         const r = p.getBoundingClientRect();
         if (r.top !== lastTop || r.height !== lastHeight) { stableSince = now; lastTop = r.top; lastHeight = r.height; }
         if (now - stableSince < 120 && now - started < 1000) { requestAnimationFrame(align); return; }
-        const top = Math.max(this.host.getBoundingClientRect().bottom + 12, (innerHeight - r.height) / 2);
+        const top = Math.max(this.settings.headerStatic ? 16 : this.host.getBoundingClientRect().bottom + 12, (innerHeight - r.height) / 2);
         scrollTo({ top: Math.max(0, scrollY + r.top - top), behavior: 'instant' });
       };
       requestAnimationFrame(align);
@@ -460,8 +575,9 @@ export class WatchSkin {
       if (document.querySelector('[data-server-rendered]')) return;
       // 自动网页全屏优先；和宽屏同时开启时不再点宽屏
       if (this.settings.autoWeb && bv !== this.autoDone) {
-        const p = player(), btn = webBtn(), v = video();
-        if (!p || !btn || !v || (v as HTMLVideoElement).readyState < 1) return;
+        if (hasCommentHash()) { this.autoDone = bv; return; }
+        const p = player(), btn = webBtn(), v = playerVideo();
+        if (!p || !btn || !v || !(v.readyState >= 1)) return;
         this.autoDone = bv;
         const screen = playerScreen();
         if ((screen === 'normal' || screen === 'wide') && !document.fullscreenElement) btn.click();
@@ -475,11 +591,57 @@ export class WatchSkin {
       const screen = playerScreen(), startY = scrollY;
       if ((screen === 'normal' || screen === 'wide') && !document.fullscreenElement) {
         if (screen === 'normal') btn.click();
-        alignWide(bv, startY);
+        if (!hasCommentHash()) alignWide(bv, startY);
       }
     }, { immediate: true });
     document.addEventListener('fullscreenchange', () => sync());
     sync();
+  }
+
+  /** 可选顶栏下滚自动隐藏（#258）：下滚收起，上滚 / 回到顶部 / 移到顶缘 / 聚焦 / 抽屉打开时恢复 */
+  private watchHeaderAutoHide(): void {
+    const de = document.documentElement;
+    const top = this.head.el;
+    let hidden = false;
+    let hovering = false;
+    let lastY = scrollY;
+    let travel = 0;
+    const enabled = () => this.settings.watchHeaderHide && !this.settings.headerStatic;
+    const pinned = () =>
+      hovering
+      || top.matches(':focus-within')
+      || this.app.classList.contains('sheeted')
+      || !!this.app.querySelector('.cp[data-open="true"], .cm[data-state="open"], .dw:not([hidden]), .dp[data-open], .idcl-stage:not([hidden])');
+    const setHidden = (next: boolean) => {
+      const want = next && enabled() && !pinned();
+      if (want === hidden) return;
+      hidden = want;
+      this.app.toggleAttribute('data-header-hidden', hidden);
+      de.classList.toggle('margin-watch-header-hidden', hidden);
+    };
+    const onScroll = () => {
+      const y = scrollY;
+      const dy = y - lastY;
+      lastY = y;
+      if (!enabled() || y <= 24 || pinned()) { travel = 0; setHidden(false); return; }
+      if (!dy) return;
+      travel = Math.sign(dy) === Math.sign(travel) ? travel + dy : dy;
+      if (travel > 8 && y > 88) { setHidden(true); travel = 0; }
+      else if (travel < -6) { setHidden(false); travel = 0; }
+    };
+    top.addEventListener('pointerenter', () => { hovering = true; setHidden(false); });
+    top.addEventListener('pointerleave', () => { hovering = false; });
+    top.addEventListener('focusin', () => setHidden(false));
+    this.app.addEventListener('margin:sheet', () => { if (pinned()) setHidden(false); });
+    addEventListener('scroll', onScroll, { passive: true });
+    addEventListener('pointermove', (e) => {
+      if (enabled() && e.clientY <= 14) setHidden(false);
+    }, { passive: true });
+    this.syncHeaderHide = () => {
+      lastY = scrollY;
+      travel = 0;
+      if (!enabled()) setHidden(false);
+    };
   }
 }
 

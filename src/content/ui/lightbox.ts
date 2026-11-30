@@ -1,5 +1,7 @@
 import { h, icon, ICONS } from './dom';
 import { uiReducedMotion } from '../motion';
+import { httpUrl } from '../../shared/url';
+import { containModalFocus } from './modal-focus';
 import {
   clampPan, nextZoomStep, panLimits, wheelZoomFactor, zoomAtPoint,
   ZOOM_MAX, ZOOM_MIN, type ZoomBounds, type ZoomState,
@@ -14,12 +16,13 @@ let cur: { close: () => void } | null = null;
 
 const imageSource = (p: string, width: number) => /^https:\/\/[^/]+\.(?:hdslb|biliimg)\.com\/[^?@#]+$/.test(p) && !/\.gif$/i.test(p) ? `${p}@${width}w.webp` : p;
 
-export function openLightbox(pics: string[], start: number, root: Node): void {
+export function openLightbox(sources: string[], start: number, root: Node): void {
   cur?.close();
+  const valid = sources.map(p => httpUrl(p));
+  const pics = valid.filter((p): p is string => !!p);
   if (!pics.length) return;
-  const lastFocus = (root instanceof ShadowRoot ? root.activeElement : document.activeElement) as HTMLElement | null;
   let closed = false;
-  let i = Math.max(0, Math.min(pics.length - 1, start));
+  let i = Math.min(pics.length - 1, valid.slice(0, Math.max(0, start)).filter(Boolean).length);
   const big = h('img', { class: 'lb-img', alt: '', referrerpolicy: 'no-referrer', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
   big.draggable = false;
   const count = h('span', { class: 'lb-count' });
@@ -34,7 +37,7 @@ export function openLightbox(pics: string[], start: number, root: Node): void {
   const next = h('button', { type: 'button', class: 'lb-nav next', 'aria-label': '下一张', onclick: (e: Event) => { e.stopPropagation(); go(i + 1); } }, icon(ICONS.chevronRight));
   const shut = h('button', { type: 'button', class: 'lb-btn', 'aria-label': '关闭', onclick: () => close() }, '关闭');
   const stage = h('div', { class: 'lb-stage' }, pics.length > 1 ? prev : null, big, pics.length > 1 ? next : null);
-  const el = h('div', { class: 'lb', role: 'dialog', 'aria-modal': 'true', 'aria-label': '查看图片' },
+  const el = h('div', { class: 'lb', role: 'dialog', tabindex: '-1', 'aria-modal': 'true', 'aria-label': '查看图片' },
     h('div', { class: 'lb-top' }, count, h('span', { class: 'lb-sp' }), zoomBar, raw, shut),
     stage,
     thumbs);
@@ -211,18 +214,11 @@ export function openLightbox(pics: string[], start: number, root: Node): void {
   const onResize = () => { if (!closed) renderZoom(false); };
 
   const key = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); if (pics.length > 1) go(i - 1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); if (pics.length > 1) go(i - 1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); if (pics.length > 1) go(i + 1); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) { e.preventDefault(); e.stopPropagation(); stepZoom(1); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) { e.preventDefault(); e.stopPropagation(); stepZoom(-1); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '0' || e.code === 'Numpad0')) { e.preventDefault(); e.stopPropagation(); resetZoom(true); }
-    else if (e.key === 'Tab') {
-      const items = el.querySelectorAll<HTMLElement>('a[href],button:not([disabled])');
-      const active = (el.getRootNode() as ShadowRoot | Document).activeElement;
-      if (e.shiftKey && active === items[0]) { e.preventDefault(); items[items.length - 1].focus(); }
-      else if (!e.shiftKey && active === items[items.length - 1]) { e.preventDefault(); items[0].focus(); }
-    }
   };
 
   function close(): void {
@@ -238,8 +234,8 @@ export function openLightbox(pics: string[], start: number, root: Node): void {
     removeEventListener('resize', onResize);
     el.inert = true;
     el.removeAttribute('data-open');
+    releaseFocus();
     setTimeout(() => el.remove(), 200);
-    lastFocus?.focus({ preventScroll: true });
     cur = null;
   }
 
@@ -254,6 +250,7 @@ export function openLightbox(pics: string[], start: number, root: Node): void {
   addEventListener('resize', onResize);
   const host = root instanceof ShadowRoot ? root : document.body;
   (host.querySelector('.app') ?? host).append(el);
+  const releaseFocus = containModalFocus(el, el, close, true);
   go(i);
   const frame = requestAnimationFrame(() => { el.setAttribute('data-open', ''); shut.focus({ preventScroll: true }); });
   cur = { close };

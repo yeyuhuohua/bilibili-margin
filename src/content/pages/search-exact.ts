@@ -1,5 +1,4 @@
 import { exactFirst, type Candidate } from '../search-exact-core';
-import { onSettingsChange } from '../../shared/settings';
 
 const KEY = 'margin:search-exact-first';
 const SOURCE = '.search-page-video > .video-list';
@@ -9,10 +8,11 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = '') => {
 };
 
 /** Search-only trial: leave framework-owned nodes intact; no API calls or query storage. */
-export async function mountSearchExact(): Promise<void> {
+export async function mountSearchExact(signal: AbortSignal): Promise<void> {
   if (!document.body) await new Promise<void>(resolve => document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }));
   if (document.getElementById('margin-search-exact-style')) return;
   const stored: Record<string, unknown> = await chrome.storage.local.get(KEY).catch(() => ({}));
+  if (signal.aborted) return;
   const style = element('style'); style.id = 'margin-search-exact-style';
   style.textContent = `
     [data-margin-search-source]{display:none!important}
@@ -77,7 +77,7 @@ export async function mountSearchExact(): Promise<void> {
     for (const item of items) {
       const li = element('li'); li.dataset.bvid = item.bvid;
       const cover = element('a'); cover.className = 'mx-cover';
-      cover.href = `https://www.bilibili.com/video/${item.bvid}/`; cover.target = '_blank'; cover.rel = 'noopener noreferrer';
+      cover.href = `https://www.bilibili.com/video/${item.bvid}/`; cover.target = '_blank'; cover.rel = 'noopener';
       cover.tabIndex = -1; cover.setAttribute('aria-hidden', 'true');
       if (/^https:\/\/[^/]+\.hdslb\.com\//.test(item.cover)) {
         const img = element('img'); img.src = item.cover; img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; cover.append(img);
@@ -173,6 +173,6 @@ export async function mountSearchExact(): Promise<void> {
     removeEventListener('popstate', schedule); removeEventListener('pageshow', schedule);
     document.removeEventListener('click', beforeNative, true);
   };
-  onSettingsChange(next => { if (!next.enabled) stop(); });
+  signal.addEventListener('abort', stop, { once: true });
   refresh();
 }
