@@ -1238,6 +1238,12 @@ for (const theme of THEMES) {
         if (medal?.getAttribute('title') !== '映间 12 级粉丝勋章' || medal?.textContent !== '映间12') m.push('reply fan medal missing');
         const medalStyle = medal ? getComputedStyle(medal) : null;
         if (medalStyle?.height !== '14px' || medalStyle?.borderRadius !== '7px') m.push('reply medal shape does not match native');
+        const medalLevel = medal?.querySelector('.dy-r-medal-level');
+        const medalLevelStyle = medalLevel ? getComputedStyle(medalLevel) : null;
+        if (medalLevelStyle?.fontSize !== '9px' || medalLevelStyle?.color !== 'rgb(217, 160, 182)' || !medalLevelStyle?.fontFamily?.includes('fansmedal-num')) {
+          m.push(`reply medal level style mismatch ${JSON.stringify({ fontSize: medalLevelStyle?.fontSize, color: medalLevelStyle?.color, fontFamily: medalLevelStyle?.fontFamily })}`);
+        }
+        if (!document.getElementById('margin-fonts')?.textContent?.includes('fansmedal-num')) m.push('fansmedal-num font-face missing on document');
         if (!medal?.querySelector('.dy-r-medal-first') || !medal.querySelector('.dy-r-medal-second')) m.push('reply medal icons missing');
         const avatar = decorated?.querySelector('.dy-r-avatar');
         if (!avatar || Math.abs(parseFloat(getComputedStyle(avatar).width) - 28 * .787) > .1) m.push('reply pendant avatar ratio does not match native');
