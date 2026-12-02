@@ -15,6 +15,8 @@ export interface DayRecord {
 export type Activity = Record<string, DayRecord>;
 
 export const ACTIVITY_KEY = 'margin:activity';
+/** v0.30 及更早的页面级足迹记录；后台迁移到 ACTIVITY_KEY 时读取，界面层据此刷新 */
+export const LEGACY_ACTIVITY_KEY = 'margin-activity-v1';
 /** 已计入的 15 秒时间片（按本地日期分组），用来让多个标签页的心跳取并集，不重复累计 */
 export const SLOTS_KEY = 'margin:activity-slots';
 export const SLOT = 15_000;
@@ -25,7 +27,7 @@ export const hhmm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 /** 内容脚本 → service worker 的足迹消息 */
 export type FpMessage =
-  | { margin: 'fp'; op: 'read' }
+  | { margin: 'fp'; op: 'read' | 'export' }
   | { margin: 'fp'; op: 'open'; at: number }
   | { margin: 'fp'; op: 'beat'; from: number; to: number }
   | { margin: 'fp'; op: 'merge'; days: Record<string, { h: number; hf?: string }> }

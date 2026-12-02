@@ -3,7 +3,8 @@ import { openBili } from '../navigation';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import { forgetSearch, hotSearch, rememberSearch, searchHistory, searchUrl, suggest } from '../api/search';
 import { isSearchHistoryEnabled } from '../api/search-history';
-import { h, highlight, icon, ICONS } from './dom';
+import { highlight } from './highlight';
+import { h, icon, ICONS } from '../dom';
 import { acceptTextDrop } from './text-drop';
 import { WATCH_SEARCH_KEY } from '../watch-search-keys';
 import { commandKeys } from './command-shortcut';
@@ -295,6 +296,8 @@ export function createCommandPalette(commands: Command[]): Palette {
     }
     concealOrigin();
     el.dataset.open = 'true';
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(q.length, q.length);
     openFrame = requestAnimationFrame(() => {
       if (to) {
         setBox(to, toRadius, toShape);
@@ -304,12 +307,6 @@ export function createCommandPalette(commands: Command[]): Palette {
         }, 360 * animK + 40);
       }
       render();
-      const root = input.getRootNode();
-      const active = root instanceof Document || root instanceof ShadowRoot ? root.activeElement : null;
-      if (active !== input) {
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      }
     });
     if (q) input.dispatchEvent(new Event('input'));
     fetchHot();

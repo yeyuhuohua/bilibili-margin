@@ -1,7 +1,7 @@
 import { cleanHistory, SEARCH_HISTORY_KEY } from '../../shared/privacy';
 import { loadSettings, onSettingsChange } from '../../shared/settings';
 import { forgetSearch, rememberSearch, searchHistory, searchUrl } from '../api/search';
-import { h } from './dom';
+import { h } from '../dom';
 
 const CLOSE_PATH = 'M512 64.3C264.7 64.3 64.3 264.7 64.3 512S264.7 959.7 512 959.7 959.7 759.3 959.7 512 759.3 64.3 512 64.3zm198.5 601c12.5 12.5 12.5 32.7 0 45.2-6.2 6.2-14.4 9.4-22.6 9.4s-16.4-3.1-22.6-9.4L512 557.2 358.7 710.5c-6.2 6.2-14.4 9.4-22.6 9.4s-16.4-3.1-22.6-9.4c-12.5-12.5-12.5-32.7 0-45.2L466.8 512 313.5 358.7c-12.5-12.5-12.5-32.7 0-45.2s32.7-12.5 45.2 0L512 466.8l153.3-153.3c12.5-12.5 32.7-12.5 45.2 0s12.5 32.7 0 45.2L557.2 512l153.3 153.3z';
 const SVG_NS = 'http://www.w3.org/2000/svg';
