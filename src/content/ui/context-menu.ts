@@ -1,4 +1,5 @@
 import { h, icon } from '../dom';
+import { onRightDrag } from './gesture-guard';
 
 /**
  * 右键菜单：21st「Context Menu」（ddoemonn）的原生移植。
@@ -25,9 +26,11 @@ export function createContextMenu(): ContextMenu {
   };
   const enabled = () => btns.map((b, i) => (b.getAttribute('aria-disabled') ? -1 : i)).filter((i) => i >= 0);
 
-  function close(): void {
-    if (el.hidden || el.dataset.state === 'closing') return;
+  function close(immediate = false): void {
+    if (el.hidden || (!immediate && el.dataset.state === 'closing')) return;
+    clearTimeout(closeT);
     outsideEvents?.abort();
+    if (immediate) { el.hidden = true; el.dataset.state = ''; return; }
     el.dataset.state = 'closing';
     closeT = window.setTimeout(() => { el.hidden = true; el.dataset.state = ''; }, 140);
   }
@@ -39,11 +42,13 @@ export function createContextMenu(): ContextMenu {
     outsideEvents?.abort();
     outsideEvents = new AbortController();
     const { signal } = outsideEvents;
+    const stopRightDrag = onRightDrag(() => close(true));
+    signal.addEventListener('abort', stopRightDrag, { once: true });
     addEventListener('pointerdown', e => { if (!e.composedPath().includes(el)) close(); }, { capture: true, signal });
-    addEventListener('scroll', close, { capture: true, signal });
-    addEventListener('resize', close, { signal });
-    addEventListener('blur', close, { signal });
-    addEventListener('pagehide', close, { signal });
+    addEventListener('scroll', () => close(), { capture: true, signal });
+    addEventListener('resize', () => close(), { signal });
+    addEventListener('blur', () => close(), { signal });
+    addEventListener('pagehide', () => close(), { signal });
     btns = [];
     el.replaceChildren(...items.map((it) => {
       if (it === 'separator') return h('div', { class: 'cm-sep', role: 'separator' });

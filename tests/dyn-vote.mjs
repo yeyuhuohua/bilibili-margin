@@ -162,6 +162,8 @@ try {
     await page.goto('https://www.bilibili.com/opus/1276690436218421250');
     const box = page.locator('.opus-module-content .vote-card-container');
     await box.waitFor();
+    await page.waitForFunction(() => document.documentElement.dataset.marginTheme === 'dark'
+      && (document.querySelector('.opus-module-content .vote-card-option')?.getAnimations().length ?? 0) === 0);
     const style = () => box.evaluate((el) => {
       const cs = getComputedStyle(el), opt = el.querySelector('.vote-card-option'), title = el.querySelector('.vote-card-title');
       return { bg: cs.backgroundColor, radius: cs.borderRadius, opt: getComputedStyle(opt).backgroundColor, optBorder: getComputedStyle(opt).borderColor, title: getComputedStyle(title).color, titleFont: getComputedStyle(title).fontFamily };
