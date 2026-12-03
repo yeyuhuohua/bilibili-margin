@@ -2,7 +2,7 @@ import type { Settings } from '../../shared/settings';
 import { mountUpdateNotice } from './update-notice';
 import { mountUpdateReminder } from './update-reminder';
 import { attachNavigationGlass } from './navigation-glass';
-import { loadSettings } from '../../shared/settings';
+import { loadSettings, saveSettings } from '../../shared/settings';
 import { BackgroundLayer } from '../bg/background';
 import { h, ICONS, guardTyping } from '../dom';
 import { createHeader, type Header, SITE_LINKS } from './header';
@@ -97,7 +97,19 @@ export class PageShell {
     );
     // 标记抽屉状态；大面板使用实底，可见背景保持动态。
     mountCardPlayback(this.root, this.app, this.bg);
-    bindCardMenu(this.app, cm, () => this.app, { onLater: () => later.open() });
+    bindCardMenu(this.app, cm, () => this.app, {
+      onLater: () => later.open(),
+      onBlock: (v) => {
+        const id = String(v.mid);
+        if (this.settings.filters.ups.includes(id)) { toast(this.app, `已屏蔽「${v.author}」`); return; }
+        void saveSettings({ filters: { ups: [...this.settings.filters.ups, id] } }).then(() => {
+          toast(this.app, `不再显示「${v.author}」的视频`, {
+            label: '撤销',
+            run: () => { void saveSettings({ filters: { ups: this.settings.filters.ups.filter(x => x !== id) } }); },
+          });
+        }, () => toast(this.app, '屏蔽失败，请重试'));
+      },
+    });
     this.root.append(this.app);
     attachTakeoverScrollBridge(this.app);
     mountUpdateNotice(this.app);

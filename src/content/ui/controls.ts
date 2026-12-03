@@ -78,15 +78,27 @@ export function chipInput(values: string[], placeholder: string, onChange: (v: s
       return chip;
     }), input);
   };
-  const add = () => {
-    const parts = input.value.split(/[,，\n]/).map((s) => s.trim()).filter((s) => s && !list.includes(s));
-    input.value = '';
-    if (!parts.length) return;
+  const addText = (raw: string) => {
+    const parts = raw.split(/[,，;；\r\n]+/).map((s) => s.trim()).filter((s) => s && !list.includes(s));
+    if (!parts.length) return false;
     list.push(...parts);
     render(true);
     onChange(list);
-    input.focus();
+    return true;
   };
+  const add = () => {
+    const raw = input.value;
+    input.value = '';
+    if (addText(raw)) input.focus();
+  };
+  input.addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text') ?? '';
+    if (!/[,，;；\r\n]/.test(text)) return;
+    e.preventDefault();
+    input.value = '';
+    addText(text);
+    input.focus();
+  });
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
     if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(); }

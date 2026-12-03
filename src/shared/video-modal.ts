@@ -45,6 +45,21 @@ export function videoUrl(position: VideoPosition, modal = false): string {
   return url.href;
 }
 
+/** 生成干净的视频分享链接：保留分 P 参数，去掉追踪参数；传入有效播放秒数时附加 t 参数。 */
+export function buildWatchShareUrl(href: string, currentTime?: number): string {
+  try {
+    const parsed = new URL(href, VIDEO_ORIGIN);
+    const clean = new URL(parsed.pathname, parsed.origin);
+    const p = parsed.searchParams.get('p');
+    if (p && /^\d+$/.test(p) && Number(p) > 1) clean.searchParams.set('p', String(Number(p)));
+    const sec = typeof currentTime === 'number' && Number.isFinite(currentTime) ? Math.floor(currentTime) : 0;
+    if (sec > 0) clean.searchParams.set('t', String(sec));
+    return clean.href;
+  } catch {
+    return href.split('?')[0];
+  }
+}
+
 export function readModalMessage(event: MessageEvent, source: Window | null, origin: string,
   nonce?: string): Record<string, unknown> | null {
   if (!source || event.source !== source || !trustedBiliOrigin(origin) || event.origin !== origin) return null;

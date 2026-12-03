@@ -11,6 +11,14 @@
   h1{margin:0;font:600 20px/1 "Noto Serif SC","Songti SC",serif;letter-spacing:.04em}
   .sub{margin:6px 0 18px;font:10px/1 ui-monospace,Menlo,monospace;letter-spacing:.22em;color:var(--muted)}
   .row{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
+  .row.col{flex-direction:column;align-items:stretch;gap:8px}
+  .row-h{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .hint{font-size:11px;color:var(--accent)}
+  .presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .presets button{border:1px solid var(--line);background:var(--chip);color:var(--ink);font:500 12px/1.2 inherit;padding:7px 4px;border-radius:8px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+  .presets button:hover{background:var(--bg);border-color:var(--accent)}
+  .presets button[aria-pressed=true]{border-color:var(--accent);background:rgb(0 174 236 / .12);color:var(--accent)}
+  .presets button:disabled{opacity:.5;cursor:default}
   .sw{position:relative;width:40px;height:24px;border-radius:99px;background:var(--chip);border:1px solid var(--line);cursor:pointer;transition:background .2s}
   .sw::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgb(0 0 0 / .25);transition:transform .2s}
   .sw[aria-checked=true]{background:var(--accent);border-color:transparent}
@@ -33,7 +41,13 @@
   <div class="row"><span>启用 MARGIN</span><button class="sw" id="enabled" role="switch" aria-checked="true" aria-label="启用 MARGIN"></button></div>
   <div class="row"><span>其他页面重设计</span><button class="sw" id="watch" role="switch" aria-checked="true" aria-label="其他页面重设计"></button></div>
   <details><summary>按页面重设计</summary><div id="pages"></div></details>
+  <div class="row"><span>播放页 HD 分栏</span><button class="sw" id="watchHdLayout" role="switch" aria-checked="false" aria-label="播放页 HD 分栏"></button></div>
+  <div class="row"><span>隐藏热搜</span><button class="sw" id="hideHotSearch" role="switch" aria-checked="false" aria-label="隐藏热搜"></button></div>
   <div class="row"><span>主题</span><div class="seg" id="theme"><button data-v="auto">自动</button><button data-v="light">亮</button><button data-v="dark">暗</button></div></div>
+  <div class="row col">
+    <div class="row-h"><span>场景预设</span><span class="hint" id="presetHint" role="status"></span></div>
+    <div class="presets" id="presets"></div>
+  </div>
   <div class="foot">非 B 站官方扩展 · 设置即时生效</div>
   <script src="popup.js"></script>
 </body>

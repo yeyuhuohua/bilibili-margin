@@ -12,6 +12,10 @@ export interface FilterTarget {
   duration?: number | null;
   /** 接口明确标记的广告 */
   ad?: boolean;
+  /** 充电专属视频或动态 */
+  charging?: boolean;
+  /** 直播卡片或直播动态 */
+  live?: boolean;
   /** 视频标签（播放页下方那种）；未知时为 null/undefined */
   tags?: readonly string[] | null;
   /** 用来查标签缓存 */
@@ -54,6 +58,8 @@ export function compileFilter(f: Filters): Predicate {
     if (f.minViews > 0 && t.views != null && t.views < f.minViews) return false;
     // 0 / null 都按「未知时长」放行；和旧版逐项过滤的行为一致
     if (f.minDuration > 0 && t.duration != null && t.duration > 0 && t.duration < f.minDuration) return false;
+    if (f.hideCharging && t.charging) return false;
+    if (f.hideLive && t.live) return false;
     return true;
   };
 }
@@ -62,7 +68,18 @@ export function compileFilter(f: Filters): Predicate {
  * 动态过滤（v0.47.2，GitHub #8：装了扩展后油猴的动态净化用不了）：
  * 沿用设置里首页的「屏蔽关键词 / 屏蔽 UP」，匹配动态正文、标题、视频标题和转发的原动态。
  */
-export interface DynLike { author: string; mid: BiliId; title?: string; text?: string; video?: { title: string; bvid?: string } | null; article?: { title: string } | null; orig?: DynLike | null }
+export interface DynLike {
+  author: string;
+  mid: BiliId;
+  title?: string;
+  text?: string;
+  badge?: string;
+  blocked?: { charging?: boolean } | null;
+  live?: unknown;
+  video?: { title: string; bvid?: string } | null;
+  article?: { title: string } | null;
+  orig?: DynLike | null;
+}
 export function compileDynFilter(f: Filters, tagsOf?: (bvid: string) => readonly string[] | undefined): (d: DynLike) => boolean {
   const kws = f.keywords.map(keywordTest).filter(Boolean) as ((s: string) => boolean)[];
   const mids = new Set<string>();
@@ -72,12 +89,16 @@ export function compileDynFilter(f: Filters, tagsOf?: (bvid: string) => readonly
     if (/^\d+$/.test(t)) mids.add(t.replace(/^0+(?=\d)/, ''));
     else if (t) names.add(t.toLowerCase());
   }
-  if (!kws.length && !mids.size && !names.size) return () => true;
+  const hideCharging = f.hideCharging === true;
+  const hideLive = f.hideLive === true;
+  if (!kws.length && !mids.size && !names.size && !hideCharging && !hideLive) return () => true;
   const hay = (d: DynLike): string => [
     d.title, d.text, d.video?.title,
     d.video?.bvid && tagsOf ? (tagsOf(d.video.bvid) ?? []).join(' ') : '',
     d.article?.title, d.orig ? hay(d.orig) : '',
   ].filter(Boolean).join('\n');
+  const isCharging = (d: DynLike): boolean => Boolean(d.blocked?.charging || /充电/.test(d.badge || '') || (d.orig && isCharging(d.orig)));
+  const isLive = (d: DynLike): boolean => Boolean(d.live || (d.orig && isLive(d.orig)));
   const upOk = (d: DynLike) => !mids.has(String(d.mid)) && !names.has(String(d.author).toLowerCase());
-  return (d) => upOk(d) && (!d.orig || upOk(d.orig)) && !kws.some((k) => k(hay(d)));
+  return (d) => (!hideCharging || !isCharging(d)) && (!hideLive || !isLive(d)) && upOk(d) && (!d.orig || upOk(d.orig)) && !kws.some((k) => k(hay(d)));
 }

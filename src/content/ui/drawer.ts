@@ -1,10 +1,14 @@
-import { removeWatchLater, watchLater, type LaterItem } from '../api/search';
+import { removeViewedWatchLater, removeWatchLater, watchLater, type LaterItem } from '../api/search';
 import { toast } from './controls';
 import { fmtAgo, fmtDuration, h, icon, ICONS } from '../dom';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import type { FilterRuntime } from '../filter-runtime';
 import { targetsVideoDock } from './modal-focus';
 import { targetOfLater } from '../filter-targets';
+import { openVideoModal } from './video-modal';
+import { PLAY_HERE } from './card-play';
+
+const isLaterDone = (it: LaterItem): boolean => it.progress === -1 || (it.duration > 0 && it.progress >= it.duration - 3);
 
 /**
  * 侧边抽屉：21st「Drawer」（ddoemonn）的原生移植。
@@ -22,12 +26,53 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   const body = h('div', { class: 'dw-body' });
   const closeBtn = h('button', { type: 'button', class: 'dw-close', 'aria-label': '关闭', title: '关闭 (Esc)' }, icon(ICONS.close));
   const head = h('div', { class: 'dw-head' }, h('div', { class: 'dw-grip', 'aria-hidden': 'true' }), h('div', { class: 'dw-ht' }, h('h2', {}, '稍后再看', count), sub), closeBtn);
+  const searchInput = h('input', {
+    type: 'search', class: 'dw-search-in', placeholder: '搜索标题或 UP 主',
+    'aria-label': '搜索稍后再看', autocomplete: 'off', spellcheck: 'false',
+  }) as HTMLInputElement;
+  const searchBox = h('label', { class: 'dw-search' }, icon(ICONS.search), searchInput);
   const creator = h('select', { 'aria-label': '按 UP 主筛选' }) as HTMLSelectElement;
   const grouped = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  const tools = h('div', { class: 'dw-tools', hidden: true }, creator, h('label', {}, grouped, '按 UP 主分组'));
+  const tools = h('div', { class: 'dw-tools', hidden: true }, searchBox, h('div', { class: 'dw-tools-row' }, creator, h('label', {}, grouped, '按 UP 主分组')));
+  let searchQuery = '';
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value.trim().toLowerCase();
+    body.scrollTop = 0;
+    if (raw) renderNow(raw);
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && searchInput.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      searchInput.value = '';
+      searchQuery = '';
+      if (raw) renderNow(raw);
+    }
+  });
   creator.addEventListener('change', () => { body.scrollTop = 0; if (raw) renderNow(raw); });
   grouped.addEventListener('change', () => { body.scrollTop = 0; if (raw) renderNow(raw); });
+  const clearViewed = h('button', { type: 'button', class: 'ghost small dw-clear-viewed', hidden: true }, '清理已看完') as HTMLButtonElement;
+  clearViewed.addEventListener('click', async () => {
+    if (clearViewed.disabled || !raw) return;
+    const viewedCount = raw.filter(isLaterDone).length;
+    if (!viewedCount) return;
+    if (!confirm(`移出稍后再看中 ${viewedCount} 个已看完的视频？`)) return;
+    clearViewed.disabled = true;
+    try {
+      const ok = await removeViewedWatchLater();
+      if (!ok) throw new Error();
+      generation++;
+      raw = raw.filter(it => !isLaterDone(it));
+      render(raw);
+      toast(toastRoot(), `已清理 ${viewedCount} 个已看完的视频`);
+    } catch {
+      toast(toastRoot(), '清理失败，请稍后再试');
+    } finally {
+      clearViewed.disabled = false;
+    }
+  });
   const foot = h('div', { class: 'dw-foot' },
+    clearViewed,
     h('a', { class: 'ghost', href: 'https://www.bilibili.com/watchlater/#/list', target: '_blank', rel: 'noopener' }, icon(ICONS.arrow), h('span', {}, '在 B 站打开完整列表')));
   const panel = h('aside', { class: 'dw-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': '稍后再看', tabindex: '-1', style: `width:${WIDTH}px` }, head, tools, body, foot);
   const scrim = h('div', { class: 'dw-scrim' });
@@ -67,6 +112,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   function render(list: LaterItem[] | null): void {
     if (list === null) {
       tools.hidden = true;
+      clearViewed.hidden = true;
       count.textContent = '';
       sub.textContent = '登录 B 站后可以看到你的稍后再看';
       body.replaceChildren(h('div', { class: 'dw-empty' }, icon(ICONS.later), h('p', {}, '还没登录'), h('a', { class: 'ghost', href: 'https://passport.bilibili.com/login', target: '_blank', rel: 'noopener' }, '去登录')));
@@ -82,6 +128,9 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   }
   function renderNow(list: LaterItem[]): void {
     const shown = filter ? list.filter((it) => filter.allows(targetOfLater(it))) : list;
+    const viewedCount = list.filter(isLaterDone).length;
+    clearViewed.hidden = viewedCount === 0;
+    clearViewed.textContent = viewedCount ? `清理已看完 (${viewedCount})` : '清理已看完';
     const groups = new Map<string, { name: string; items: LaterItem[] }>();
     for (const item of shown) {
       const key = item.mid && item.mid !== '0' ? String(item.mid) : `name:${item.author}`;
@@ -102,22 +151,37 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
     creator.replaceChildren(h('option', { value: '' }, '全部 UP 主'), ...[...groups].map(([key, group]) =>
       h('option', { value: key }, `${group.name}${repeated.has(group.name) ? ` · UID ${key}` : ''}（${group.items.length}）`)));
     creator.value = groups.has(selected) ? selected : '';
-    const visible = groups.get(creator.value)?.items ?? shown;
+    const byCreator = groups.get(creator.value)?.items ?? shown;
+    const visible = searchQuery
+      ? byCreator.filter(it => it.title.toLowerCase().includes(searchQuery) || it.author.toLowerCase().includes(searchQuery) || it.bvid.toLowerCase().includes(searchQuery))
+      : byCreator;
     tools.hidden = !shown.length;
     count.textContent = String(visible.length);
     sub.textContent = shown.length ? '右键视频卡片也能加进来' : '右键视频卡片 →「稍后再看」';
     if (!shown.length) { body.replaceChildren(h('div', { class: 'dw-empty' }, icon(ICONS.later), h('p', {}, list.length ? '都被屏蔽词藏起来了' : '列表是空的'))); return; }
+    if (!visible.length) { body.replaceChildren(h('div', { class: 'dw-empty' }, icon(ICONS.search), h('p', {}, `没有匹配「${searchInput.value.trim()}」的视频`))); return; }
     const rowFor = (it: LaterItem, i: number) => {
       const href = `https://www.bilibili.com/list/watchlater?bvid=${it.bvid}&margin_resume=1`;
-      const pct = it.progress === -1 ? 100 : it.duration ? Math.min(100, (it.progress / it.duration) * 100) : 0;
+      const done = isLaterDone(it);
+      const pct = done ? 100 : it.duration ? Math.min(100, (it.progress / it.duration) * 100) : 0;
+      const playBtn = h('button', {
+        type: 'button', class: 'dw-play', title: PLAY_HERE, 'aria-label': `${PLAY_HERE}：${it.title}`,
+        onclick: (e: Event) => {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+          openVideoModal({ bvid: it.bvid, title: it.title, t: done ? 0 : Math.max(0, Math.floor(it.progress)) }, playBtn);
+        },
+      }, icon(ICONS.play));
       const row = h('a', { class: 'dw-item', href, target: '_blank', rel: 'noopener', style: `--i:${Math.min(i, 12)}` },
         h('span', { class: 'dw-cover' },
           h('img', { src: it.cover ? `${it.cover}@320w_180h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
           it.duration ? h('span', { class: 'dur' }, fmtDuration(it.duration)) : null,
-          pct ? h('span', { class: 'dw-prog', style: `--p:${pct}%` }) : null),
+          pct ? h('span', { class: 'dw-prog', style: `--p:${pct}%` }) : null,
+          playBtn),
         h('span', { class: 'dw-meta' },
           h('span', { class: 'dw-t' }, it.title),
-          h('span', { class: 'dw-a' }, it.author, it.addAt ? ` · ${fmtAgo(it.addAt)}加入` : '', pct >= 100 ? ' · 已看完' : '')),
+          h('span', { class: 'dw-a' }, it.author, it.addAt ? ` · ${fmtAgo(it.addAt)}加入` : '', done ? ' · 已看完' : '')),
         h('button', { type: 'button', class: 'dw-x', title: '移出稍后再看', 'aria-label': '移出稍后再看',
           onclick: async (e: Event) => {
             e.preventDefault(); e.stopPropagation();
@@ -137,8 +201,14 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
       return row;
     };
     if (grouped.checked) {
-      const active = creator.value ? [groups.get(creator.value)!] : [...groups.values()];
-      body.replaceChildren(...active.map(group => h('section', { class: 'dw-group' },
+      const groupedVisible = new Map<string, { name: string; items: LaterItem[] }>();
+      for (const item of visible) {
+        const key = item.mid && item.mid !== '0' ? String(item.mid) : `name:${item.author}`;
+        let group = groupedVisible.get(key);
+        if (!group) { group = { name: item.author || '未知 UP 主', items: [] }; groupedVisible.set(key, group); }
+        group.items.push(item);
+      }
+      body.replaceChildren(...[...groupedVisible.values()].map(group => h('section', { class: 'dw-group' },
         h('h3', {}, group.name, h('span', {}, String(group.items.length))), ...group.items.map(rowFor))));
     } else body.replaceChildren(...visible.map(rowFor));
   }

@@ -64,6 +64,22 @@
 .stg-main [data-off][data-modified] > :not(.row-label), .stg-main [data-off][data-modified] > .row-label > :not(.stg-row-state) { opacity: .45; }
 .ghost.small.danger { color: #c94f4f; }
 .ghost.small.danger:hover { background: color-mix(in srgb, #c94f4f 12%, transparent); }
+.chip-box { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.chip-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.chip-count { font: 11px/1.4 var(--mono); color: var(--faint); }
+.chip-tools-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.preset-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--chip); color: var(--ink); text-align: left; cursor: pointer; transition: border-color .15s var(--ease-out), background .15s var(--ease-out); }
+.preset-card:hover { background: var(--surface); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.preset-card strong { font: 600 13px/1.3 var(--sans); }
+.preset-card small { font: 11.5px/1.45 var(--sans); color: var(--muted); }
+.preset-save-row { margin: 8px 0; }
+.preset-custom-list { display: flex; flex-direction: column; gap: 6px; }
+.preset-custom-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--chip); }
+.preset-custom-info { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.preset-custom-info strong { font: 500 13px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.preset-custom-info small { font: 11px/1.2 var(--mono); color: var(--faint); flex: none; }
+@media (max-width: 760px) { .preset-grid { grid-template-columns: 1fr; } }
 
 @media (max-width: 760px) {
   .sheet.stg { width: calc(100vw - 24px); height: min(680px, calc(100dvh - 32px)); border-radius: 18px; }

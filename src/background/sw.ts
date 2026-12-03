@@ -17,12 +17,18 @@ import { claimReminder, initReminder, runCheck, syncSchedule, UPDATE_ALARM } fro
 import { isReleaseUrl } from '../shared/update-reminder';
 import { handleWeatherLocation } from './weather-location';
 import type { WeatherLocationMessage } from '../shared/weather-location';
-import { onSettingsChange, writeSettings, type SettingsWrite } from '../shared/settings';
+import { loadSettings, onSettingsChange, writeSettings, type SettingsWrite } from '../shared/settings';
+import { pullSyncSettings, pushSyncSettings, SYNC_KEY, unpackSyncPayload } from '../shared/sync';
 
 let queue: Promise<unknown> = Promise.resolve();
 const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
 const authReady = protectAuthStorage();
 void authReady.catch(() => {});
+
+let applyingRemoteSync = false;
+let lastSyncAt = 0;
+let syncPushTimer: ReturnType<typeof setTimeout> | undefined;
+
 onSettingsChange((next, previous) => {
   if (!next.searchHistory) {
     void serial(() => previous.searchHistory ? clearSearchHistory() : chrome.storage.local.remove(SEARCH_HISTORY_KEY)).catch(() => {});
@@ -31,6 +37,54 @@ onSettingsChange((next, previous) => {
   if (previous.updateInterval !== next.updateInterval || previous.privacyExternal !== next.privacyExternal || previous.enabled !== next.enabled) {
     void serial(() => syncSchedule()).then(() => (next.updateInterval ? runCheck() : undefined)).catch(() => {});
   }
+  // 跨设备同步（默认关闭）：仅在已开启同步且非刚应用远端同步时防抖推送；
+  // 首次从关闭切到开启时先检查云端是否为空，避免新设备覆盖旧设备已存的云端配置。
+  if (next.syncSettings && !applyingRemoteSync) {
+    clearTimeout(syncPushTimer);
+    if (!previous.syncSettings) {
+      syncPushTimer = setTimeout(() => {
+        void serial(async () => {
+          const cur = await loadSettings();
+          if (!cur.syncSettings) return;
+          const existing = await pullSyncSettings(cur).catch(() => null);
+          if (!existing) {
+            const pushed = await pushSyncSettings(cur);
+            lastSyncAt = pushed.updatedAt;
+          }
+        }).catch(() => {});
+      }, 600);
+    } else {
+      syncPushTimer = setTimeout(() => {
+        void serial(async () => {
+          const cur = await loadSettings();
+          if (!cur.syncSettings || applyingRemoteSync) return;
+          const pushed = await pushSyncSettings(cur);
+          lastSyncAt = pushed.updatedAt;
+        }).catch(() => {});
+      }, 1200);
+    }
+  } else if (!next.syncSettings) {
+    clearTimeout(syncPushTimer);
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'sync' || !changes[SYNC_KEY]?.newValue) return;
+  const incoming = changes[SYNC_KEY].newValue;
+  void serial(async () => {
+    const current = await loadSettings();
+    if (!current.syncSettings) return;
+    const unpacked = unpackSyncPayload(incoming, current);
+    if (!unpacked || unpacked.updatedAt <= lastSyncAt) return;
+    lastSyncAt = unpacked.updatedAt;
+    if (JSON.stringify(unpacked.settings) === JSON.stringify(current)) return;
+    applyingRemoteSync = true;
+    try {
+      await writeSettings({ margin: 'settings', patch: unpacked.settings, replace: true });
+    } finally {
+      applyingRemoteSync = false;
+    }
+  }).catch(() => {});
 });
 
 /* ---------- 定时检查更新并提醒（v0.61） ---------- */

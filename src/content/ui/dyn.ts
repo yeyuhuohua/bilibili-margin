@@ -4,6 +4,7 @@ import { nav } from '../api/http';
 import { fmtAgo, fmtCount, h, icon, ICONS, safeUrl } from '../dom';
 import { laterButton } from './later-btn';
 import { cardPlayButton } from './card-play';
+import { setCardMenuMeta } from './card-menu';
 import { openLightbox } from './lightbox';
 import { appUrl, openBili } from '../navigation';
 import { decorateSendButton } from './send-button';
@@ -114,7 +115,9 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
         h('span', { class: 'dy-vtitle' }, d.video.title),
         d.video.desc ? h('span', { class: 'dy-vdesc' }, d.video.desc) : null,
         h('span', { class: 'dy-vmeta' }, d.video.play ? `${d.video.play} 播放` : 'VIDEO')));
-    media.push(h('div', { class: 'dy-media' }, link, cardPlayButton(d.video), laterButton(d.video.bvid)));
+    const mediaWrap = h('div', { class: 'dy-media' }, link, cardPlayButton(d.video), laterButton(d.video.bvid));
+    setCardMenuMeta(mediaWrap, { bvid: d.video.bvid, title: d.video.title, author: d.author, mid: d.mid });
+    media.push(mediaWrap);
   }
   if (d.pics.length) {
     const n = Math.min(d.pics.length, 9);

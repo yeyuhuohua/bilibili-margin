@@ -26,6 +26,8 @@ export interface Video {
   coop?: boolean;
   /** 封面角标文案（v0.51）：空间接口的 elec_arc_badge，如「充电专属」；推荐接口不给这个字段 */
   badge?: string;
+  /** 充电专属稿件标记（用于内容过滤） */
+  charging?: boolean;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -50,6 +52,8 @@ const toVideo = (v: any): Video => ({
   goto: v.goto || undefined,
   ad: isAd(v) || undefined,
   coop: v.rights?.is_cooperation === 1 || v.is_union_video === 1 || undefined,
+  badge: v.elec_arc_badge || undefined,
+  charging: Boolean(v.is_upower_exclusive || v.elec_arc_badge || /充电/.test(String(v.rcmd_reason?.content ?? ''))) || undefined,
 });
 
 /**

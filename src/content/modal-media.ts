@@ -46,4 +46,16 @@ export class ModalPlayback {
       void Promise.resolve(media.play()).catch(() => { /* native autoplay policy */ });
     }
   }
+
+  toggle(media: ModalMedia | null): void {
+    if (!media) return;
+    this.resumeTarget = undefined;
+    if (media.paused) {
+      this.minimized = false;
+      void Promise.resolve(media.play()).catch(() => { /* native autoplay policy */ });
+    } else {
+      this.minimized = true;
+      media.pause();
+    }
+  }
 }

@@ -1,7 +1,9 @@
 import { every } from '../sched';
 import type { Settings } from '../../shared/settings';
 import { loadSettings, saveSettings } from '../../shared/settings';
-import { h, icon, ICONS, guardTyping } from '../dom';
+import { buildWatchShareUrl } from '../../shared/video-modal';
+import type { BiliId } from '../../shared/json';
+import { fmtDuration, h, icon, ICONS, guardTyping } from '../dom';
 import { toast } from './controls';
 import { addWatchLater } from '../api/search';
 import { resumeWatchLater } from '../api/watchlater-resume';
@@ -34,7 +36,7 @@ import { openBili } from '../navigation';
 import { ThemeWriter } from './theme-writer';
 import { WatchHdrController } from './watch-hdr';
 import { isCompactWatchViewport } from './watch-compact';
-import { WatchHdController } from './watch-hd';
+import { HD_MIN_VIEWPORT_WIDTH, WatchHdController } from './watch-hd';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 import type { SkinKind } from '../routes';
 
@@ -101,16 +103,23 @@ export class WatchSkin {
     const open = (u: string) => openBili(u);
     const clickSel = (sel: string) => (document.querySelector(sel) as HTMLElement | null)?.click();
     const later = createLaterDrawer(() => this.app, this.filter);
+    const scrollToTop = () => {
+      if (!this.hd?.scrollTop(reducedMotion())) scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' });
+    };
     const watchCmds: Command[] = isWatch ? [
-      { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => scrollTo({ top: 0, behavior: 'smooth' }) },
+      { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
       { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) document.querySelector('#commentapp, bili-comments, .comment-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+      { id: 'w-hd', title: '切换 HD 分栏布局', cat: '操作', icon: ICONS.zone, keys: ['hd', '分栏', '布局'], shortcut: 'Alt+D', run: () => { void this.toggleHdLayout(); } },
       { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
       { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
       { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: 'Alt+H', run: () => this.hdr?.toggle() },
       { id: 'w-later', title: '把这个视频加入稍后再看', cat: '操作', icon: ICONS.later, keys: ['稍后'], run: async () => { const bv = location.href.match(/BV\w+/)?.[0]; if (!bv) return; const r = await addWatchLater(bv); toast(this.app, r.msg, r.ok ? { label: '查看', run: () => later.open() } : undefined); } },
-      { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(location.href.split('?')[0]).then(() => toast(this.app, '链接已复制')) },
-    ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => scrollTo({ top: 0, behavior: 'smooth' }) }];
+      { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(buildWatchShareUrl(location.href)).then(() => toast(this.app, '链接已复制'), () => toast(this.app, '复制失败')) },
+      { id: 'w-copy-time', title: '复制当前进度链接', cat: '操作', icon: ICONS.history, keys: ['时间', '进度', '空降', '分享'], run: () => { void this.copyCurrentTimeLink(); } },
+      { id: 'w-shot', title: '截取当前视频帧', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: 'Shift+S', run: () => { void this.captureVideoFrame(); } },
+      { id: 'w-pip', title: '切换画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: 'Alt+P', run: () => { void this.togglePip(); } },
+    ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop }];
     const palette = createCommandPalette([
       ...watchCmds,
       { id: 'fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => this.fav.open() },
@@ -141,9 +150,10 @@ export class WatchSkin {
     this.head.el.querySelector('[aria-label="听歌"]')?.setAttribute('data-tip', '听歌模式');
     const click = (sel: string) => (document.querySelector(sel) as HTMLElement | null)?.click();
     const quick = createFloatingMenu([
-      { label: '回到顶部', en: 'Back to Top', run: () => scrollTo({ top: 0, behavior: 'smooth' }) },
+      { label: '回到顶部', en: 'Back to Top', run: scrollToTop },
       ...(isWatch ? [
         { label: '看评论', en: 'Comments', run: () => { if (!this.hd?.showComments()) document.querySelector('#commentapp, bili-comments, .comment-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+        { label: 'HD 分栏', en: 'HD Split', run: () => { void this.toggleHdLayout(); } },
         { label: '网页全屏', en: 'Web Fullscreen', run: () => click('.bpx-player-ctrl-web') },
         { label: '宽屏模式', en: 'Wide Mode', run: () => click('.bpx-player-ctrl-wide') },
         { label: 'HDR 增强', en: 'SDR → HDR', run: () => this.hdr?.toggle() },
@@ -160,7 +170,11 @@ export class WatchSkin {
     if (kind === 'search') {
       playback.addEventListener('abort', mountSearchControls(), { once: true });
       mountSearchHistorySync();
-      mountSearchPlayButtons(cm, playback);
+      mountSearchPlayButtons(cm, playback, {
+        toastRoot: () => this.app,
+        onLater: () => later.open(),
+        onBlock: (target) => { void this.blockUp(target); },
+      });
       const cmdBtn = this.head.el.querySelector<HTMLButtonElement>('.top-command');
       if (cmdBtn) {
         installRightDragGuard();
@@ -190,7 +204,26 @@ export class WatchSkin {
     // 搜索页没有播放器；普通视频、番剧、列表等换皮页都运行播放器相关设置
     if (kind !== 'search') this.watchScreen();
     if (isWatch || kind === 'live') this.watchHeaderAutoHide();
-    if (isWatch) { this.hd = new WatchHdController(settings); this.ensureReplySeek(); startTriple(); podProgress(); startWatchCard(); }
+    if (isWatch) {
+      this.hd = new WatchHdController(settings);
+      this.ensureReplySeek(); startTriple(); podProgress(); startWatchCard();
+      document.addEventListener('keydown', (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.repeat) return;
+        const t = e.composedPath()[0] as HTMLElement | undefined;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        const k = e.key.toLowerCase();
+        if (e.altKey && !e.shiftKey && (e.code === 'KeyD' || k === 'd')) {
+          e.preventDefault();
+          void this.toggleHdLayout();
+        } else if (e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p')) {
+          e.preventDefault();
+          void this.togglePip();
+        } else if (e.shiftKey && !e.altKey && (e.code === 'KeyS' || k === 's')) {
+          e.preventDefault();
+          void this.captureVideoFrame();
+        }
+      }, { signal: playback });
+    }
   }
 
   update(s: Settings): void {
@@ -226,6 +259,116 @@ export class WatchSkin {
       }, () => { void this.toggleTheme(); }));
       (await this.music).open();
     } catch { this.music = null; toast(this.app, '听歌模式加载失败，请重试。'); }
+  }
+
+  private async toggleHdLayout(): Promise<void> {
+    const next = !this.settings.watchHdLayout;
+    try {
+      const saved = await saveSettings({ watchHdLayout: next });
+      this.update(saved);
+      if (next && innerWidth < HD_MIN_VIEWPORT_WIDTH) {
+        toast(this.app, `已开启 HD 分栏（窗口宽度达到 ${HD_MIN_VIEWPORT_WIDTH}px 后生效）`);
+      } else {
+        toast(this.app, next ? '已开启 HD 分栏布局' : '已关闭 HD 分栏布局');
+      }
+    } catch {
+      toast(this.app, 'HD 分栏设置保存失败，请重试');
+    }
+  }
+
+  private async copyCurrentTimeLink(): Promise<void> {
+    const v = playerVideo(true);
+    const sec = v && Number.isFinite(v.currentTime) ? Math.floor(v.currentTime) : 0;
+    const url = buildWatchShareUrl(location.href, sec > 0 ? sec : undefined);
+    try {
+      await navigator.clipboard.writeText(url);
+      toast(this.app, sec > 0 ? `已复制 ${fmtDuration(sec)} 进度链接` : '链接已复制');
+    } catch {
+      toast(this.app, '复制失败');
+    }
+  }
+
+  private async captureVideoFrame(): Promise<void> {
+    const v = playerVideo(true);
+    if (!v || !(v instanceof HTMLVideoElement) || !v.videoWidth || !v.videoHeight) {
+      toast(this.app, '当前播放器暂不支持直接截取画面');
+      return;
+    }
+    const saveFile = (blob: Blob, name: string) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.hidden = true;
+      document.body.append(a);
+      try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+    };
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = v.videoWidth;
+      canvas.height = v.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('画布不可用');
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(out => (out ? resolve(out) : reject(new Error('导出图片失败'))), 'image/png');
+      });
+      const bvid = location.pathname.match(/BV[0-9A-Za-z]{10}/i)?.[0] || 'video';
+      const sec = Number.isFinite(v.currentTime) ? Math.floor(v.currentTime) : 0;
+      const stamp = `${String(Math.floor(sec / 60)).padStart(2, '0')}-${String(sec % 60).padStart(2, '0')}`;
+      const filename = `margin-${bvid}-${stamp}.png`;
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          toast(this.app, `已复制视频截图（${canvas.width}×${canvas.height}）`, {
+            label: '保存 PNG',
+            run: () => saveFile(blob, filename),
+          });
+          return;
+        } catch { /* 剪贴板写入被拒绝时自动降级直接下载 */ }
+      }
+      saveFile(blob, filename);
+      toast(this.app, `已保存视频截图（${canvas.width}×${canvas.height}）`);
+    } catch {
+      toast(this.app, '视频截图失败，可能受跨域或解码器限制');
+    }
+  }
+
+  private async togglePip(): Promise<void> {
+    if (!document.pictureInPictureEnabled) {
+      toast(this.app, '当前浏览器不支持画中画');
+      return;
+    }
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        toast(this.app, '已退出画中画');
+        return;
+      }
+      const v = playerVideo(true);
+      if (!v || !(v instanceof HTMLVideoElement) || typeof v.requestPictureInPicture !== 'function') {
+        toast(this.app, '当前播放器暂不支持原生画中画');
+        return;
+      }
+      await v.requestPictureInPicture();
+    } catch {
+      toast(this.app, '切换画中画失败，请确认视频已开始加载');
+    }
+  }
+
+  private async blockUp(target: { author: string; mid: BiliId }): Promise<void> {
+    const id = String(target.mid);
+    const prev = this.settings.filters.ups;
+    if (prev.includes(id)) { toast(this.app, `已屏蔽「${target.author}」`); return; }
+    try {
+      await saveSettings({ filters: { ups: [...prev, id] } });
+      toast(this.app, `不再显示「${target.author}」的视频`, {
+        label: '撤销',
+        run: () => { void saveSettings({ filters: { ups: this.settings.filters.ups.filter(x => x !== id) } }); },
+      });
+    } catch {
+      toast(this.app, '屏蔽失败，请重试');
+    }
   }
 
   private resolved(): 'light' | 'dark' {
@@ -509,7 +652,21 @@ export class WatchSkin {
       clearTimeout(tipT); tipT = window.setTimeout(() => tipEl?.classList.remove('on'), 900);
     };
     // v0.49 无极倍速（B 站评论建议）：X 减 0.1×、C 加 0.1×（0.1–16×），Z 在当前倍速和 1× 之间来回切
-    let lastRate = 1;
+    const SPEED_KEY = 'margin:speed-rate';
+    const readSavedSpeed = (): number => {
+      try {
+        const n = Number(localStorage.getItem(SPEED_KEY));
+        return Number.isFinite(n) && n >= 0.1 && n <= 16 ? Math.round(n * 10) / 10 : 1;
+      } catch { return 1; }
+    };
+    const writeSavedSpeed = (rate: number) => {
+      try {
+        if (rate === 1) localStorage.removeItem(SPEED_KEY);
+        else localStorage.setItem(SPEED_KEY, rate.toFixed(1));
+      } catch { /* ignore */ }
+    };
+    let lastRate = this.settings.rememberSpeed ? readSavedSpeed() : 1;
+    let appliedRemembered = '';
     const videoKey = () => location.pathname + '?p=' + (new URLSearchParams(location.search).get('p') || '1');
     let shortcut: { video: HTMLVideoElement; key: string; nativeDefault: number; rate: number } | undefined;
     const releaseShortcut = () => {
@@ -520,10 +677,31 @@ export class WatchSkin {
       if (video.defaultPlaybackRate === rate) video.defaultPlaybackRate = nativeDefault;
       shortcut = undefined;
     };
+    const applyRememberedSpeed = () => {
+      if (!this.settings.speedKeys || !this.settings.rememberSpeed) return;
+      const v = playerVideo(true);
+      const key = videoKey();
+      if (!v || v.readyState < 1 || appliedRemembered === key) return;
+      appliedRemembered = key;
+      const saved = readSavedSpeed();
+      if (saved === 1 || Math.abs(v.playbackRate - saved) < 0.05) return;
+      lastRate = saved;
+      shortcut = { video: v, key, nativeDefault: v.defaultPlaybackRate, rate: saved };
+      v.defaultPlaybackRate = saved;
+      v.playbackRate = saved;
+      v.addEventListener('ratechange', checkShortcut);
+      v.addEventListener('loadstart', checkShortcut);
+      volTip(`已恢复 ${saved.toFixed(1)}×`);
+    };
     const checkShortcut = () => {
       if (!shortcut) return;
       const { video, rate, key } = shortcut;
       if (key !== videoKey() || !this.settings.speedKeys) {
+        if (this.settings.speedKeys && this.settings.rememberSpeed && key !== videoKey()) {
+          shortcut.key = videoKey();
+          appliedRemembered = shortcut.key;
+          return;
+        }
         const inherited = video.playbackRate === rate && video.defaultPlaybackRate === rate;
         releaseShortcut();
         if (inherited) video.playbackRate = video.defaultPlaybackRate;
@@ -542,14 +720,16 @@ export class WatchSkin {
       const v = playerVideo(true);
       if (!v) return;
       checkShortcut();
-      if (shortcut && shortcut.video !== v) { releaseShortcut(); lastRate = 1; }
+      if (shortcut && shortcut.video !== v) { releaseShortcut(); if (!this.settings.rememberSpeed) lastRate = 1; }
       e.preventDefault(); e.stopPropagation();
       const cur = Math.round(v.playbackRate * 10) / 10;
       let n: number;
       if (k === 'z') { if (cur === 1) n = lastRate === 1 ? 1 : lastRate; else { lastRate = cur; n = 1; } }
       else n = Math.min(16, Math.max(0.1, Math.round((cur + (k === 'c' ? 0.1 : -0.1)) * 10) / 10));
       if (k !== 'z' && n !== 1) lastRate = n;
+      if (this.settings.rememberSpeed) writeSavedSpeed(n);
       shortcut = { video: v, key: videoKey(), nativeDefault: shortcut?.nativeDefault ?? v.defaultPlaybackRate, rate: n };
+      appliedRemembered = shortcut.key;
       v.defaultPlaybackRate = n;
       v.playbackRate = n;
       v.addEventListener('ratechange', checkShortcut);
@@ -568,7 +748,7 @@ export class WatchSkin {
       if (document.body) observeLive();
       else document.addEventListener('DOMContentLoaded', observeLive, { once: true });
     }
-    every(1000, sync); // 旧版播放器只改 class、不发 data-screen 变化，兜底轮询
+    every(1000, () => { sync(); applyRememberedSpeed(); }); // 旧版播放器只改 class、不发 data-screen 变化，兜底轮询
     // v0.43 自动网页全屏；v0.47 宽屏模式：每个视频进来一次，用户自己退出后同一视频不再强开
     const keyOf = () => location.pathname.match(/BV\w+|ep\d+|ss\d+/)?.[0] ?? location.search;
     const webBtn = () => document.querySelector<HTMLElement>('.bpx-player-ctrl-web, .bilibili-player-video-btn-webscreen, [aria-label="网页全屏"]');

@@ -13,6 +13,7 @@ import { loadSettings,onSettingsChange } from '../../shared/settings';
 import { segmented } from './controls';
 import { uiReducedMotion } from '../motion';
 import { favoriteActions } from './favorite-actions';
+import { openVideoModal } from './video-modal';
 
 export type FavGroup = 'created' | 'collected' | 'bangumi' | 'cinema';
 const FOLLOW_FILTERS: [0 | 1 | 2 | 3, string][] = [[0, '全部'], [1, '想看'], [2, '在看'], [3, '看过']];
@@ -38,7 +39,54 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   let followStatus: 0 | 1 | 2 | 3 = 0;
   let myMid: BiliId = 0;
   let listGen = 0, folderPage = 1, foldersBusy = false;
+  let shelfQuery = '';
+  let lastRandomBvid = '';
   const isFollowGroup = (g: FavGroup = group): g is 'bangumi' | 'cinema' => g === 'bangumi' || g === 'cinema';
+  const shelfFilterInput = h('input', {
+    type: 'search', class: 'fav-shelf-filter-in', placeholder: '筛选收藏夹名称',
+    'aria-label': '筛选收藏夹或追番名称', autocomplete: 'off',
+  }) as HTMLInputElement;
+  const shelfFilterBox = h('div', { class: 'fav-shelf-filter' }, icon(ICONS.search), shelfFilterInput);
+  const applyShelfFilter = () => {
+    const q = shelfQuery.trim().toLowerCase();
+    if (isFollowGroup()) {
+      grid.querySelectorAll<HTMLElement>('.pgc-card:not(.sk)').forEach((card) => {
+        const title = (card.querySelector('.pgc-title')?.textContent ?? '').toLowerCase();
+        card.hidden = !!q && !title.includes(q);
+      });
+      return;
+    }
+    let visible = 0;
+    shelf.querySelectorAll<HTMLElement>('.gf-root').forEach((el) => {
+      const title = (previews.get(el.dataset.key ?? '')?.folder.title ?? el.querySelector('.gf-title')?.textContent ?? '').toLowerCase();
+      const match = !q || title.includes(q);
+      el.hidden = !match;
+      if (match) visible++;
+    });
+    const createTile = shelf.querySelector<HTMLElement>('.fav-new');
+    if (createTile) createTile.hidden = !!q;
+    if (q && folderList.length > 0 && visible === 0) {
+      folderStatus.textContent = `没有找到名称包含「${shelfQuery.trim()}」的收藏夹`;
+    } else if (!folderList.length && group === 'collected' && loaded) {
+      folderStatus.textContent = '还没有订阅合集或收藏夹';
+    } else if (!foldersBusy) {
+      folderStatus.replaceChildren();
+    }
+  };
+  shelfFilterInput.addEventListener('input', () => { shelfQuery = shelfFilterInput.value; applyShelfFilter(); });
+  shelfFilterInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (shelfFilterInput.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        shelfFilterInput.value = '';
+        shelfQuery = '';
+        applyShelfFilter();
+      }
+      return;
+    }
+    e.stopPropagation();
+  });
   const searchInput = h('input', {
     type: 'search', class: 'fav-search-in', placeholder: '搜索收藏夹内视频',
     'aria-label': '搜索收藏夹内视频', autocomplete: 'off',
@@ -86,6 +134,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     title: '在 B 站原版查看图文、话题与课程收藏夹',
   }, '图文 / 话题 / 课程', icon(ICONS.arrow)) as HTMLAnchorElement;
   const updateOtherLink = () => {
+    shelfFilterInput.placeholder = group === 'bangumi' ? '筛选追番名称' : group === 'cinema' ? '筛选追剧名称' : '筛选收藏夹名称';
     if (!myMid) { otherFavLink.hidden = true; return; }
     otherFavLink.hidden = false;
     otherFavLink.rel = 'noopener';
@@ -141,7 +190,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     onClose: () => { previewObserver.disconnect(); previewQueue.clear(); },
   });
   sheet.body.classList.add('fav-body');
-  sheet.body.append(h('div', { class: 'fav-tabs-row' }, tabs, otherFavLink), shelf, folderStatus, moreFolders, crumb, grid, status, sentinel);
+  sheet.body.append(h('div', { class: 'fav-tabs-row' }, tabs, shelfFilterBox, otherFavLink), shelf, folderStatus, moreFolders, crumb, grid, status, sentinel);
   // 21st ibelick Scroll Button: container-local scrolling, adapted to return upward.
   const toTop = h('button', { type: 'button', class: 'fav-to-top', onclick: () => sheet.body.scrollTo({ top: 0, behavior: uiReducedMotion() ? 'auto' : 'smooth' }) }, icon(ICONS.top), '返回顶部');
   sheet.el.querySelector('.sheet')!.append(h('footer', { class: 'fav-footer' }, recovery, toTop));
@@ -206,6 +255,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
       if (page === 1) renderFollowCrumb(r.total);
       const start = grid.children.length;
       r.list.forEach((item, i) => grid.append(pgcCard(item, start + i)));
+      applyShelfFilter();
       page++;
       more = r.more;
       if (!more) {
@@ -224,7 +274,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
 
   async function init() {
     const g = ++listGen;
-    gen++; current = null; query = ''; searchScope = 'folder'; searchInput.value = ''; clearTimeout(searchTimer); more = false; busy = false; foldersBusy = false; folderPage = 1;
+    gen++; current = null; query = ''; searchScope = 'folder'; searchInput.value = ''; shelfQuery = ''; shelfFilterInput.value = ''; clearTimeout(searchTimer); more = false; busy = false; foldersBusy = false; folderPage = 1;
     paused = false; pageFailed = false; recovery.hidden = true;
     folderList = [];
     syncSearchUi();
@@ -293,6 +343,7 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
         folderList.push(f); shelf.append(folderCard(f, 0));
       }
       moreFolders.hidden = !result.more; folderStatus.replaceChildren();
+      applyShelfFilter();
     } catch (e) {
       if (g === listGen) folderStatus.textContent = `加载失败：${(e as Error).message}`;
     } finally {
@@ -490,6 +541,34 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
     clearTimeout(searchTimer);
     shelf.querySelectorAll<HTMLElement>('.gf-root').forEach((el) => el.toggleAttribute('data-current', el.dataset.key === keyOf(f)));
     crumb.replaceChildren(h('span', {}, f.title), h('small', {}, `${f.count} 个视频`), searchBox);
+    if (f.count) {
+      const randomBtn = h('button', {
+        type: 'button',
+        class: 'ghost small fav-random',
+        title: '从当前收藏夹随机打开一个视频（页内播放）',
+        onclick: async () => {
+          if (randomBtn.disabled) return;
+          randomBtn.disabled = true;
+          try {
+            let pool: Video[] = [...grid.querySelectorAll<HTMLElement>('.card:not([data-margin-filtered])')]
+              .map((el) => cardData.get(el))
+              .filter((v): v is Video => !!v && /^BV[0-9A-Za-z]{10}$/i.test(v.bvid));
+            if (!pool.length) {
+              const r = await page1(f);
+              if (filter) await filter.prepare(r.list.map((v) => v.bvid));
+              pool = r.list.filter((v) => /^BV[0-9A-Za-z]{10}$/i.test(v.bvid) && (!filter || filter.allows(targetOfVideo(v))));
+            }
+            if (!pool.length) return;
+            const candidates = pool.length > 1 ? pool.filter((v) => v.bvid !== lastRandomBvid) : pool;
+            const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+            lastRandomBvid = pick.bvid;
+            openVideoModal({ bvid: pick.bvid, title: pick.title }, randomBtn);
+          } catch {}
+          finally { randomBtn.disabled = false; }
+        },
+      }, icon(ICONS.play), '随便看一个') as HTMLButtonElement;
+      crumb.append(randomBtn);
+    }
     if (f.count && f.kind !== 'season') crumb.append(h('a', { class: 'btn small fav-play-all', href: folderPlayUrl(f), target: '_blank', rel: 'noopener' }, '播放全部'));
     sheet.body.scrollTo({ top: 0 });
     reloadFolder();

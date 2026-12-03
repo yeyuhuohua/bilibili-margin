@@ -1400,7 +1400,7 @@ for (const theme of THEMES) {
         }
         await menu.locator('.fm-bar').click();
         const labels = await menu.locator('.fm-item').evaluateAll((items) => items.map((el) => el.getAttribute('aria-label')));
-        const expected = full ? ['回到顶部', '看评论', '网页全屏', '宽屏模式', 'HDR 增强', '收藏夹'] : ['回到顶部', '收藏夹'];
+        const expected = full ? ['回到顶部', '看评论', 'HD 分栏', '网页全屏', '宽屏模式', 'HDR 增强', '收藏夹'] : ['回到顶部', '收藏夹'];
         if (JSON.stringify(labels) !== JSON.stringify(expected)) miss.push(`${name}: wrong menu items ${JSON.stringify(labels)}`);
         const theme = await menu.evaluate((el) => {
           const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });

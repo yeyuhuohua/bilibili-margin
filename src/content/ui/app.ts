@@ -336,9 +336,9 @@ export class MarginApp {
     this.backBtn = h('button', { class: 'ghost refresh back', type: 'button', title: '回到上一批', hidden: true, onclick: () => this.restore() }, icon(ICONS.back), h('span', {}, '上一批'));
 
     // 推荐批次导航（v0.53）：左右箭头翻批，中间换一批；开启时占据分类栏原来的「换一批」位置
-    this.batchPrev = h('button', { class: 'batch-btn', type: 'button', title: '上一批', 'aria-label': '上一批', onclick: () => this.showBatch(this.batchAt - 1) }, icon(ICONS.back)) as HTMLButtonElement;
+    this.batchPrev = h('button', { class: 'batch-btn', type: 'button', title: '上一批 (Alt+←)', 'aria-label': '上一批', onclick: () => this.showBatch(this.batchAt - 1) }, icon(ICONS.back)) as HTMLButtonElement;
     this.batchGo = h('button', { class: 'batch-btn go', type: 'button', title: '换一批', 'aria-label': '换一批', onclick: () => void this.appendBatch() }, icon(ICONS.refresh)) as HTMLButtonElement;
-    this.batchNext = h('button', { class: 'batch-btn', type: 'button', title: '下一批', 'aria-label': '下一批', onclick: () => this.nextBatch() }, icon(ICONS.chevronRight)) as HTMLButtonElement;
+    this.batchNext = h('button', { class: 'batch-btn', type: 'button', title: '下一批 (Alt+→)', 'aria-label': '下一批', onclick: () => this.nextBatch() }, icon(ICONS.chevronRight)) as HTMLButtonElement;
     this.batchBar = h('div', { class: 'batch-bar', hidden: '', role: 'group', 'aria-label': '推荐批次导航' }, this.batchPrev, this.batchGo, this.batchNext);
 
     // 吸顶时分类栏变成液态玻璃胶囊，日期行收起
@@ -391,7 +391,19 @@ export class MarginApp {
         else this.maybePreload();
       } else this.fillIfShort();
     };
-    mountCardPlayback(this.root, this.app, this.bg, resumeFeed);
+    const playback = mountCardPlayback(this.root, this.app, this.bg, resumeFeed);
+    window.addEventListener('keydown', (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (!this.batchOn() || this.batchBar.hidden) return;
+      if (this.app.classList.contains('sheeted') || this.app.querySelector('.sheet-layer[data-open="true"], .vm-layer[data-state="open"], .cp[data-open="true"], .lb')) return;
+      const target = e.composedPath()[0];
+      if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+      const btn = e.key === 'ArrowLeft' ? this.batchPrev : this.batchNext;
+      if (btn.disabled) return;
+      e.preventDefault();
+      btn.click();
+    }, { signal: playback });
     document.addEventListener('visibilitychange', resumeFeed);
     this.root.append(this.app);
     attachTakeoverScrollBridge(this.app);
@@ -700,14 +712,14 @@ export class MarginApp {
     });
   }
 
-  private async blockUp(v: Video): Promise<void> {
+  private async blockUp(v: Pick<Video, 'author' | 'mid'> & Partial<Video>): Promise<void> {
     const before = this.settings.filters.ups;
     if (before.includes(v.author) || before.includes(String(v.mid))) return;
     await saveSettings({ filters: { ups: [...before, v.author] } });
     // 顺便告诉 B 站推荐「不想看此 UP 主」（失败不影响本地屏蔽）
     noteNegative(v.mid, 2);
-    if (v.goto === 'app') appDislike(v, 4).catch(() => {});
-    else if (v.trackId) dislike(v, 4).catch(() => {});
+    if (v.bvid && v.goto === 'app') appDislike(v as Video, 4).catch(() => {});
+    else if (v.bvid && v.trackId) dislike(v as Video, 4).catch(() => {});
     toast(this.app, `已屏蔽「${v.author}」`, { label: '撤销', run: () => saveSettings({ filters: { ups: this.settings.filters.ups.filter((u) => u !== v.author) } }) });
   }
 

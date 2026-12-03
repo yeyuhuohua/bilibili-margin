@@ -5,7 +5,7 @@ import { nav } from '../api/http';
 import { account, accountStat } from '../api/account';
 import { followFeed, followFeedUpdates, followings, followingLive, portal, searchFollowing, type Dyn, type FeedType, type LiveUp, type Up } from '../api/dyn';
 import { hotSearch } from '../api/search';
-import { dynCard } from './dyn';
+import { dynCard, dynData } from './dyn';
 import { compileDynFilter } from '../filter';
 import { cachedTags } from '../tags';
 import { fmtCount, h, icon, ICONS } from '../dom';
@@ -28,6 +28,25 @@ function matchesTab(d: Dyn, tab: FeedTab): boolean {
 }
 const ext = { target: '_blank', rel: 'noopener' };
 const face = (src: string, cls: string, w = 96) => h('img', { class: cls, src: src ? `${src}@${w}w_${w}h_1c.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+const FEED_FILTERS_KEY = 'margin:feed-filters';
+
+function readFeedFilters(): { repost: boolean; reserve: boolean } {
+  try {
+    const raw = localStorage.getItem(FEED_FILTERS_KEY);
+    if (!raw) return { repost: false, reserve: false };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return { repost: parsed?.repost === true, reserve: parsed?.reserve === true };
+  } catch {
+    return { repost: false, reserve: false };
+  }
+}
+
+function writeFeedFilters(repost: boolean, reserve: boolean): void {
+  try {
+    if (!repost && !reserve) localStorage.removeItem(FEED_FILTERS_KEY);
+    else localStorage.setItem(FEED_FILTERS_KEY, JSON.stringify({ repost, reserve }));
+  } catch {}
+}
 
 /**
  * 动态首页（t.bilibili.com）：和个人空间的动态 tab 用同一张杂志单栏卡（ui/dyn.ts），
@@ -56,6 +75,13 @@ export class FeedApp {
   private tabs!: HTMLElement;
   private followParent?: HTMLElement;
   private followingStarted = false;
+  private hideRepost = false;
+  private hideCharging = false;
+  private hideReserve = false;
+  private feedQuery = '';
+  private feedChargingBtn?: HTMLButtonElement;
+  private filterMeta?: HTMLElement;
+  private filterCount?: HTMLElement;
 
   constructor(settings: Settings) {
     this.shell = new PageShell(settings, 'feed');
@@ -69,6 +95,9 @@ export class FeedApp {
     this.shell.update(s);
     this.shell.app.style.setProperty('--margin-dfs', `${s.dynamicSize}px`);
     this.autoButton.setAttribute('aria-checked', String(s.feedAutoRefresh));
+    this.hideCharging = Boolean(s.filters.hideCharging);
+    this.feedChargingBtn?.setAttribute('aria-pressed', String(this.hideCharging));
+    this.applyLocalFilters();
     this.syncHot();
     this.applyLayout();
     const box = this.shell.app.querySelector<HTMLElement>('.fd-follows');
@@ -114,6 +143,61 @@ export class FeedApp {
       s.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' });
       this.reload();
     } }, icon(ICONS.arrowUp), h('i', { 'aria-hidden': 'true' }), this.newLabel);
+    const filterChip = (label: string, getVal: () => boolean, onToggle: () => void) => {
+      const b = h('button', { type: 'button', class: 'fd-fchip', 'aria-pressed': String(getVal()) }, label) as HTMLButtonElement;
+      b.addEventListener('click', () => { onToggle(); b.setAttribute('aria-pressed', String(getVal())); this.applyLocalFilters(); });
+      return b;
+    };
+    const savedFilters = readFeedFilters();
+    this.hideRepost = savedFilters.repost;
+    this.hideReserve = savedFilters.reserve;
+    this.hideCharging = Boolean(s.settings.filters.hideCharging);
+    const repostBtn = filterChip('隐藏转发', () => this.hideRepost, () => {
+      this.hideRepost = !this.hideRepost;
+      writeFeedFilters(this.hideRepost, this.hideReserve);
+    });
+    const chargingBtn = filterChip('隐藏充电', () => this.hideCharging, () => {
+      this.hideCharging = !this.hideCharging;
+      void saveSettings({ filters: { hideCharging: this.hideCharging } }).catch(() => {});
+    });
+    this.feedChargingBtn = chargingBtn;
+    const reserveBtn = filterChip('隐藏预约', () => this.hideReserve, () => {
+      this.hideReserve = !this.hideReserve;
+      writeFeedFilters(this.hideRepost, this.hideReserve);
+    });
+    const qIn = h('input', {
+      type: 'search', class: 'fd-q-in', placeholder: '筛选当前动态…',
+      'aria-label': '筛选当前动态', autocomplete: 'off', spellcheck: 'false',
+    }) as HTMLInputElement;
+    qIn.addEventListener('input', () => { this.feedQuery = qIn.value.trim().toLowerCase(); this.applyLocalFilters(); });
+    qIn.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && qIn.value) { e.stopPropagation(); qIn.value = ''; this.feedQuery = ''; this.applyLocalFilters(); }
+    });
+    this.filterCount = h('span', { class: 'fd-fcount' });
+    const resetBtn = h('button', {
+      type: 'button',
+      class: 'fd-freset',
+      onclick: () => {
+        this.hideRepost = false;
+        this.hideReserve = false;
+        this.feedQuery = '';
+        qIn.value = '';
+        writeFeedFilters(false, false);
+        repostBtn.setAttribute('aria-pressed', 'false');
+        reserveBtn.setAttribute('aria-pressed', 'false');
+        if (this.hideCharging) {
+          this.hideCharging = false;
+          chargingBtn.setAttribute('aria-pressed', 'false');
+          void saveSettings({ filters: { hideCharging: false } }).catch(() => {});
+        }
+        this.applyLocalFilters();
+      },
+    }, '重置');
+    this.filterMeta = h('span', { class: 'fd-fmeta', hidden: true }, this.filterCount, resetBtn);
+    const filterBar = h('div', { class: 'fd-filters', role: 'region', 'aria-label': '动态快捷筛选' },
+      repostBtn, chargingBtn, reserveBtn, this.filterMeta,
+      h('label', { class: 'fd-q' }, icon(ICONS.search), qIn));
+    this.syncFilterMeta();
     const post = h('a', { class: 'fd-post', href: 'https://t.bilibili.com/?compose=1', title: '发布一条新动态' }, icon(ICONS.plus), h('span', {}, '发动态'));
     this.list = h('div', { class: 'dy-list fd-list' });
     attachPreview(this.list, () => this.shell.settings.hoverPreview);
@@ -125,6 +209,7 @@ export class FeedApp {
         post),
       this.strip,
       h('div', { class: 'bar-row fd-bar' }, this.tabs, h('div', { class: 'fd-bar-acts' }, refresh, this.autoButton)),
+      filterBar,
       this.newPill, this.list, this.status, this.sentinel);
     s.main.append(h('div', { class: 'fd' }, left, center, this.rightAside));
     this.applyLayout();
@@ -196,14 +281,20 @@ export class FeedApp {
     if (!a || !this.shell.settings.feedFollowList) { this.followingStarted = false; return; }
     const list = h('div', { class: 'fd-follow-list' });
     const more = h('button', { type: 'button', class: 'ghost fd-follow-more' }, '加载更多');
+    const searchInput = h('input', {
+      type: 'search', class: 'fd-follow-q', placeholder: '搜索关注的 UP',
+      'aria-label': '搜索左侧关注列表', autocomplete: 'off', spellcheck: 'false',
+    }) as HTMLInputElement;
+    const searchBox = h('label', { class: 'fd-follow-search' }, icon(ICONS.search), searchInput);
     const head = h('div', { class: 'fd-follow-head' },
       h('h3', {}, '关注'),
       h('a', { class: 'ghost', href: `https://space.bilibili.com/${a.mid}/fans/follow`, target: '_blank', rel: 'noopener' }, '全部'));
-    const box = h('section', { class: 'fd-card fd-follows' }, head, list, more);
+    const box = h('section', { class: 'fd-card fd-follows' }, head, searchBox, list, more);
     box.hidden = this.shell.app.classList.contains('fd-sidebar') || !this.shell.settings.feedFollowList;
     left.append(box);
 
-    let pn = 0, done = false, loading = false;
+    let pn = 0, done = false, loading = false, searchSeq = 0, searchTimer = 0;
+    const loadedUps: { mid: BiliId; name: string; face: string }[] = [];
     const row = (u: { mid: BiliId; name: string; face: string }) => {
       const b = h('button', {
         type: 'button', class: 'fd-follow-row', title: u.name, 'aria-pressed': String(String(u.mid) === String(this.host)),
@@ -213,18 +304,51 @@ export class FeedApp {
       return b;
     };
 
+    const paintLoaded = () => {
+      list.replaceChildren(...loadedUps.map(row));
+      if (!loadedUps.length && done) list.append(h('p', { class: 'fd-follow-empty' }, '没取到关注列表'));
+      more.style.display = done ? 'none' : 'block';
+    };
+
+    searchInput.addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      const q = searchInput.value.trim();
+      const seq = ++searchSeq;
+      if (!q) { paintLoaded(); return; }
+      more.style.display = 'none';
+      const low = q.toLowerCase();
+      const localHits = loadedUps.filter(u => u.name.toLowerCase().includes(low) || String(u.mid) === q);
+      list.replaceChildren(...(localHits.length ? localHits.map(row) : [h('p', { class: 'fd-follow-empty' }, '搜索中…')]));
+      searchTimer = window.setTimeout(async () => {
+        try {
+          const remote = await searchFollowing(a.mid, q);
+          if (seq !== searchSeq) return;
+          list.replaceChildren(...(remote.length ? remote.map(row) : [h('p', { class: 'fd-follow-empty' }, '没有匹配的 UP 主')]));
+        } catch {
+          if (seq !== searchSeq) return;
+          if (!localHits.length) list.replaceChildren(h('p', { class: 'fd-follow-empty' }, '搜索失败'));
+        }
+      }, 280);
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchInput.value) { e.stopPropagation(); searchInput.value = ''; searchSeq++; clearTimeout(searchTimer); paintLoaded(); }
+    });
+
     const load = async (): Promise<void> => {
       if (loading || done) return;
       loading = true; more.textContent = '加载中…';
       try {
         const r = await followings(a.mid, ++pn, 30);
-        for (const u of r.list) list.append(row(u));
+        for (const u of r.list) {
+          loadedUps.push(u);
+          if (!searchInput.value.trim()) list.append(row(u));
+        }
         done = !r.hasMore;
-        more.style.display = done ? 'none' : 'block';
+        if (!searchInput.value.trim()) more.style.display = done ? 'none' : 'block';
         more.textContent = '加载更多';
       } catch {
         more.style.display = 'none';
-        if (!list.children.length) list.append(h('p', { class: 'fd-follow-empty' }, '没取到关注列表'));
+        if (!loadedUps.length) list.append(h('p', { class: 'fd-follow-empty' }, '没取到关注列表'));
       } finally { loading = false; }
     };
     more.onclick = () => void load();
@@ -404,11 +528,13 @@ export class FeedApp {
       const shown = items.filter(keep);
       shown.forEach((d) => {
         const card = dynCard(d, false, true, () => {
-          card.toggleAttribute('data-margin-filtered', !keep(d) || !this.shell.filter.allows(targetOfDyn(d)));
+          card.toggleAttribute('data-margin-filtered', !keep(d) || !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
+          this.syncFilterMeta();
         });
-        card.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfDyn(d)));
+        card.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
         this.list.append(card);
       });
+      this.syncFilterMeta();
       this.done = !r.more || !r.offset || r.offset === this.offset;
       this.offset = r.offset;
       if (clientFilter && !shown.length && !this.done) {
@@ -426,6 +552,42 @@ export class FeedApp {
       if (gen === this.gen) this.loading = false;
     }
     if (gen === this.gen) requestAnimationFrame(() => this.fill());
+  }
+
+  private matchesLocalFilter(d: Dyn): boolean {
+    if (this.hideRepost && d.orig) return false;
+    if (this.hideReserve && d.reserve) return false;
+    if (this.hideCharging && (d.blocked?.charging || /充电/.test(d.badge || '') || d.orig?.blocked?.charging || /充电/.test(d.orig?.badge || ''))) return false;
+    if (this.feedQuery) {
+      const hay = [
+        d.author, d.title, d.text, d.video?.title, d.article?.title, d.live?.title,
+        d.orig?.author, d.orig?.title, d.orig?.text, d.orig?.video?.title,
+      ].filter(Boolean).join('\n').toLowerCase();
+      if (!hay.includes(this.feedQuery)) return false;
+    }
+    return true;
+  }
+
+  private syncFilterMeta(): void {
+    if (!this.filterMeta || !this.filterCount) return;
+    const active = this.hideRepost || this.hideReserve || this.hideCharging || !!this.feedQuery;
+    if (!active) {
+      this.filterMeta.hidden = true;
+      return;
+    }
+    const hiddenCount = this.list ? this.list.querySelectorAll(':scope > .dy:not(.sk)[data-margin-filtered]').length : 0;
+    this.filterCount.textContent = hiddenCount > 0 ? `已隐藏 ${hiddenCount} 条` : '已启用筛选';
+    this.filterMeta.hidden = false;
+  }
+
+  private applyLocalFilters(): void {
+    const keep = compileDynFilter(this.shell.settings.filters, cachedTags);
+    this.list.querySelectorAll<HTMLElement>(':scope > .dy').forEach((card) => {
+      const d = dynData.get(card);
+      if (!d) return;
+      card.toggleAttribute('data-margin-filtered', !keep(d) || !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
+    });
+    this.syncFilterMeta();
   }
 
   /** 哨兵加载完仍在视口附近时 IntersectionObserver 不会再触发，按剩余高度补查 */

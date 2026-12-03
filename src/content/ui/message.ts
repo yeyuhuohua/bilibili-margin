@@ -1,5 +1,6 @@
 import type { Settings } from '../../shared/settings';
 import { httpUrl } from '../../shared/url';
+import { parseVideoUrl } from '../../shared/video-modal';
 import { nav } from '../api/http';
 import { canRecallMessage, recallMessage, ackSession, ats, fillPeople, likes, markMsgRead, onMsgRead, maxSeq, mergeMessages, messages, readAllMessages, readAllSessions, replies, replyNotice, sessions, system, systemRead, unread, type MessageEmote, type Msg, type MsgCard, type Notice, type Page, type ReplyTarget, type Session, type Unread } from '../api/msg';
 import { dayBucket, fmtAgo, h, icon, ICONS } from '../dom';
@@ -13,6 +14,8 @@ import { dynReplyLike } from '../api/dyn';
 import { messageEmotes, replyEmotes, textEmotes } from '../api/msg';
 import { commentEmojiTools } from './comment-tools';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
+import { PLAY_HERE } from './card-play';
+import { openVideoModal } from './video-modal';
 
 const msgCardData = new WeakMap<Element, MsgCard>();
 
@@ -70,6 +73,7 @@ export class MessageApp {
   private refreshChat?: () => Promise<void>;
   private visibleSessions?: Map<string, Session>;
   private paintChat?: (id: string) => void;
+  private filterSessions?: () => void;
   private chatCache = new Map<string, { list: Msg[]; preview?: Pick<Session, 'last' | 'lastKey' | 'lastSender' | 'ts' | 'lastRecalled' | 'lastTarget'>; previousKeys?: Set<string> }>();
   private gen = 0;
   private replyPacks?: ReturnType<typeof messageEmotes>;
@@ -206,7 +210,11 @@ export class MessageApp {
         // 其他标签页收到后按服务端真值重拉角标（含 1.5s 二次拉取覆盖已读落库延迟），
         // 部分分类失败也不会被误清成 0
         markMsgRead();
-        if (u?.chat === 0) this.pane.querySelectorAll('.wh-dot').forEach((dot) => dot.remove());
+        if (u?.chat === 0) {
+          this.pane.querySelectorAll('.wh-dot').forEach((dot) => dot.remove());
+          this.visibleSessions?.forEach((s) => { s.unread = 0; });
+          this.filterSessions?.();
+        }
         const names = { reply:'回复',at:'@ 我的',like:'赞',system:'系统通知',chat:'私信' };
         toast(this.shell.app, failed.length ? `未能全部完成：${failed.map((key) => names[key]).join('、')}` : !u ? '已处理，暂未刷新未读数' : Object.values(u).some((n) => n > 0) ? '已处理，仍有未读消息' : '消息已全部标为已读');
       } catch { toast(this.shell.app, '操作失败，稍后再试'); }
@@ -287,7 +295,7 @@ export class MessageApp {
   private leaveView(): void {
     this.chatDispose?.(); this.chatDispose = undefined;
     this.whisperDispose?.(); this.whisperDispose = undefined;
-    this.refreshSessions = this.refreshChat = this.paintChat = undefined;
+    this.refreshSessions = this.refreshChat = this.paintChat = this.filterSessions = undefined;
     this.visibleSessions = undefined;
     this.gen++;
   }
@@ -496,6 +504,8 @@ export class MessageApp {
         const n = await readAllSessions(csrf(), (k) => { readAll.textContent = `已读 ${k}…`; });
         markMsgRead();
         list.querySelectorAll('.wh-dot').forEach((d) => d.remove());
+        models.forEach((s) => { s.unread = 0; });
+        this.filterSessions?.();
         await this.refreshUnread();
         toast(this.shell.app, n ? `已把 ${n} 个会话标为已读` : '没有未读的私信');
       } catch { toast(this.shell.app, '操作失败，稍后再试'); }
@@ -503,7 +513,75 @@ export class MessageApp {
       readAll.removeAttribute('disabled');
     });
     const bar = h('div', { class: 'wh-bar' }, h('span', {}, '会话'), readAll);
-    list.append(bar);
+    let sessionQuery = '';
+    let unreadOnly = false;
+    const searchInput = h('input', {
+      type: 'search',
+      class: 'wh-search-in',
+      placeholder: '搜索昵称 / 内容 / UID',
+      'aria-label': '搜索私信会话',
+      autocomplete: 'off',
+    }) as HTMLInputElement;
+    const unreadToggle = h('button', {
+      type: 'button',
+      class: 'wh-unread-only',
+      'aria-pressed': 'false',
+      'aria-label': '仅看未读会话',
+      title: '仅显示有未读消息的会话',
+    }, '仅未读') as HTMLButtonElement;
+    const filterBar = h('div', { class: 'wh-filter' },
+      h('div', { class: 'wh-search' }, icon(ICONS.search), searchInput),
+      unreadToggle);
+    const rowsWrap = h('div', { class: 'wh-rows' });
+    const filterEmpty = h('div', { class: 'ms-empty wh-filter-empty', hidden: true }, h('p', {}, '没有匹配的会话'));
+    const applySessionFilter = () => {
+      const q = sessionQuery.trim().toLowerCase();
+      const active = unreadOnly || !!q;
+      let visible = 0;
+      let currentDay: HTMLElement | null = null;
+      let dayHasVisible = false;
+      const flushDay = () => {
+        if (currentDay) currentDay.hidden = active && !dayHasVisible;
+      };
+      for (const child of Array.from(rowsWrap.children)) {
+        const el = child as HTMLElement;
+        if (el.classList.contains('wh-day')) {
+          flushDay();
+          currentDay = el;
+          dayHasVisible = false;
+          continue;
+        }
+        if (!el.classList.contains('wh-s')) continue;
+        const s = models.get(el.dataset.talker ?? '');
+        let match = true;
+        if (unreadOnly && (!s || s.unread <= 0)) match = false;
+        if (match && q) {
+          const hay = `${s?.person?.name ?? ''} ${s?.talker ?? el.dataset.talker ?? ''} ${s?.last ?? ''}`.toLowerCase();
+          if (!hay.includes(q)) match = false;
+        }
+        el.hidden = !match;
+        if (match) { visible++; dayHasVisible = true; }
+      }
+      flushDay();
+      filterEmpty.hidden = !active || models.size === 0 || visible > 0;
+    };
+    searchInput.addEventListener('input', () => { sessionQuery = searchInput.value; applySessionFilter(); });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchInput.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        searchInput.value = '';
+        sessionQuery = '';
+        applySessionFilter();
+      }
+    });
+    unreadToggle.addEventListener('click', () => {
+      unreadOnly = !unreadOnly;
+      unreadToggle.setAttribute('aria-pressed', String(unreadOnly));
+      applySessionFilter();
+    });
+    this.filterSessions = applySessionFilter;
+    list.append(bar, filterBar, rowsWrap, filterEmpty);
     const page = async (refresh = false) => {
       if (busy || (!more && !refresh) || gen !== this.gen) return;
       busy = true;
@@ -549,14 +627,14 @@ export class MessageApp {
             ss.unshift(target);
           }
         }
-        const top = list.scrollTop, focused = list.querySelector<HTMLElement>(':focus');
+        const top = list.scrollTop, focused = rowsWrap.querySelector<HTMLElement>(':focus');
         const rows = [...models.values()].sort((a, b) => b.ts - a.ts);
-        const nodes: HTMLElement[] = [bar];
+        const nodes: HTMLElement[] = [];
         let bucket = '';
         for (const s of rows) {
           const b = s.ts ? dayBucket(s.ts) : '';
           if (b && b !== bucket) { bucket = b; nodes.push(h('div', { class: 'wh-day' }, b)); }
-          const row = list.querySelector<HTMLElement>(`[data-talker="${s.talker}"]`) ?? this.sessionRow(s, chat, list);
+          const row = rowsWrap.querySelector<HTMLElement>(`[data-talker="${s.talker}"]`) ?? this.sessionRow(s, chat, list);
           row.querySelector('.wh-sl')!.textContent = s.last;
           row.querySelector('time')!.textContent = s.ts ? fmtAgo(s.ts) : '';
           const dot = row.querySelector('.wh-dot');
@@ -567,10 +645,11 @@ export class MessageApp {
         }
         if (!rows.length) nodes.push(this.empty('还没有私信'));
         if (more) nodes.push(sentinel);
-        list.replaceChildren(...nodes);
+        rowsWrap.replaceChildren(...nodes);
+        applySessionFilter();
         list.scrollTop = top;
         focused?.focus({ preventScroll: true });
-        if (target) (list.querySelector(`[data-talker="${target.talker}"]`) as HTMLElement)?.click();
+        if (target) (rowsWrap.querySelector(`[data-talker="${target.talker}"]`) as HTMLElement)?.click();
         this.hydrateSessions(ss, list, chat, gen);
         sentinel.textContent = '加载更多会话';
       } catch (e) {
@@ -584,7 +663,7 @@ export class MessageApp {
       if (more && gen === this.gen && sentinel.isConnected) { io.unobserve(sentinel); io.observe(sentinel); }
     };
     const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) page(); }, { root: list, rootMargin: '0px 0px 300px 0px' });
-    list.append(sentinel);
+    rowsWrap.append(sentinel);
     this.refreshSessions = () => page(true);
     this.whisperDispose = () => { io.disconnect(); stopFit(); };
     io.observe(sentinel);
@@ -631,6 +710,7 @@ export class MessageApp {
           if (p.face && !face.classList.contains('ghost') && !face.querySelector('img')) face.append(h('img', { src: `${p.face}@80w_80h_1c.webp`, alt: '', referrerpolicy: 'no-referrer' }));
         });
       }
+      this.filterSessions?.();
     });
   }
 
@@ -675,14 +755,41 @@ export class MessageApp {
         const me = String(m.sender) === String(this.me);
         if (m.type === 18 || m.type === 5) return h('div', { class: 'wh-tip', 'data-key': m.recallTarget ?? m.key, tabindex: '-1' }, m.type === 5 && me ? '你撤回了一条消息' : m.text);
         const c = m.card;
-        const card = c ? h(c.url ? 'a' : 'div', { class: 'wh-card', ...(c.url ? { href: c.url, target: '_blank', rel: 'noopener' } : {}) },
-          c.cover ? h('img', { class: 'wh-card-cover', src: c.cover.includes('hdslb.com') ? `${c.cover}@480w.webp` : c.cover, alt: '', referrerpolicy: 'no-referrer', loading: 'lazy' }) : null,
-          h('div', { class: 'wh-card-b' },
+        const cardVideo = c?.url ? parseVideoUrl(https(c.url)) : null;
+        let card: HTMLElement | null = null;
+        if (c) {
+          const coverEl = c.cover ? h('img', { class: 'wh-card-cover', src: c.cover.includes('hdslb.com') ? `${c.cover}@480w.webp` : c.cover, alt: '', referrerpolicy: 'no-referrer', loading: 'lazy' }) : null;
+          const bodyNodes = [
             c.title ? h('b', {}, c.title) : null,
             c.desc ? h('span', { class: 'wh-card-d' }, c.desc) : null,
             c.rows.length ? h('dl', {}, ...c.rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
-            c.url ? h('span', { class: 'wh-card-go' }, c.action || '查看详情') : null)) : null;
-        if (card && c) {
+          ];
+          if (cardVideo && c.url) {
+            const playBtn = h('button', {
+              type: 'button',
+              class: 'wh-card-play',
+              title: PLAY_HERE,
+              'aria-label': c.title ? `${PLAY_HERE}：${c.title}` : PLAY_HERE,
+            }, icon(ICONS.play), '页内播放') as HTMLButtonElement;
+            playBtn.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              openVideoModal({ ...cardVideo, title: c.title || cardVideo.bvid }, playBtn);
+            });
+            card = h('div', { class: 'wh-card wh-card-video' },
+              h('a', { class: 'wh-card-main', href: c.url, target: '_blank', rel: 'noopener' },
+                coverEl,
+                h('div', { class: 'wh-card-b' }, ...bodyNodes)),
+              h('div', { class: 'wh-card-foot' },
+                h('a', { class: 'wh-card-go', href: c.url, target: '_blank', rel: 'noopener' }, c.action || '查看详情'),
+                playBtn));
+          } else {
+            card = h(c.url ? 'a' : 'div', { class: 'wh-card', ...(c.url ? { href: c.url, target: '_blank', rel: 'noopener' } : {}) },
+              coverEl,
+              h('div', { class: 'wh-card-b' },
+                ...bodyNodes,
+                c.url ? h('span', { class: 'wh-card-go' }, c.action || '查看详情') : null));
+          }
           msgCardData.set(card, c);
           card.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfMsgCard(c)));
         }
@@ -778,6 +885,7 @@ export class MessageApp {
           const n = s.unread; s.unread = 0;
           this.pane.querySelector(`[data-talker="${s.talker}"] .wh-dot`)?.remove();
           this.setCount('whisper', (c) => c - n);
+          this.filterSessions?.();
         }
       }).catch(() => {});
     };

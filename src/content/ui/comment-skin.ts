@@ -25,7 +25,8 @@ const SKINS: Record<string, string> = {
   'bili-comment-action-buttons-renderer': `
     #pubdate { width: auto !important; display: inline-flex; flex-wrap: wrap; gap: 8px; }
     [data-margin-location-label] { color: var(--m-faint, #888); white-space: nowrap; font: inherit; }
-    :host-context(html:not(.margin-skin)) [data-margin-location-label] { display: none !important; }
+    :host-context(html:not(.margin-skin)) [data-margin-location-label],
+    :host-context(html.margin-hide-comment-location) [data-margin-location-label] { display: none !important; }
   `,
   'bili-comments-header-renderer': `
     #navbar { align-items: center !important; margin: 0 0 20px !important; padding-top: 0 !important; }
@@ -199,8 +200,23 @@ export function skinComments(more: Record<string, string> = {}): void {
   enterToSend();
   hookLocationSync();
   extra = more;
-  loadSettings().then((st) => { treeOn = st.replyTree; run(); }).catch(() => {});
-  onSettingsChange((st) => { if (st.replyTree !== treeOn) { treeOn = st.replyTree; retreeAll(); } });
+  let locationOn = true;
+  const applyLocationFlag = (enabled: boolean) => {
+    locationOn = enabled;
+    document.documentElement.classList.toggle('margin-hide-comment-location', !enabled);
+  };
+  loadSettings().then((st) => {
+    treeOn = st.replyTree;
+    applyLocationFlag(st.commentLocation);
+    run();
+  }).catch(() => {});
+  onSettingsChange((st) => {
+    if (st.replyTree !== treeOn) { treeOn = st.replyTree; retreeAll(); }
+    if (st.commentLocation !== locationOn) {
+      applyLocationFlag(st.commentLocation);
+      if (st.commentLocation) run();
+    }
+  });
   const containers = new WeakSet<Element>();
   let updateFrame = 0;
   const run = () => {

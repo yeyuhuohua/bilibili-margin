@@ -1,5 +1,7 @@
 import type { BgMode, ClassicSource, HomeBit, HomeSection, Settings, ShaderId, Theme } from '../../shared/settings';
 import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_BITS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, sanitizeSettings, saveSettings } from '../../shared/settings';
+import { applyCustomPreset, BUILTIN_PRESETS, deleteCustomPreset, loadCustomPresets, MAX_CUSTOM_PRESETS, saveCustomPreset, type CustomPreset } from '../../shared/presets';
+import { pullSyncSettings, pushSyncSettings, readSyncMeta } from '../../shared/sync';
 import { sanitizeActivity } from '../../shared/activity';
 import { exportActivity, importActivity } from '../footprint/store';
 import { compressImage } from '../bg/background';
@@ -286,8 +288,10 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const watchHdLayoutT = toggle(s0.watchHdLayout, 'HD 分栏布局', (v) => save({ watchHdLayout: v }));
   const watchHdWidthS = segmented<string>([['360', '360px'], ['400', '400px'], ['440', '440px']], String(s0.watchHdWidth), (v) => save({ watchHdWidth: Number(v) as Settings['watchHdWidth'] }));
   const watchHdTabS = segmented<Settings['watchHdTab']>([['comments', '评论'], ['recommend', '相关推荐']], s0.watchHdTab, (v) => save({ watchHdTab: v }));
-  const spdK = toggle(s0.speedKeys, '倍速快捷键', (v) => save({ speedKeys: v }));
+  const spdK = toggle(s0.speedKeys, '倍速快捷键', (v) => { save({ speedKeys: v }); paintDeps(); });
+  const rememberSpeedT = toggle(s0.rememberSpeed, '跨视频记住倍速', (v) => save({ rememberSpeed: v }));
   const treeT = toggle(s0.replyTree, '楼中楼对话树', (v) => save({ replyTree: v }));
+  const commentLocT = toggle(s0.commentLocation, '显示评论 IP 属地', (v) => save({ commentLocation: v }));
   const msgT = toggle(s0.msgRemind, '消息提醒', (v) => save({ msgRemind: v }));
   const tabRefreshT = toggle(s0.tabRefresh, '点击分类标签刷新列表', (v) => save({ tabRefresh: v }));
   // 推荐批次导航（v0.53）：占据分类栏原来的「换一批」位置；关闭后恢复原来的单级「上一批」
@@ -317,10 +321,64 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('显示刷新按钮', '关闭后批次条只保留左右箭头；刷新键可在任意批次直接追加新内容', batchRefreshT));
   const batchNavT = toggle(s0.batchNav, '批次导航', (v) => { batchOpts.toggleAttribute('data-collapsed', !v); void save({ batchNav: v }); });
 
-  const kw = chipInput(s0.filters.keywords, '输入关键词，回车添加；/正则/ 也可以', (v) => save({ filters: { keywords: v } }));
-  const ups = chipInput(s0.filters.ups, 'UP 主昵称或 MID', (v) => save({ filters: { ups: v } }));
+  const makeFilterListTools = (
+    label: string,
+    getList: () => string[],
+    setList: (next: string[]) => Promise<unknown>,
+  ) => {
+    const countEl = h('span', { class: 'chip-count' });
+    const clearBtn = h('button', {
+      type: 'button', class: 'ghost small danger',
+      onclick: () => {
+        const list = getList();
+        if (!list.length) return;
+        if (!confirm(`清空全部 ${list.length} 条${label}？`)) return;
+        void setList([]).then(() => say(`已清空${label}`), () => say('清空失败，请重试'));
+      },
+    }, '清空') as HTMLButtonElement;
+    const copyBtn = h('button', {
+      type: 'button', class: 'ghost small',
+      onclick: async () => {
+        const list = getList();
+        if (!list.length) { say(`${label}是空的`); return; }
+        try {
+          await navigator.clipboard.writeText(list.join('\n'));
+          say(`已复制 ${list.length} 条${label}`);
+        } catch { say('复制失败'); }
+      },
+    }, '复制列表') as HTMLButtonElement;
+    const bulkBtn = h('button', {
+      type: 'button', class: 'ghost small',
+      onclick: () => {
+        const raw = prompt(`批量导入${label}（支持换行、逗号或分号分隔）：`);
+        if (raw == null) return;
+        const incoming = raw.split(/[,，;；\r\n]+/).map(x => x.trim()).filter(Boolean);
+        const cur = getList();
+        const merged = [...new Set([...cur, ...incoming])].slice(0, 500);
+        const added = merged.length - cur.length;
+        if (!added) { say('没有新增条目'); return; }
+        void setList(merged).then(() => say(`已新增 ${added} 条${label}`), () => say('导入失败，请重试'));
+      },
+    }, '批量导入') as HTMLButtonElement;
+    const bar = h('div', { class: 'chip-tools' }, countEl, h('span', { class: 'chip-tools-acts' }, bulkBtn, copyBtn, clearBtn));
+    const paint = (list: string[]) => {
+      countEl.textContent = list.length ? `共 ${list.length} 条` : '暂无条目';
+      copyBtn.disabled = !list.length;
+      clearBtn.disabled = !list.length;
+    };
+    paint(getList());
+    return { bar, paint };
+  };
+  const kw = chipInput(s0.filters.keywords, '输入关键词，回车添加；/正则/ 也可以', (v) => { kwTools.paint(v); void save({ filters: { keywords: v } }); });
+  const kwTools = makeFilterListTools('屏蔽关键词', () => get().filters.keywords, (next) => save({ filters: { keywords: next } }));
+  const kwBox = h('div', { class: 'chip-box' }, kw, kwTools.bar);
+  const ups = chipInput(s0.filters.ups, 'UP 主昵称或 MID', (v) => { upsTools.paint(v); void save({ filters: { ups: v } }); });
+  const upsTools = makeFilterListTools('屏蔽 UP 主', () => get().filters.ups, (next) => save({ filters: { ups: next } }));
+  const upsBox = h('div', { class: 'chip-box' }, ups, upsTools.bar);
   const views = stepSlider([0, 1000, 10000, 50000, 100000, 1000000], s0.filters.minViews, (n) => (n ? `≥ ${fmtCount(n)}` : '不限'), (v) => save({ filters: { minViews: v } }), '最低播放量');
   const dur = segmented<string>([['0', '不限'], ['60', '1 分钟'], ['180', '3 分钟'], ['600', '10 分钟']], String(s0.filters.minDuration), (v) => save({ filters: { minDuration: Number(v) } }));
+  const hideChargingT = toggle(Boolean(s0.filters.hideCharging), '隐藏充电专属', (v) => save({ filters: { hideCharging: v } }));
+  const hideLiveT = toggle(Boolean(s0.filters.hideLive), '隐藏直播卡片', (v) => save({ filters: { hideLive: v } }));
   const adsT = toggle(s0.hideAds, '隐藏广告', (v) => save({ hideAds: v }));
   const sponsorT = toggle(s0.sponsorSkip, '跳过视频内广告', (v) => save({ sponsorSkip: v }));
   const jumpT = toggle(s0.danmakuJump, '弹幕跳转建议', (v) => save({ danmakuJump: v }));
@@ -512,6 +570,114 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const exportBtn = h('button', { type: 'button', class: 'ghost small', onclick: exportData }, h('span', {}, '导出'));
   const importBtn = h('button', { type: 'button', class: 'ghost small', onclick: () => json.click() }, h('span', {}, '导入'));
 
+  // ── 跨设备同步（chrome.storage.sync，仅同步轻量设置与屏蔽词） ──
+  const syncT = toggle(s0.syncSettings, '浏览器账号同步', (v) => save({ syncSettings: v }));
+  const syncStatus = h('span', { role: 'status', 'aria-live': 'polite' }, '同步界面偏好与屏蔽词，不含背景图、足迹与授权');
+  const formatSyncTime = (ts: number) => `上次同步：${new Date(ts).toLocaleString()}`;
+  const refreshSyncMeta = () => {
+    void readSyncMeta().then((meta) => {
+      if (meta) syncStatus.textContent = formatSyncTime(meta.updatedAt);
+    }).catch(() => {});
+  };
+  refreshSyncMeta();
+  const syncPushBtn = h('button', {
+    type: 'button', class: 'ghost small',
+    onclick: async () => {
+      syncPushBtn.disabled = true;
+      try {
+        const res = await pushSyncSettings(get());
+        syncStatus.textContent = `${formatSyncTime(res.updatedAt)}（${res.bytes} 字节）`;
+        say('已上传当前设置到浏览器账号同步');
+      } catch (e) {
+        say(`上传失败：${(e as Error).message || '请稍后重试'}`);
+      } finally { syncPushBtn.disabled = false; }
+    },
+  }, '上传') as HTMLButtonElement;
+  const syncPullBtn = h('button', {
+    type: 'button', class: 'ghost small',
+    onclick: async () => {
+      syncPullBtn.disabled = true;
+      try {
+        const res = await pullSyncSettings(get());
+        if (!res) { say('云端同步里还没有已保存的映间设置'); return; }
+        if (!confirm(`从浏览器账号同步拉取配置（${new Date(res.updatedAt).toLocaleString()}）并覆盖当前设置？`)) return;
+        await replaceSettings(res.settings);
+        syncStatus.textContent = formatSyncTime(res.updatedAt);
+        say('已从浏览器账号同步拉取设置');
+      } catch (e) {
+        say(`拉取失败：${(e as Error).message || '请稍后重试'}`);
+      } finally { syncPullBtn.disabled = false; }
+    },
+  }, '拉取') as HTMLButtonElement;
+
+  // ── 场景预设与自定义快照 ──
+  let customPresets: CustomPreset[] = [];
+  const customPresetList = h('div', { class: 'preset-custom-list' });
+  const presetNameIn = h('input', {
+    type: 'text', class: 'city-in', placeholder: '输入快照名称（如 夜间大屏）',
+    'aria-label': '自定义预设名称', maxlength: '32',
+  }) as HTMLInputElement;
+  const savePresetBtn = h('button', {
+    type: 'button', class: 'ghost small',
+    onclick: async () => {
+      const name = presetNameIn.value.trim();
+      if (!name) { say('请先输入快照名称'); presetNameIn.focus(); return; }
+      savePresetBtn.disabled = true;
+      try {
+        customPresets = await saveCustomPreset(name, get());
+        presetNameIn.value = '';
+        paintCustomPresets();
+        say(`已保存配置快照「${name}」`);
+      } catch (e) {
+        say(`保存失败：${(e as Error).message || '请稍后重试'}`);
+      } finally { savePresetBtn.disabled = false; }
+    },
+  }, '保存当前') as HTMLButtonElement;
+  presetNameIn.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); savePresetBtn.click(); }
+  });
+  const paintCustomPresets = () => {
+    if (!customPresets.length) {
+      customPresetList.replaceChildren(h('p', { class: 'sd-note' }, `可将当前完整外观与布局保存为本地快照（最多 ${MAX_CUSTOM_PRESETS} 个）。`));
+    } else {
+      customPresetList.replaceChildren(...customPresets.map(p => h('div', { class: 'preset-custom-row' },
+        h('div', { class: 'preset-custom-info' },
+          h('strong', {}, p.name),
+          p.savedAt ? h('small', {}, new Date(p.savedAt).toLocaleDateString()) : null),
+        h('div', { class: 'data-acts' },
+          h('button', {
+            type: 'button', class: 'ghost small',
+            onclick: () => {
+              void replaceSettings(applyCustomPreset(p, get())).then(
+                () => say(`已应用快照「${p.name}」`),
+                () => say('应用失败，请重试'),
+              );
+            },
+          }, '应用'),
+          h('button', {
+            type: 'button', class: 'ghost small danger',
+            onclick: async () => {
+              customPresets = await deleteCustomPreset(p.id).catch(() => customPresets);
+              paintCustomPresets();
+              say(`已删除快照「${p.name}」`);
+            },
+          }, '删除')))));
+    }
+    drawers.forEach(f => f());
+  };
+  const builtinPresetGrid = h('div', { class: 'preset-grid' }, ...BUILTIN_PRESETS.map(p =>
+    h('button', {
+      type: 'button', class: 'preset-card',
+      onclick: () => {
+        void save(p.patch).then(
+          () => say(`已切换到「${p.name}」预设`),
+          () => say('预设切换失败，请重试'),
+        );
+      },
+    }, h('strong', {}, p.name), h('small', {}, p.desc))));
+  void loadCustomPresets().then(list => { customPresets = list; paintCustomPresets(); }).catch(() => {});
+
 
   /* ---------- 实验功能：App 推荐流（v0.48） ---------- */
   const appT = toggle(s0.appFeed, 'App 推荐流', (v) => save({ appFeed: v }));
@@ -671,6 +837,11 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
         h('a', { href: 'https://github.com/jiuyang5354/bilibili-margin', target: '_blank', rel: 'noopener noreferrer' }, 'GitHub'),
         h('a', { href: 'https://github.com/jiuyang5354/bilibili-margin/releases', target: '_blank', rel: 'noopener noreferrer' }, '更新日志'))),
     row('版本更新', '商店版由浏览器自动更新；解压安装版下载后覆盖原文件夹并重新加载。', h('div', { style: 'max-width:240px;min-width:0;text-align:right' }, checkUpdate, updateStatus)),
+    drawer('场景预设与配置快照', () => customPresets.length ? `${BUILTIN_PRESETS.length} 套内置 · ${customPresets.length} 个快照` : `${BUILTIN_PRESETS.length} 套内置`,
+      h('p', { class: 'sd-note' }, '一键切换常用视觉与布局组合，不影响屏蔽词、足迹与隐私设置。'),
+      builtinPresetGrid,
+      h('div', { class: 'city-row preset-save-row' }, presetNameIn, savePresetBtn),
+      customPresetList),
     h('div', { class: 'row' },
       h('div', { class: 'row-label' },
         h('span', {}, '恢复默认设置'),
@@ -758,7 +929,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('自动网页全屏', '有播放器的页面打开后自动铺满浏览器窗口，按 Esc 退出', autoW),
     row('网页全屏时可滚动', '网页全屏下往下滚就能看评论，播放器跟着滚走', webS),
     row('倍速快捷键', 'X 减速、C 加速（每次 0.1×），Z 在当前倍速和 1× 之间切换', spdK),
+    row('跨视频记住倍速', '切换分 P 或打开新视频时自动恢复上次通过 X / C 调整的倍速', rememberSpeedT),
     row('楼中楼对话树', '展开的楼中楼按「谁回复谁」缩进排列，用细线连起来，最多缩进三层', treeT),
+    row('显示评论 IP 属地', '在播放页与原生评论区的时间旁显示公开 IP 属地，默认开启', commentLocT),
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
     row('弹幕跳转建议', '默认关闭；普通 BV 视频中至少 3 个不同发送者给出相同空降时间时提示，点击跳转，可撤销。仅从 B 站读取当前分 P 的弹幕。', jumpT),
     drawer('视频 CDN 节点', s => CDNS.find(([x]) => x === s.cdn)?.[1] ?? 'B 站默认',
@@ -766,11 +939,13 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       cdnList, h('div', { class: 'hl-foot' }, cdnTest)));
 
   sheet.section('filter', '内容过滤', '屏蔽不想看的内容。',
-    block('屏蔽关键词', '标题或视频标签包含即隐藏（首页、搜索、播放页推荐、动态等全站生效）', kw),
-    block('屏蔽 UP 主', '可从视频卡片的「更多」菜单屏蔽', ups),
+    block('屏蔽关键词', '标题或视频标签包含即隐藏（首页、搜索、播放页推荐、动态等全站生效）；支持直接粘贴多行批量添加', kwBox),
+    block('屏蔽 UP 主', '可从视频卡片的「更多」菜单屏蔽，也支持批量导入昵称或 UID', upsBox),
     drawer('播放量与时长', () => '',
       block('最低播放量', null, views),
       block('最短时长', null, dur)),
+    row('隐藏充电专属', '隐藏首页、动态等处的充电专属视频与动态卡片', hideChargingT),
+    row('隐藏直播卡片', '隐藏首页、动态与历史中的直播推荐卡片', hideLiveT),
     row('隐藏广告', '隐藏播放页、搜索页、热门排行和番剧页的推广内容', adsT),
     row('跳过视频内广告', h('span', {}, '默认关闭；普通 BV 视频按社区标记跳过，可撤销。开启后向 ', h('a', { href: 'https://bsbsb.top/', target: '_blank', rel: 'noopener noreferrer' }, '小电视空降助手'), ' 查询哈希前缀；不保证完播率。'), sponsorT));
 
@@ -784,7 +959,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       h('div', { class: 'row-label' },
         h('span', {}, '备份与迁移'),
         h('small', {}, '设置和足迹导出成 JSON 文件；不含自定义背景图片')),
-      h('div', { class: 'data-acts' }, exportBtn, importBtn), json));
+      h('div', { class: 'data-acts' }, exportBtn, importBtn), json),
+    row('浏览器账号同步', '默认关闭。开启后将界面偏好与屏蔽词自动同步到浏览器账号（不含自定义背景图、足迹、搜索记录与 App 授权）', syncT),
+    row('手动同步', syncStatus, h('div', { class: 'data-acts' }, syncPushBtn, syncPullBtn)));
 
   sheet.section('lab', '实验功能', '可能随版本调整的功能，默认关闭。',
     row('App 推荐流', '首页「推荐」改用手机 App 的推荐；关掉就是网页版原来的推荐', appT),
@@ -806,6 +983,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [intro, off(reduceM)],             // shouldPlayIntro：减少动画时不放开场
     [idD, on(effects), off(reduceM)],  // 账号卡片：控件动效关或减少动画时固定（user-menu）
     [hdrStrengthS, on(hdrEnhanceT)],
+    [rememberSpeedT, on(spdK)],
   ];
   const paintDeps = () => {
     const style = searchStyle.querySelector<HTMLElement>('[aria-checked="true"]')?.dataset.v ?? 'classic';
@@ -841,10 +1019,11 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
     [hdrStrengthS, 'hdrStrength'], [cfsS, 'commentSize'], [wideT, 'wide'], [autoExtT, 'autoplayExt'], [autoW, 'autoWeb'],
-    [webS, 'webScroll'], [spdK, 'speedKeys'], [treeT, 'replyTree'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
+    [webS, 'webScroll'], [spdK, 'speedKeys'], [rememberSpeedT, 'rememberSpeed'], [treeT, 'replyTree'], [commentLocT, 'commentLocation'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
     [kw, { filters: 'keywords' }], [ups, { filters: 'ups' }], [views, { filters: 'minViews' }], [dur, { filters: 'minDuration' }],
+    [hideChargingT, { filters: 'hideCharging' }], [hideLiveT, { filters: 'hideLive' }],
     [adsT, 'hideAds'], [sponsorT, 'sponsorSkip'], [externalT, 'privacyExternal'], [updateInterval, 'updateInterval'],
-    [historyT, 'searchHistory'], [appT, 'appFeed'], [rankT, 'rerank'],
+    [historyT, 'searchHistory'], [syncT, 'syncSettings'], [appT, 'appFeed'], [rankT, 'rerank'],
   ];
   const reset = async (keys: Preference[], button: HTMLButtonElement, section = false) => {
     try {
@@ -887,6 +1066,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       externalT.setAttribute('aria-checked', String(s.privacyExternal));
       updateInterval.set(String(s.updateInterval));
       historyT.setAttribute('aria-checked', String(s.searchHistory));
+      syncT.setAttribute('aria-checked', String(s.syncSettings));
       poolCur = null;
       drawers.forEach((f) => f(s));
       paintPool(s);
@@ -935,7 +1115,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       watchHdWidthS.set(String(s.watchHdWidth));
       watchHdTabS.set(s.watchHdTab);
       spdK.setAttribute('aria-checked', String(s.speedKeys));
+      rememberSpeedT.setAttribute('aria-checked', String(s.rememberSpeed));
       treeT.setAttribute('aria-checked', String(s.replyTree));
+      commentLocT.setAttribute('aria-checked', String(s.commentLocation));
       msgT.setAttribute('aria-checked', String(s.msgRemind));
       adsT.setAttribute('aria-checked', String(s.hideAds));
       cols.set(String(s.cols));
@@ -963,9 +1145,13 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       idD.setAttribute('aria-checked', String(s.idDrag));
       followListT.setAttribute('aria-checked', String(s.feedFollowList));
       kw.set(s.filters.keywords);
+      kwTools.paint(s.filters.keywords);
       ups.set(s.filters.ups);
+      upsTools.paint(s.filters.ups);
       views.set(s.filters.minViews);
       dur.set(String(s.filters.minDuration));
+      hideChargingT.setAttribute('aria-checked', String(Boolean(s.filters.hideCharging)));
+      hideLiveT.setAttribute('aria-checked', String(Boolean(s.filters.hideLive)));
       intensity.set(s.bg.intensity);
       mode.set(s.bg.mode);
       paintSwatches(s);

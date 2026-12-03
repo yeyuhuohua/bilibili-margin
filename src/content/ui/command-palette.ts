@@ -8,6 +8,8 @@ import { h, icon, ICONS } from '../dom';
 import { acceptTextDrop } from './text-drop';
 import { WATCH_SEARCH_KEY } from '../watch-search-keys';
 import { commandKeys } from './command-shortcut';
+import { parseDirectTarget, type DirectKind } from './command-direct';
+import { openVideoModal } from './video-modal';
 
 /**
  * 命令面板：21st「Command Palette」（rafa-porto，Raycast 风格）的原生移植。
@@ -89,6 +91,9 @@ export function createCommandPalette(commands: Command[]): Palette {
     }).catch(() => {}).finally(() => { loadingHot = false; });
   }
 
+  const directIcon: Record<DirectKind, string> = {
+    video: ICONS.arrow, modal: ICONS.play, bangumi: ICONS.live, article: ICONS.moments, space: ICONS.user, live: ICONS.live,
+  };
   function searchSections(): [string, Row[]][] {
     const q = input.value.trim();
     const out: [string, Row[]][] = [];
@@ -97,8 +102,22 @@ export function createCommandPalette(commands: Command[]): Palette {
       if (hist.length) out.push(['最近搜索', hist]);
       if (!hideHot && hot.length) out.push(['bilibili 热搜', hot]);
     } else {
+      const direct = parseDirectTarget(q).map<Row>((action, idx) => ({
+        id: action.id,
+        title: action.title,
+        desc: action.desc,
+        cat: '搜索',
+        icon: directIcon[action.kind],
+        shortcut: idx === 0 ? '↵' : undefined,
+        run: () => {
+          close(true);
+          if (action.modal) openVideoModal(action.modal, el);
+          else openBili(action.url);
+        },
+      }));
+      if (direct.length) out.push(['直达', direct]);
       out.push(['搜索', [
-        { id: 'go', title: `搜索「${q}」`, cat: '搜索', icon: ICONS.search, shortcut: '↵', run: () => go(q) },
+        { id: 'go', title: `搜索「${q}」`, cat: '搜索', icon: ICONS.search, shortcut: direct.length ? undefined : '↵', run: () => go(q) },
         ...sugg.filter((s) => s.title !== q),
       ]]);
     }
@@ -138,7 +157,8 @@ export function createCommandPalette(commands: Command[]): Palette {
       row.remove ? h('button', { type: 'button', class: 'cp-x', title: '删除这条记录', 'aria-label': '删除这条记录', onclick: (e: Event) => { e.stopPropagation(); row.remove!(); input.focus(); } }, icon(ICONS.close)) : null),
     );
   }
-  const group = (title: string, n: number, kids: HTMLElement[]) => h('div', { class: 'cp-group' }, h('div', { class: 'cp-gt' }, h('span', {}, title), h('i', {}, String(n))), ...kids);
+  const group = (title: string, n: number, kids: HTMLElement[], action?: HTMLElement | null) =>
+    h('div', { class: 'cp-group' }, h('div', { class: 'cp-gt' }, h('span', {}, title), h('i', {}, String(n)), action ?? null), ...kids);
 
   function render(): void {
     const ls = searchSections();
@@ -150,7 +170,14 @@ export function createCommandPalette(commands: Command[]): Palette {
     if (pane === 'l' && !rows.length && cmds.length) pane = 'r';
     if (pane === 'r' && !cmds.length && rows.length) pane = 'l';
     let i = 0;
-    list.replaceChildren(...ls.map(([t, r]) => group(t, r.length, r.map((row) => item(row, i++, 'cp', false)))));
+    list.replaceChildren(...ls.map(([t, r]) => {
+      const clearAction = t === '最近搜索' ? h('button', {
+        type: 'button', class: 'cp-gt-clear', 'aria-label': '清空最近搜索',
+        onpointerdown: (e: Event) => e.preventDefault(),
+        onclick: () => { forgetSearch(); render(); input.focus(); },
+      }, '清空') : null;
+      return group(t, r.length, r.map((row) => item(row, i++, 'cp', false)), clearAction);
+    }));
     if (!input.value.trim() && !isSearchHistoryEnabled()) {
       list.prepend(h('div', { class: 'cp-hist-hint' }, h('span', {}, '搜索记录未开启'),
         h('button', { class: 'cp-hist-enable', type: 'button',

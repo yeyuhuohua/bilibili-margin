@@ -45,6 +45,10 @@ export interface Filters {
   minViews: number;
   /** 秒 */
   minDuration: number;
+  /** 隐藏充电专属视频与充电动态 */
+  hideCharging?: boolean;
+  /** 隐藏首页 / 动态 / 历史中的直播卡片 */
+  hideLive?: boolean;
 }
 
 export interface Background {
@@ -97,6 +101,8 @@ export interface Settings {
   headerStatic: boolean;
   /** v0.49：播放页 X / C 减速加速 0.1×、Z 在当前倍速与 1× 之间切换（B 站评论建议） */
   speedKeys: boolean;
+  /** 跨视频 / 分 P 记住 X / C 调整的自定义倍速（默认关闭） */
+  rememberSpeed: boolean;
   /** v0.49：楼中楼按回复关系缩进成对话树（参考 BewlyCat，B 站评论建议） */
   replyTree: boolean;
   /** 首页每行几个视频：0 = 按窗口宽度自动，4 / 5 = 固定 */
@@ -186,6 +192,10 @@ export interface Settings {
   radius: 0 | 50 | 100 | 150;
   /** 评论正文字号（v0.50，B 站评论：评论字太小）：14 默认 / 15 / 16 / 17 */
   commentSize: 14 | 15 | 16 | 17;
+  /** 显示播放页 / 动态原生评论的 IP 属地（默认开启） */
+  commentLocation: boolean;
+  /** 将轻量设置与过滤规则自动同步到浏览器账号（chrome.storage.sync，默认关闭；不含背景图与足迹） */
+  syncSettings: boolean;
   /** 顶栏图标悬停展开文字（v0.50，B 站评论：想要悬停不展开）；关掉后只在点选时展开 */
   headHover: boolean;
   filters: Filters;
@@ -229,6 +239,7 @@ export const DEFAULTS: Settings = {
   watchHdTab: 'comments',
   headerStatic: false,
   speedKeys: true,
+  rememberSpeed: false,
   replyTree: true,
   cols: 0,
   homeDefaultTab: 'rcmd',
@@ -277,8 +288,10 @@ export const DEFAULTS: Settings = {
   rerank: false,
   radius: 100,
   commentSize: 14,
+  commentLocation: true,
+  syncSettings: false,
   headHover: true,
-  filters: { keywords: [], ups: [], minViews: 0, minDuration: 0 },
+  filters: { keywords: [], ups: [], minViews: 0, minDuration: 0, hideCharging: false, hideLive: false },
   bg: { mode: 'random', shader: 'aurora', intensity: 0.6 },
 };
 
@@ -313,7 +326,12 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     ...r,
     intro: r.intro === true,
     pageOff: Array.isArray(r.pageOff) ? REDESIGN_PAGES.filter(p => r.pageOff!.includes(p)) : [],
-    filters: { ...DEFAULTS.filters, ...(r.filters ?? {}) },
+    filters: {
+      ...DEFAULTS.filters,
+      ...(r.filters ?? {}),
+      hideCharging: r.filters?.hideCharging === true,
+      hideLive: r.filters?.hideLive === true,
+    },
     bg: { ...DEFAULTS.bg, ...(r.bg ?? {}) },
     homeHide: Array.isArray(r.homeHide) ? HOME_BITS.filter((b) => r.homeHide!.includes(b)) : [],
     titleFont: r.titleFont === 'sans' ? 'sans' : 'serif',
@@ -354,6 +372,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     watchHdWidth: r.watchHdWidth === 360 || r.watchHdWidth === 440 ? r.watchHdWidth : 400,
     watchHdTab: r.watchHdTab === 'recommend' ? 'recommend' : 'comments',
     headerStatic: r.headerStatic === true,
+    rememberSpeed: r.rememberSpeed === true,
     playerCorners: r.playerCorners !== false,
     rtxCompat: r.rtxCompat === true,
     hdrEnhance: r.hdrEnhance === true,
@@ -373,6 +392,8 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     rerank: r.rerank === true,
     radius: r.radius === 0 || r.radius === 50 || r.radius === 150 ? r.radius : 100,
     commentSize: r.commentSize === 15 || r.commentSize === 16 || r.commentSize === 17 ? r.commentSize : 14,
+    commentLocation: r.commentLocation !== false,
+    syncSettings: r.syncSettings === true,
     headHover: r.headHover !== false,
   };
 }
@@ -438,17 +459,20 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.uiEffects === 'boolean') out.uiEffects = r.uiEffects;
   if (typeof r.dynamicVideoOnly === 'boolean') out.dynamicVideoOnly = r.dynamicVideoOnly;
   if (r.favColumns === 2 || r.favColumns === 3 || r.favColumns === 4) out.favColumns = r.favColumns;
-  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
+  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'rememberSpeed' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
   bool('sponsorSkip'); bool('danmakuJump');
   bool('danmakuAirborne');
   bool('headerStatic');
   bool('watchHdLayout');
+  bool('rememberSpeed');
   if (r.watchHdWidth === 360 || r.watchHdWidth === 400 || r.watchHdWidth === 440) out.watchHdWidth = r.watchHdWidth;
   if (r.watchHdTab === 'comments' || r.watchHdTab === 'recommend') out.watchHdTab = r.watchHdTab;
   bool('enabled'); bool('hoverPreview'); bool('watch'); bool('intro'); bool('footprint'); bool('weather'); bool('favDirect'); bool('autoWeb'); bool('webScroll'); bool('watchHeaderHide'); bool('speedKeys'); bool('replyTree'); bool('idDrag'); bool('monoNum');
   bool('reduceMotion'); bool('wide'); bool('hideAds'); bool('msgRemind'); bool('appFeed'); bool('rerank'); bool('headHover'); bool('tabRefresh');
   if (r.radius === 0 || r.radius === 50 || r.radius === 100 || r.radius === 150) out.radius = r.radius;
   if (r.commentSize === 14 || r.commentSize === 15 || r.commentSize === 16 || r.commentSize === 17) out.commentSize = r.commentSize;
+  if (typeof r.commentLocation === 'boolean') out.commentLocation = r.commentLocation;
+  if (typeof r.syncSettings === 'boolean') out.syncSettings = r.syncSettings;
   if (typeof r.bodyFont === 'string') out.bodyFont = cleanFont(r.bodyFont);
   if (Array.isArray(r.headHide)) out.headHide = strList(r.headHide);
   if (Array.isArray(r.headOrder)) out.headOrder = strList(r.headOrder);
@@ -489,6 +513,8 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   out.filters.ups = strs(f.ups) ?? DEFAULTS.filters.ups;
   out.filters.minViews = num(f.minViews, 1e10) ?? DEFAULTS.filters.minViews;
   out.filters.minDuration = num(f.minDuration, 86400) ?? DEFAULTS.filters.minDuration;
+  out.filters.hideCharging = f.hideCharging === true;
+  out.filters.hideLive = f.hideLive === true;
   const b = (r.bg && typeof r.bg === 'object' ? r.bg : {}) as Record<string, unknown>;
   const SHADERS: ShaderId[] = ['aurora', 'silk', 'mesh', 'grain', 'ice', 'veil', 'smoke', 'neuro', 'flow', 'rays', 'blend', 'flux', 'gate'];
   out.bg = {

@@ -1,5 +1,6 @@
 import { parseVideoUrl } from '../../shared/video-modal';
 import { PLAY_HERE } from './card-play';
+import { buildVideoMenuEntries, type CardMenuActions, type CardMenuMeta } from './card-menu';
 import type { ContextMenu } from './context-menu';
 import { h, icon, ICONS } from '../dom';
 import { openVideoModal } from './video-modal';
@@ -8,15 +9,24 @@ import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 const CARDS = '.bili-video-card, #margin-search-exact-results > li';
 const BUTTON = 'margin-search-play';
 
-function currentVideo(card: Element) {
+function currentVideo(card: Element): CardMenuMeta | null {
   const link = card.querySelector<HTMLAnchorElement>('a.mx-cover, a[href*="/video/"]');
   const position = link && parseVideoUrl(link.href);
   if (!position) return null;
   const heading = card.querySelector('.bili-video-card__info--tit, .mx-title');
-  return { ...position, title: heading?.getAttribute('title') || heading?.textContent?.trim() || position.bvid };
+  const ownerLink = card.querySelector<HTMLAnchorElement>('a[href*="space.bilibili.com/"]');
+  const mid = ownerLink?.href.match(/space\.bilibili\.com\/(\d+)/)?.[1];
+  const authorNode = card.querySelector('.bili-video-card__info--author, .mx-author');
+  const author = (authorNode?.textContent || ownerLink?.textContent || '').trim() || undefined;
+  return {
+    ...position,
+    title: heading?.getAttribute('title') || heading?.textContent?.trim() || position.bvid,
+    author,
+    mid: mid || undefined,
+  };
 }
 
-export function mountSearchPlayButtons(menu: ContextMenu, signal: AbortSignal): void {
+export function mountSearchPlayButtons(menu: ContextMenu, signal: AbortSignal, actions?: CardMenuActions): void {
   const attach = (card: Element) => {
     const existing = card.querySelector<HTMLElement>(`:scope > .${BUTTON}`);
     const video = currentVideo(card);
@@ -50,13 +60,14 @@ export function mountSearchPlayButtons(menu: ContextMenu, signal: AbortSignal): 
     if (isGestureContextMenu(event) || event.shiftKey || !(event.target instanceof Element)) return;
     const card = event.target.closest(CARDS);
     const button = card?.querySelector<HTMLButtonElement>(`:scope > .${BUTTON}`);
-    if (!card || !button || !currentVideo(card)) return;
+    const current = card && currentVideo(card);
+    if (!card || !button || !current) return;
     event.preventDefault();
     const opener = event.target.closest<HTMLElement>('a,button') ?? button;
-    menu.show(event.clientX, event.clientY, [{ label: PLAY_HERE, icon: ICONS.play, run: () => {
-      const current = currentVideo(card);
-      if (current) openVideoModal(current, opener);
-    } }], opener);
+    const entries = actions
+      ? buildVideoMenuEntries(current, opener, actions)
+      : [{ label: PLAY_HERE, icon: ICONS.play, run: () => { openVideoModal(current, opener); } }];
+    menu.show(event.clientX, event.clientY, entries, opener);
   }, { signal });
   signal.addEventListener('abort', () => {
     observer.disconnect();

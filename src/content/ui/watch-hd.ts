@@ -77,6 +77,17 @@ export class WatchHdController {
     return true;
   }
 
+  /** HD 分栏下整页锁定，将左右两个独立滚动栏都滚回顶部。 */
+  scrollTop(instant = false): boolean {
+    if (!this.active) return false;
+    const behavior: ScrollBehavior = instant ? 'instant' : 'smooth';
+    const left = document.querySelector<HTMLElement>('.video-container-v1 .left-container');
+    const right = this.rightPane();
+    left?.scrollTo({ top: 0, behavior });
+    right?.scrollTo({ top: 0, behavior });
+    return true;
+  }
+
   setTab(tab: HdTab): void {
     this.tab = tab;
     if (this.active) document.documentElement.dataset.marginHdTab = tab;

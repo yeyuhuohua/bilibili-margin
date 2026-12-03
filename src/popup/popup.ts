@@ -1,13 +1,37 @@
-import { loadSettings, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type Theme } from '../shared/settings';
+import { loadSettings, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type SettingsWrite, type Theme } from '../shared/settings';
+import { BUILTIN_PRESETS } from '../shared/presets';
 import { checkRelease, checkViaReleasePage, RELEASE_PERMISSION, newerRelease } from '../shared/releases';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 
+function presetMatches(s: Settings, patch: SettingsWrite['patch']): boolean {
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === 'bg' && v && typeof v === 'object') {
+      const bg = v as Partial<Settings['bg']>;
+      if (bg.mode !== undefined && s.bg.mode !== bg.mode) return false;
+      continue;
+    }
+    if (Array.isArray(v)) {
+      const cur = s[k as keyof Settings];
+      if (!Array.isArray(cur) || cur.length !== v.length || cur.some((item, i) => item !== v[i])) return false;
+      continue;
+    }
+    if (s[k as keyof Settings] !== v) return false;
+  }
+  return true;
+}
+
 function paint(s: Settings): void {
   $('#enabled').setAttribute('aria-checked', String(s.enabled));
   $('#watch').setAttribute('aria-checked', String(s.watch));
+  $('#watchHdLayout').setAttribute('aria-checked', String(s.watchHdLayout));
+  $('#hideHotSearch').setAttribute('aria-checked', String(s.hideHotSearch));
   document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(b => b.setAttribute('aria-checked', String(!s.pageOff.includes(b.dataset.page as typeof REDESIGN_PAGES[number]))));
   document.querySelectorAll<HTMLButtonElement>('#theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === s.theme)));
+  document.querySelectorAll<HTMLButtonElement>('#presets button').forEach((b) => {
+    const preset = BUILTIN_PRESETS.find((p) => p.id === b.dataset.preset);
+    b.setAttribute('aria-pressed', String(preset ? presetMatches(s, preset.patch) : false));
+  });
 }
 
 (async () => {
@@ -68,9 +92,34 @@ function paint(s: Settings): void {
     };
     row.append(label, button); $('#pages').append(row);
   }
+  const presetsBox = $('#presets');
+  const presetHint = $('#presetHint');
+  let presetTimer = 0;
+  for (const preset of BUILTIN_PRESETS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.preset = preset.id;
+    button.title = preset.desc;
+    button.textContent = preset.name;
+    button.setAttribute('aria-pressed', 'false');
+    button.onclick = async () => {
+      if (saving) return;
+      saving = true;
+      button.disabled = true;
+      try {
+        s = await saveSettings(preset.patch);
+        paint(s);
+        presetHint.textContent = `已应用「${preset.name}」`;
+        clearTimeout(presetTimer);
+        presetTimer = window.setTimeout(() => { presetHint.textContent = ''; }, 2400);
+      } catch (error) { console.error('[MARGIN] 应用预设失败', error); }
+      finally { saving = false; button.disabled = false; }
+    };
+    presetsBox.append(button);
+  }
   paint(s);
   let saving = false;
-  const changeSwitch = async (key: 'enabled' | 'watch') => {
+  const changeSwitch = async (key: 'enabled' | 'watch' | 'watchHdLayout' | 'hideHotSearch') => {
     if (saving) return;
     saving = true;
     const button = $<HTMLButtonElement>(`#${key}`); button.disabled = true;
@@ -82,6 +131,8 @@ function paint(s: Settings): void {
   };
   $('#enabled').addEventListener('click', () => { void changeSwitch('enabled'); });
   $('#watch').addEventListener('click', () => { void changeSwitch('watch'); });
+  $('#watchHdLayout').addEventListener('click', () => { void changeSwitch('watchHdLayout'); });
+  $('#hideHotSearch').addEventListener('click', () => { void changeSwitch('hideHotSearch'); });
   $('#theme').addEventListener('click', async (e) => {
     const v = (e.target as HTMLElement).closest('button')?.dataset.v as Theme | undefined;
     if (!v) return;

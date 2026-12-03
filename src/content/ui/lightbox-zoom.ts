@@ -33,20 +33,25 @@ export function nextZoomStep(scale: number, direction: 1 | -1): number {
   return ZOOM_MIN;
 }
 
-/** 计算当前缩放尺寸相对舞台的可平移半幅范围。 */
-export function panLimits(scale: number, bounds: ZoomBounds): { maxX: number; maxY: number } {
-  if (scale <= 1 || bounds.baseW <= 0 || bounds.baseH <= 0 || bounds.stageW <= 0 || bounds.stageH <= 0) {
+/** 计算当前缩放及旋转尺寸相对舞台的可平移半幅范围。 */
+export function panLimits(scale: number, bounds: ZoomBounds, quarterTurn = false): { maxX: number; maxY: number } {
+  if (bounds.baseW <= 0 || bounds.baseH <= 0 || bounds.stageW <= 0 || bounds.stageH <= 0) {
     return { maxX: 0, maxY: 0 };
   }
+  if (!quarterTurn && scale <= 1) {
+    return { maxX: 0, maxY: 0 };
+  }
+  const effW = (quarterTurn ? bounds.baseH : bounds.baseW) * scale;
+  const effH = (quarterTurn ? bounds.baseW : bounds.baseH) * scale;
   return {
-    maxX: Math.max(0, (bounds.baseW * scale - bounds.stageW) / 2),
-    maxY: Math.max(0, (bounds.baseH * scale - bounds.stageH) / 2),
+    maxX: Math.max(0, (effW - bounds.stageW) / 2),
+    maxY: Math.max(0, (effH - bounds.stageH) / 2),
   };
 }
 
 /** 将平移量限制在舞台边界内，避免图片被拖出视野。 */
-export function clampPan(x: number, y: number, scale: number, bounds: ZoomBounds): { x: number; y: number } {
-  const { maxX, maxY } = panLimits(scale, bounds);
+export function clampPan(x: number, y: number, scale: number, bounds: ZoomBounds, quarterTurn = false): { x: number; y: number } {
+  const { maxX, maxY } = panLimits(scale, bounds, quarterTurn);
   return {
     x: maxX === 0 ? 0 : Math.min(maxX, Math.max(-maxX, x)) || 0,
     y: maxY === 0 ? 0 : Math.min(maxY, Math.max(-maxY, y)) || 0,
@@ -60,13 +65,14 @@ export function zoomAtPoint(
   pointerX: number,
   pointerY: number,
   bounds: ZoomBounds,
+  quarterTurn = false,
 ): ZoomState {
   const scale = clampZoom(nextScale);
-  if (scale <= 1) return { scale, x: 0, y: 0 };
+  if (!quarterTurn && scale <= 1) return { scale, x: 0, y: 0 };
   const ratio = scale / state.scale;
   const rawX = pointerX - ratio * (pointerX - state.x);
   const rawY = pointerY - ratio * (pointerY - state.y);
-  const pos = clampPan(rawX, rawY, scale, bounds);
+  const pos = clampPan(rawX, rawY, scale, bounds, quarterTurn);
   return { scale, x: pos.x, y: pos.y };
 }
 

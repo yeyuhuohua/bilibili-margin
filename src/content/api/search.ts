@@ -74,3 +74,15 @@ export async function removeWatchLater(videoId: number | string): Promise<boolea
   const b = await readJson(r).catch(() => ({ code: -1 }));
   return b.code === 0;
 }
+
+/** 批量移除稍后再看中所有已看完的视频 */
+export async function removeViewedWatchLater(): Promise<boolean> {
+  const token = csrf();
+  if (!token) return false;
+  const r = await fetch('https://api.bilibili.com/x/v2/history/toview/del', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ viewed: 'true', csrf: token }),
+  });
+  const b = await readJson(r).catch(() => ({ code: -1 }));
+  return b.code === 0;
+}

@@ -3,7 +3,7 @@ import { searchFollowing } from '../api/dyn';
 import { nav } from '../api/http';
 import { messageEmotes, type EmotePack } from '../api/msg';
 import { uploadDynamicImage, validateDynamicImage, type DynamicPicture } from '../api/dynamic-publish';
-import { h } from '../dom';
+import { h, icon, ICONS } from '../dom';
 
 const button = (label: string, click: () => void) => h('button', { type: 'button', class: 'ghost small', onclick: click }, label);
 
@@ -49,7 +49,44 @@ export function commentTools(input: HTMLTextAreaElement, say: (text: string) => 
   const { panel, emoji, insert, close, toggle, nextRequest, currentRequest } = commentEmojiTools(input, say);
   const attachments = h('div', { class: 'dy-attachments' });
   const mentions = new Map<string, BiliId>();
-  const images: { file: File; uploaded?: DynamicPicture }[] = [];
+  const images: { file: File; previewUrl: string; uploaded?: DynamicPicture }[] = [];
+  const fileInput = h('input', {
+    type: 'file', accept: 'image/*', multiple: true, hidden: true, 'aria-label': '选择评论图片',
+  }) as HTMLInputElement;
+  const revokeItem = (item: { previewUrl: string }) => {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  };
+  const paintFiles = () => attachments.replaceChildren(...images.map(item => {
+    const remove = h('button', {
+      type: 'button', class: 'dy-attach-remove', title: `移除 ${item.file.name}`, 'aria-label': `移除 ${item.file.name}`,
+      onclick: () => {
+        const idx = images.indexOf(item);
+        if (idx >= 0) { revokeItem(item); images.splice(idx, 1); paintFiles(); }
+      },
+    }, icon(ICONS.close));
+    return h('div', { class: 'dy-attach-item' },
+      h('img', { class: 'dy-attach-thumb', src: item.previewUrl, alt: item.file.name }),
+      remove);
+  }));
+  const addFiles = (files: File[]) => {
+    if (!files.length || el.disabled) return;
+    try {
+      if (images.length + files.length > 9) throw new Error('最多 9 张图片');
+      for (const file of files) validateDynamicImage(file);
+      images.push(...files.map(file => ({ file, previewUrl: URL.createObjectURL(file) })));
+      paintFiles();
+    } catch (err) { say((err as Error).message); }
+  };
+  const pickImage = button('图片', () => {
+    if (el.disabled) return;
+    close();
+    fileInput.click();
+  });
+  fileInput.addEventListener('change', () => {
+    const files = Array.from(fileInput.files ?? []).filter(f => f.type.startsWith('image/'));
+    fileInput.value = '';
+    addFiles(files);
+  });
   const at = button('@ 提及', () => {
     if (!toggle('mention')) return;
     const search = h('input', { type: 'search', placeholder: '搜索已关注的 UP 主', 'aria-label': '搜索已关注的 UP 主' }) as HTMLInputElement;
@@ -76,25 +113,17 @@ export function commentTools(input: HTMLTextAreaElement, say: (text: string) => 
     };
     search.focus({ preventScroll: true });
   });
-  const paintFiles = () => attachments.replaceChildren(...images.map(item => button('移除 ' + item.file.name, () => {
-    images.splice(images.indexOf(item), 1); paintFiles();
-  })));
   input.addEventListener('paste', e => {
     const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'));
     if (!files.length) return;
     e.preventDefault();
-    if (el.disabled) return;
-    try {
-      if (images.length + files.length > 9) throw new Error('最多 9 张图片');
-      for (const file of files) validateDynamicImage(file);
-      images.push(...files.map(file => ({ file }))); paintFiles();
-    } catch (err) { say((err as Error).message); }
+    addFiles(files);
   });
-  const el = h('fieldset', { class: 'dy-comment-tools', 'aria-label': '评论工具' }, emoji, at, panel, attachments) as HTMLFieldSetElement;
+  const el = h('fieldset', { class: 'dy-comment-tools', 'aria-label': '评论工具' }, emoji, pickImage, at, fileInput, panel, attachments) as HTMLFieldSetElement;
   el.addEventListener('keydown', e => { if (e.key === 'Escape') { close(); input.focus({ preventScroll: true }); } });
   return { el, hasPictures: () => images.length > 0, async fields(message: string) {
     const mapped = Object.fromEntries([...mentions].filter(([name]) => (message + ' ').includes('@' + name + ' ')));
     for (const image of images) image.uploaded ??= await uploadDynamicImage(image.file, 'new_dyn');
     return { mentions: mapped, pictures: images.map(image => image.uploaded!) };
-  }, clear() { mentions.clear(); images.length = 0; paintFiles(); close(); } };
+  }, clear() { mentions.clear(); images.forEach(revokeItem); images.length = 0; paintFiles(); close(); } };
 }

@@ -60,6 +60,11 @@ function start(): void {
     }
   }
 
+  function reportPlayback(): void {
+    if (!ready || !media) return;
+    parent.postMessage({ type: 'margin:modal-playback', nonce, paused: !!media.paused }, origin);
+  }
+
   function syncHdr(): void {
     if (!settings) return;
     const wrap = media?.closest<HTMLElement>('.bpx-player-video-wrap, .bpx-player-video-area, .bilibili-player-video') ?? null;
@@ -79,7 +84,8 @@ function start(): void {
           if (type === 'seeked' || media && (!media.paused || media.currentTime > 0)) hasTimeline = true;
           report();
         }, opts);
-        media.addEventListener('play', () => playback.keepPaused(media), opts);
+        media.addEventListener('play', () => { playback.keepPaused(media); reportPlayback(); }, opts);
+        media.addEventListener('pause', reportPlayback, opts);
         playback.keepPaused(media);
       }
       syncHdr();
@@ -159,6 +165,7 @@ function start(): void {
     const key = position ? position.bvid + '/' + position.p : '';
     if (msg.type === 'margin:modal-pause') playback.pause(media, key);
     else if (msg.type === 'margin:modal-resume') playback.resume(media, key);
+    else if (msg.type === 'margin:modal-toggle-play') { playback.toggle(media); reportPlayback(); return; }
     else if (msg.type === 'margin:modal-close') { close(); return; }
     else if (msg.type !== 'margin:modal-request') return;
     report(true);

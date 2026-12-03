@@ -1,6 +1,7 @@
 import { readModalMessage, readVideoPosition, VIDEO_ORIGIN, videoUrl, type VideoPosition } from '../../shared/video-modal';
+import { addWatchLater } from '../api/search';
 import { findPrimaryVideo } from '../modal-media';
-import { h, icon, ICONS } from '../dom';
+import { fmtDuration, h, icon, ICONS } from '../dom';
 import { toast } from './controls';
 import { attachGlass, filtersIn } from './liquid-glass';
 import { containModalFocus, hasModalFocus } from './modal-focus';
@@ -31,12 +32,19 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
   if (existing) return existing;
   const button = (cls: string, label: string, paths: string) =>
     h('button', { type: 'button', class: `vm-ctrl ${cls}`, title: label, 'aria-label': label }, icon(paths));
+  const laterBtn = button('vm-ctrl-later', '加入稍后再看', ICONS.later);
+  const copyBtn = button('vm-ctrl-copy', '复制当前进度链接', ICONS.link);
+  const keepBtn = button('vm-ctrl-keep', '最小化时保持播放', ICONS.headphones);
+  keepBtn.setAttribute('aria-pressed', 'false');
   const min = button('vm-ctrl-min', '最小化', '<path d="M5 15h14"/>');
   const max = button('vm-ctrl-max', '最大化，在新标签页打开', ICONS.arrow);
   const shut = button('vm-ctrl-close', '关闭', ICONS.close);
   const restoreBtn = button('vm-mini-restore', '还原播放窗口', ICONS.play);
+  const miniToggleBtn = button('vm-mini-toggle', '暂停播放', ICONS.pause);
+  miniToggleBtn.hidden = true;
   const title = h('span', { class: 'vm-title-text vm-mini-title' });
-  const controls = h('div', { class: 'vm-controls', role: 'group', 'aria-label': '窗口控制' }, restoreBtn, min, max, shut);
+  const controls = h('div', { class: 'vm-controls', role: 'group', 'aria-label': '窗口控制' },
+    restoreBtn, miniToggleBtn, laterBtn, copyBtn, keepBtn, min, max, shut);
   const topBar = h('div', { class: 'vm-top' }, title, controls);
   const statusText = h('span', { role: 'status' });
   const fallback = h('button', { type: 'button', class: 'ghost' }, '在新标签页打开');
@@ -52,6 +60,8 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
   let position: VideoPosition | null = null;
   let nonce = '';
   let ready = false;
+  let keepPlayingOnMin = false;
+  let mediaPaused = true;
   let retry = 0, timeout = 0;
   let session: AbortController | null = null;
   let trigger: HTMLElement | null = null;
@@ -61,6 +71,18 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
   const post = (type: string) => frame?.contentWindow?.postMessage({ type, nonce }, VIDEO_ORIGIN);
   const stopWaiting = () => { clearInterval(retry); clearTimeout(timeout); };
   const hello = () => post('margin:modal-hello');
+  const syncKeepButton = () => {
+    keepBtn.setAttribute('aria-pressed', String(keepPlayingOnMin));
+    const label = keepPlayingOnMin ? '最小化时保持播放（已开启）' : '最小化时保持播放';
+    keepBtn.title = label;
+    keepBtn.setAttribute('aria-label', label);
+  };
+  const syncMiniToggle = () => {
+    const label = mediaPaused ? '继续播放' : '暂停播放';
+    miniToggleBtn.title = label;
+    miniToggleBtn.setAttribute('aria-label', label);
+    miniToggleBtn.replaceChildren(icon(mediaPaused ? ICONS.play : ICONS.pause));
+  };
 
   function removeFrame(): void {
     if (!frame) return;
@@ -98,6 +120,13 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
       if (hasModalFocus(layer) && !document.fullscreenElement) close();
       return;
     }
+    if (message.type === 'margin:modal-playback') {
+      if (typeof message.paused === 'boolean') {
+        mediaPaused = message.paused;
+        syncMiniToggle();
+      }
+      return;
+    }
     if (message.type !== 'margin:modal-ready' && !(ready && message.type === 'margin:modal-state')) return;
     const next = readVideoPosition(message.position);
     if (!next) return;
@@ -109,7 +138,13 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
       stopWaiting();
       ready = true;
       status.hidden = true;
-      post(api.isMinimized() ? 'margin:modal-pause' : 'margin:modal-resume');
+      if (api.isMinimized() && !keepPlayingOnMin) {
+        mediaPaused = true;
+        syncMiniToggle();
+        post('margin:modal-pause');
+      } else {
+        post('margin:modal-resume');
+      }
     }
   }
 
@@ -118,6 +153,9 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
     wrap.inert = false;
     panel.setAttribute('aria-modal', 'true');
     restoreBtn.hidden = true;
+    miniToggleBtn.hidden = true;
+    laterBtn.hidden = false;
+    copyBtn.hidden = false;
     min.hidden = false;
     (document.head ?? document.documentElement).append(scrollLock);
     releaseFocus = containModalFocus(layer, panel, close, true);
@@ -126,13 +164,18 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
 
   function minimize(): void {
     if (!api.isOpen()) return;
-    if (ready) post('margin:modal-pause');
-    else failed(); // An unverified document cannot acknowledge pause.
+    if (ready) {
+      if (!keepPlayingOnMin) { mediaPaused = true; post('margin:modal-pause'); }
+    } else failed(); // An unverified document cannot acknowledge pause.
     layer.dataset.state = 'minimized';
     wrap.inert = true;
     panel.removeAttribute('aria-modal');
     min.hidden = true;
+    laterBtn.hidden = true;
+    copyBtn.hidden = true;
     restoreBtn.hidden = false;
+    miniToggleBtn.hidden = !ready;
+    syncMiniToggle();
     scrollLock.remove();
     releaseFocus?.(); releaseFocus = null;
     restoreBtn.focus({ preventScroll: true });
@@ -166,6 +209,8 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
     stopWaiting();
     releaseGlass?.(); releaseGlass = null;
     position = null; nonce = ''; ready = false;
+    keepPlayingOnMin = false; mediaPaused = true;
+    syncKeepButton(); syncMiniToggle();
     layer.dataset.state = 'closed';
     layer.hidden = layer.inert = true;
     scrollLock.remove();
@@ -194,6 +239,38 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
     nonce = crypto.randomUUID();
     session = new AbortController();
     const options = { signal: session.signal };
+    keepBtn.addEventListener('click', () => {
+      keepPlayingOnMin = !keepPlayingOnMin;
+      syncKeepButton();
+      if (api.isMinimized() && ready) {
+        if (keepPlayingOnMin) {
+          if (mediaPaused) post('margin:modal-toggle-play');
+        } else if (!mediaPaused) {
+          post('margin:modal-pause');
+        }
+      }
+      toast(app, keepPlayingOnMin ? '最小化时将保持后台播放' : '最小化时将自动暂停');
+    }, options);
+    miniToggleBtn.addEventListener('click', () => {
+      if (ready) post('margin:modal-toggle-play');
+    }, options);
+    laterBtn.addEventListener('click', async () => {
+      if (!position) return;
+      const r = await addWatchLater(position.bvid).catch(() => ({ ok: false, msg: '没加上，稍后再试' }));
+      toast(app, r.msg);
+    }, options);
+    copyBtn.addEventListener('pointerenter', () => post('margin:modal-request'), options);
+    copyBtn.addEventListener('focus', () => post('margin:modal-request'), options);
+    copyBtn.addEventListener('click', async () => {
+      if (!position) return;
+      const url = videoUrl(position);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast(app, position.t > 0 ? `已复制 ${fmtDuration(position.t)} 进度链接` : '链接已复制');
+      } catch {
+        toast(app, '复制失败');
+      }
+    }, options);
     min.addEventListener('click', minimize, options);
     restoreBtn.addEventListener('click', restore, options);
     scrim.addEventListener('click', minimize, options);

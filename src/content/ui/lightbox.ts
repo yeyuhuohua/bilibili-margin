@@ -16,6 +16,39 @@ let cur: { close: () => void } | null = null;
 
 const imageSource = (p: string, width: number) => /^https:\/\/[^/]+\.(?:hdslb|biliimg)\.com\/[^?@#]+$/.test(p) && !/\.gif$/i.test(p) ? `${p}@${width}w.webp` : p;
 
+function imageFilename(url: string, fallbackIndex: number): string {
+  try {
+    const seg = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
+    const clean = seg.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^\.+/, '');
+    if (clean && /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(clean)) return clean.slice(0, 120);
+  } catch { /* ignore */ }
+  return `margin-image-${fallbackIndex + 1}.jpg`;
+}
+
+async function fetchBlob(url: string): Promise<Blob> {
+  const res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.blob();
+}
+
+async function blobToPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob;
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas unavailable');
+    ctx.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((out) => (out ? resolve(out) : reject(new Error('encode failed'))), 'image/png');
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
 export function openLightbox(sources: string[], start: number, root: Node): void {
   cur?.close();
   const valid = sources.map(p => httpUrl(p));
@@ -30,6 +63,66 @@ export function openLightbox(sources: string[], start: number, root: Node): void
   const zoomPct = h('button', { type: 'button', class: 'lb-zoom-val', 'aria-label': '重置缩放，当前 100%', title: '重置为 100% (0)', onclick: (e: Event) => { e.stopPropagation(); resetZoom(true); } }, '100%');
   const zoomIn = h('button', { type: 'button', class: 'lb-zoom-btn', 'aria-label': '放大', title: '放大 (+)', onclick: (e: Event) => { e.stopPropagation(); stepZoom(1); } }, icon(ICONS.plus));
   const zoomBar = h('div', { class: 'lb-zoom', role: 'group', 'aria-label': '缩放控制' }, zoomOut, zoomPct, zoomIn);
+  const rotLeft = h('button', { type: 'button', class: 'lb-zoom-btn', 'aria-label': '向左旋转', title: '向左旋转 90° (L)', onclick: (e: Event) => { e.stopPropagation(); rotate(-90); } }, icon(ICONS.rotateLeft));
+  const rotRight = h('button', { type: 'button', class: 'lb-zoom-btn', 'aria-label': '向右旋转', title: '向右旋转 90° (R)', onclick: (e: Event) => { e.stopPropagation(); rotate(90); } }, icon(ICONS.rotateRight));
+  const rotBar = h('div', { class: 'lb-zoom lb-rot', role: 'group', 'aria-label': '旋转控制' }, rotLeft, rotRight);
+  let copyTimer = 0, dlTimer = 0;
+  const flashBtn = (btn: HTMLButtonElement, base: string, msg: string, isCopy: boolean) => {
+    btn.textContent = msg;
+    const prev = isCopy ? copyTimer : dlTimer;
+    clearTimeout(prev);
+    const id = window.setTimeout(() => { if (!closed) btn.textContent = base; }, 1800);
+    if (isCopy) copyTimer = id; else dlTimer = id;
+  };
+  const copyBtn = h('button', {
+    type: 'button', class: 'lb-btn lb-copy', 'aria-label': '复制图片', title: '复制图片到剪贴板',
+    onclick: async (e: Event) => {
+      e.stopPropagation();
+      const targetUrl = pics[i];
+      if (!targetUrl) return;
+      copyBtn.disabled = true;
+      try {
+        if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) throw new Error('clipboard image unsupported');
+        const png = await blobToPng(await fetchBlob(targetUrl));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+        if (!closed) flashBtn(copyBtn, '复制', '已复制', true);
+      } catch {
+        try {
+          await navigator.clipboard.writeText(targetUrl);
+          if (!closed) flashBtn(copyBtn, '复制', '已复制链接', true);
+        } catch {
+          if (!closed) flashBtn(copyBtn, '复制', '复制失败', true);
+        }
+      } finally {
+        if (!closed) copyBtn.disabled = false;
+      }
+    },
+  }, '复制') as HTMLButtonElement;
+  const dlBtn = h('button', {
+    type: 'button', class: 'lb-btn lb-dl', 'aria-label': '下载原图', title: '下载原图到本地',
+    onclick: async (e: Event) => {
+      e.stopPropagation();
+      const targetUrl = pics[i];
+      if (!targetUrl) return;
+      dlBtn.disabled = true;
+      try {
+        const blob = await fetchBlob(targetUrl);
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = imageFilename(targetUrl, i);
+        a.hidden = true;
+        document.body.append(a);
+        try { a.click(); } finally { a.remove(); setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000); }
+        if (!closed) flashBtn(dlBtn, '下载', '已下载', false);
+      } catch {
+        window.open(targetUrl, '_blank', 'noopener');
+        if (!closed) flashBtn(dlBtn, '下载', '已新开原图', false);
+      } finally {
+        if (!closed) dlBtn.disabled = false;
+      }
+    },
+  }, '下载') as HTMLButtonElement;
   const raw = h('a', { class: 'lb-btn lb-raw', target: '_blank', rel: 'noopener' }, '原图');
   const thumbs = pics.length > 1 ? h('div', { class: 'lb-thumbs' }, ...pics.map((p, k) => h('button', { type: 'button', class: 'lb-th', 'aria-label': `第 ${k + 1} 张`, onclick: (e: Event) => { e.stopPropagation(); go(k); } },
     h('img', { src: imageSource(p, 96), alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })))) : null;
@@ -38,37 +131,42 @@ export function openLightbox(sources: string[], start: number, root: Node): void
   const shut = h('button', { type: 'button', class: 'lb-btn', 'aria-label': '关闭', onclick: () => close() }, '关闭');
   const stage = h('div', { class: 'lb-stage' }, pics.length > 1 ? prev : null, big, pics.length > 1 ? next : null);
   const el = h('div', { class: 'lb', role: 'dialog', tabindex: '-1', 'aria-modal': 'true', 'aria-label': '查看图片' },
-    h('div', { class: 'lb-top' }, count, h('span', { class: 'lb-sp' }), zoomBar, raw, shut),
+    h('div', { class: 'lb-top' }, count, h('span', { class: 'lb-sp' }), zoomBar, rotBar, copyBtn, dlBtn, raw, shut),
     stage,
     thumbs);
 
   let zoom: ZoomState = { scale: 1, x: 0, y: 0 };
+  let rotateDeg = 0;
   let animTimer = 0;
+  const quarterTurn = () => Math.abs(rotateDeg) % 180 === 90;
   const bounds = (): ZoomBounds => ({ baseW: big.offsetWidth, baseH: big.offsetHeight, stageW: stage.clientWidth, stageH: stage.clientHeight });
   const stageCenter = () => { const r = stage.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
 
   function renderZoom(animate = false): void {
     const b = bounds();
-    const clampedPos = clampPan(zoom.x, zoom.y, zoom.scale, b);
+    const qt = quarterTurn();
+    const clampedPos = clampPan(zoom.x, zoom.y, zoom.scale, b, qt);
     zoom = { scale: zoom.scale, x: clampedPos.x, y: clampedPos.y };
     const pct = Math.round(zoom.scale * 100);
     zoomPct.textContent = `${pct}%`;
     zoomPct.setAttribute('aria-label', `重置缩放，当前 ${pct}%`);
     zoomOut.setAttribute('aria-disabled', String(pct <= Math.round(ZOOM_MIN * 100)));
     zoomIn.setAttribute('aria-disabled', String(pct >= Math.round(ZOOM_MAX * 100)));
-    const { maxX, maxY } = panLimits(zoom.scale, b);
+    const { maxX, maxY } = panLimits(zoom.scale, b, qt);
     const canPan = maxX > 0.5 || maxY > 0.5;
     big.toggleAttribute('data-pan', canPan);
     big.toggleAttribute('data-zoom-max', !canPan && pct >= Math.round(ZOOM_MAX * 100));
-    const isIdentity = Math.abs(zoom.scale - 1) < 0.001 && Math.abs(zoom.x) < 0.1 && Math.abs(zoom.y) < 0.1;
+    const isIdentity = Math.abs(zoom.scale - 1) < 0.001 && Math.abs(zoom.x) < 0.1 && Math.abs(zoom.y) < 0.1 && rotateDeg === 0;
     big.toggleAttribute('data-zoomed', !isIdentity);
+    const rotPart = rotateDeg ? ` rotate(${rotateDeg}deg)` : '';
+    const transform = isIdentity ? '' : `translate3d(${zoom.x.toFixed(2)}px, ${zoom.y.toFixed(2)}px, 0) scale(${zoom.scale})${rotPart}`;
     clearTimeout(animTimer);
     if (animate && !uiReducedMotion()) {
       big.setAttribute('data-anim', '');
-      big.style.transform = isIdentity ? 'translate3d(0px, 0px, 0) scale(1)' : `translate3d(${zoom.x.toFixed(2)}px, ${zoom.y.toFixed(2)}px, 0) scale(${zoom.scale})`;
+      big.style.transform = isIdentity ? 'translate3d(0px, 0px, 0) scale(1)' : transform;
       if (isIdentity) {
         animTimer = window.setTimeout(() => {
-          if (Math.abs(zoom.scale - 1) < 0.001 && Math.abs(zoom.x) < 0.1 && Math.abs(zoom.y) < 0.1) {
+          if (Math.abs(zoom.scale - 1) < 0.001 && Math.abs(zoom.x) < 0.1 && Math.abs(zoom.y) < 0.1 && rotateDeg === 0) {
             big.removeAttribute('data-anim');
             big.style.transform = '';
           }
@@ -76,7 +174,7 @@ export function openLightbox(sources: string[], start: number, root: Node): void
       }
     } else {
       big.removeAttribute('data-anim');
-      big.style.transform = isIdentity ? '' : `translate3d(${zoom.x.toFixed(2)}px, ${zoom.y.toFixed(2)}px, 0) scale(${zoom.scale})`;
+      big.style.transform = transform;
     }
   }
 
@@ -84,7 +182,7 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     const center = stageCenter();
     const px = clientX === undefined ? 0 : clientX - center.x;
     const py = clientY === undefined ? 0 : clientY - center.y;
-    zoom = zoomAtPoint(zoom, nextScale, px, py, bounds());
+    zoom = zoomAtPoint(zoom, nextScale, px, py, bounds(), quarterTurn());
     renderZoom(animate);
   }
 
@@ -92,8 +190,14 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     setZoom(nextZoomStep(zoom.scale, direction), undefined, undefined, true);
   }
 
+  function rotate(delta: 90 | -90): void {
+    rotateDeg = ((rotateDeg + delta) % 360 + 360) % 360;
+    renderZoom(true);
+  }
+
   function resetZoom(animate = false): void {
     zoom = { scale: 1, x: 0, y: 0 };
+    rotateDeg = 0;
     renderZoom(animate);
   }
 
@@ -103,6 +207,9 @@ export function openLightbox(sources: string[], start: number, root: Node): void
   function go(k: number): void {
     i = (k + pics.length) % pics.length;
     resetZoom(false);
+    clearTimeout(copyTimer); clearTimeout(dlTimer);
+    copyBtn.textContent = '复制';
+    dlBtn.textContent = '下载';
     big.src = src(pics[i]);
     raw.setAttribute('href', pics[i]);
     count.textContent = pics.length > 1 ? `${i + 1} / ${pics.length}` : '';
@@ -167,7 +274,7 @@ export function openLightbox(sources: string[], start: number, root: Node): void
       prevPoint.y = e.clientY;
       if (!panning && Math.hypot(e.clientX - downX, e.clientY - downY) > 4) {
         suppressClick = true;
-        const { maxX, maxY } = panLimits(zoom.scale, bounds());
+        const { maxX, maxY } = panLimits(zoom.scale, bounds(), quarterTurn());
         if (maxX > 0.5 || maxY > 0.5) {
           panning = true;
           big.setAttribute('data-panning', '');
@@ -175,7 +282,7 @@ export function openLightbox(sources: string[], start: number, root: Node): void
         }
       }
       if (panning) {
-        const pos = clampPan(zoom.x + dx, zoom.y + dy, zoom.scale, bounds());
+        const pos = clampPan(zoom.x + dx, zoom.y + dy, zoom.scale, bounds(), quarterTurn());
         zoom = { scale: zoom.scale, x: pos.x, y: pos.y };
         renderZoom(false);
       }
@@ -219,6 +326,8 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) { e.preventDefault(); e.stopPropagation(); stepZoom(1); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) { e.preventDefault(); e.stopPropagation(); stepZoom(-1); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '0' || e.code === 'Numpad0')) { e.preventDefault(); e.stopPropagation(); resetZoom(true); }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); e.stopPropagation(); rotate(e.shiftKey ? -90 : 90); }
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'l') { e.preventDefault(); e.stopPropagation(); rotate(-90); }
   };
 
   function close(): void {
@@ -227,6 +336,8 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     cancelAnimationFrame(frame);
     clearTimeout(animTimer);
     clearTimeout(suppressTimer);
+    clearTimeout(copyTimer);
+    clearTimeout(dlTimer);
     removeEventListener('keydown', key, true);
     removeEventListener('pointermove', onPointerMove);
     removeEventListener('pointerup', onPointerEnd);

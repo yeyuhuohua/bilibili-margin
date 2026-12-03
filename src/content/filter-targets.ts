@@ -14,6 +14,8 @@ export const targetOfVideo = (v: Video): FilterTarget => ({
   views: v.views,
   duration: v.duration,
   ad: v.ad,
+  charging: Boolean(v.charging || /充电/.test(v.badge || '')) || undefined,
+  live: v.goto === 'live' || undefined,
   bvid: v.bvid,
   tags: cachedTags(v.bvid),
 });
@@ -34,6 +36,7 @@ export const targetOfHistory = (x: HistItem): FilterTarget => {
     author: x.author,
     mid: x.mid,
     duration: x.duration,
+    live: x.kind === 'live' || undefined,
     bvid,
     tags: cachedTags(bvid),
   };
@@ -50,6 +53,8 @@ export const targetOfDyn = (d: Dyn): FilterTarget => {
     views: parseCountText(v?.play),
     duration: parseDurationText(v?.dur),
     ad: v?.ad,
+    charging: Boolean(d.blocked?.charging || /充电/.test(d.badge || '')) || undefined,
+    live: Boolean(d.live) || undefined,
     bvid: v?.bvid,
     tags: cachedTags(v?.bvid),
   };

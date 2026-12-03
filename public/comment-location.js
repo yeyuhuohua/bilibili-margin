@@ -4,6 +4,7 @@
   let origin = null;
   const boxOf = event => event.composedPath().find(node => node instanceof HTMLElement && node.localName === 'bili-comment-box');
   const active = () => document.documentElement.classList.contains('margin-skin');
+  const locationActive = () => active() && !document.documentElement.classList.contains('margin-hide-comment-location');
   document.addEventListener('paste', event => {
     if (!event.isTrusted || !active() || !event.clipboardData?.files.length) return;
     const path = event.composedPath(), box = boxOf(event);
@@ -109,7 +110,7 @@
     } else if (target.hasAttribute('data-margin-location')) {
       target.removeAttribute('data-margin-location');
     }
-    if (!notify || !active() || !target.isConnected) return;
+    if (!notify || !locationActive() || !target.isConnected) return;
     const sr = target.shadowRoot;
     if (!sr) return;
     const current = sr.querySelector('[data-margin-location-label]')?.textContent || '';
@@ -126,7 +127,7 @@
       const orig = proto.updated;
       const wrapped = function() {
         const result = Reflect.apply(orig, this, arguments);
-        try { if (active()) onUpdate(this); } catch {}
+        try { if (locationActive()) onUpdate(this); } catch {}
         return result;
       };
       wrapped.__marginLocationHook = true;
