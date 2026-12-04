@@ -428,11 +428,23 @@ export async function dynCommentTarget(d: Dyn): Promise<{ type: number; oid: str
   return { type: item.cmtType, oid: item.cmtOid };
 }
 
+export interface ReplySailing {
+  name: string;
+  image: string;
+  jumpUrl?: string;
+  isFan: boolean;
+  fanPrefix?: string;
+  fanNumber?: string;
+  fanColor?: string;
+}
+
 export interface Reply {
   rpid: string; name: string; face: string; mid: BiliId; text: string; emotes?: Record<string, string>; richText?: DynText[]; like: number; liked: boolean; ts: number; rcount: number;
   pics: string[];
   location?: string; level: number; senior: boolean; pendant?: string; nameplate?: { name: string; image: string }; top?: boolean;
   medal?: { name: string; level: number; color: string; endColor: string; borderColor: string; nameColor: string; levelColor: string; firstIcon: string; secondIcon: string };
+  sailing?: ReplySailing;
+  vipColor?: string;
 }
 function medalColor(value: unknown): string {
   if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) {
@@ -446,9 +458,53 @@ function medalColor(value: unknown): string {
   const color = String(value ?? '');
   return /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(color) ? color : '';
 }
+const safeBiliImage = (u: unknown): string => {
+  const url = https(u);
+  return /^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(url) ? url : '';
+};
+function parseReplySailing(m: any): ReplySailing | undefined {
+  const candidates = [
+    m?.user_sailing?.cardbg,
+    m?.user_sailing?.cardbg_with_focus,
+    m?.user_sailing_v2?.card_bg,
+    m?.user_sailing_v2?.card_bg_with_focus,
+  ];
+  const card = candidates.find((c) => c && typeof c === 'object' && safeBiliImage(c.image));
+  if (!card) return undefined;
+  const image = safeBiliImage(card.image);
+  const fan = card.fan && typeof card.fan === 'object' ? card.fan : null;
+  const isFan = fan?.is_fan === 1 || fan?.is_fan === true;
+  let fanPrefix = '';
+  let fanNumber = '';
+  if (isFan) {
+    const rawDesc = cleanText(fan?.num_desc)
+      || (typeof fan?.number === 'number' && Number.isFinite(fan.number) && fan.number > 0
+        ? String(Math.trunc(fan.number)).padStart(6, '0') : '');
+    const rawPrefix = cleanText(fan?.num_prefix);
+    if (rawDesc) {
+      const split = /^([A-Za-z]+\.?)\s*([0-9A-Za-z-]+)$/.exec(rawDesc);
+      if (split) { fanPrefix = split[1]; fanNumber = split[2]; }
+      else { fanPrefix = rawPrefix || 'NO.'; fanNumber = rawDesc; }
+    }
+  }
+  const jumpUrl = https(card.jump_url) || undefined;
+  const fanColor = medalColor(fan?.color) || undefined;
+  return {
+    name: cleanText(card.name) || cleanText(fan?.name),
+    image,
+    ...(jumpUrl ? { jumpUrl } : {}),
+    isFan,
+    ...(fanPrefix ? { fanPrefix } : {}),
+    ...(fanNumber ? { fanNumber } : {}),
+    ...(fanColor ? { fanColor } : {}),
+  };
+}
 export function toReply(r: any): Reply {
   const m = r.member ?? {};
   const mid = decimalId(r.mid ?? m.mid);
+  const rawPendant = m.pendant?.image_enhance || m.pendant?.image || m.pendant?.image_enhance_frame
+    || m.user_sailing?.pendant?.image_enhance || m.user_sailing?.pendant?.image
+    || m.user_sailing_v2?.pendant?.image_enhance || m.user_sailing_v2?.pendant?.image;
   const out: Reply = {
     rpid: decimalId(r.rpid_str) ?? decimalId(r.rpid) ?? '', name: m.uname ?? '', face: https(m.avatar), mid: mid && mid.length > 15 ? mid : Number(mid ?? 0),
     text: r.content?.message ?? '',
@@ -463,7 +519,7 @@ export function toReply(r: any): Reply {
     location: typeof r.reply_control?.location === 'string' ? r.reply_control.location.trim() || undefined : undefined,
     level: Math.max(0, Math.min(6, Math.trunc(Number(m.level_info?.current_level) || 0))),
     senior: !!m.is_senior_member,
-    pendant: safePendant(m.pendant?.image_enhance || m.pendant?.image || m.pendant?.image_enhance_frame) || undefined,
+    pendant: safePendant(rawPendant) || undefined,
   };
   const medal = m.fans_detail;
   if (medal?.medal_name) out.medal = {
@@ -475,6 +531,12 @@ export function toReply(r: any): Reply {
   const plate = m.nameplate;
   const plateImage = https(plate?.image_small || plate?.image);
   if (plateImage) out.nameplate = { name: plate.name ?? '', image: plateImage };
+  const sailing = parseReplySailing(m);
+  if (sailing) out.sailing = sailing;
+  if (Number(m.vip?.vipStatus ?? m.vip?.status) === 1) {
+    const vipColor = medalColor(m.vip?.nickname_color);
+    if (vipColor) out.vipColor = vipColor;
+  }
   return out;
 }
 /** 热门评论按页读取；置顶只在第一页合并，避免挤掉该页最后一条普通评论。 */

@@ -194,6 +194,8 @@ export interface Settings {
   commentSize: 14 | 15 | 16 | 17;
   /** 显示播放页 / 动态原生评论的 IP 属地（默认开启） */
   commentLocation: boolean;
+  /** 显示评论区粉丝装扮卡片、专属编号与大会员昵称色（默认开启） */
+  commentSailing: boolean;
   /** 将轻量设置与过滤规则自动同步到浏览器账号（chrome.storage.sync，默认关闭；不含背景图与足迹） */
   syncSettings: boolean;
   /** 顶栏图标悬停展开文字（v0.50，B 站评论：想要悬停不展开）；关掉后只在点选时展开 */
@@ -289,6 +291,7 @@ export const DEFAULTS: Settings = {
   radius: 100,
   commentSize: 14,
   commentLocation: true,
+  commentSailing: true,
   syncSettings: false,
   headHover: true,
   filters: { keywords: [], ups: [], minViews: 0, minDuration: 0, hideCharging: false, hideLive: false },
@@ -393,6 +396,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     radius: r.radius === 0 || r.radius === 50 || r.radius === 150 ? r.radius : 100,
     commentSize: r.commentSize === 15 || r.commentSize === 16 || r.commentSize === 17 ? r.commentSize : 14,
     commentLocation: r.commentLocation !== false,
+    commentSailing: r.commentSailing !== false,
     syncSettings: r.syncSettings === true,
     headHover: r.headHover !== false,
   };
@@ -472,6 +476,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (r.radius === 0 || r.radius === 50 || r.radius === 100 || r.radius === 150) out.radius = r.radius;
   if (r.commentSize === 14 || r.commentSize === 15 || r.commentSize === 16 || r.commentSize === 17) out.commentSize = r.commentSize;
   if (typeof r.commentLocation === 'boolean') out.commentLocation = r.commentLocation;
+  if (typeof r.commentSailing === 'boolean') out.commentSailing = r.commentSailing;
   if (typeof r.syncSettings === 'boolean') out.syncSettings = r.syncSettings;
   if (typeof r.bodyFont === 'string') out.bodyFont = cleanFont(r.bodyFont);
   if (Array.isArray(r.headHide)) out.headHide = strList(r.headHide);

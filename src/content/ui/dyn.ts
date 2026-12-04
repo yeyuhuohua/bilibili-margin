@@ -33,14 +33,39 @@ function replyText(text: string, emotes: Record<string, string> = {}): (Node | s
   return out;
 }
 
-function replyUser(r: Reply, ownerMid: BiliId = 0): HTMLElement {
+function replySailing(r: Reply): HTMLElement | null {
+  const s = r.sailing;
+  if (!s?.image) return null;
+  const numText = s.isFan && s.fanNumber ? `${s.fanPrefix ?? ''}${s.fanNumber}` : '';
+  const tip = [s.name || '粉丝装扮', numText].filter(Boolean).join(' · ');
+  const imgEl = h('img', {
+    class: 'dy-r-sailing-img', src: s.image, alt: '',
+    loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
+  });
+  const numEl = s.isFan && s.fanNumber
+    ? h('span', { class: 'dy-r-sailing-num', style: s.fanColor ? `--sailing-color:${s.fanColor}` : undefined },
+      s.fanPrefix ? h('i', { class: 'dy-r-sailing-pre' }, s.fanPrefix) : null,
+      h('b', {}, s.fanNumber))
+    : null;
+  const wrap = s.jumpUrl
+    ? h('a', { class: 'dy-r-sailing', href: s.jumpUrl, title: tip, 'aria-label': tip, ...ext }, imgEl, numEl)
+    : h('span', { class: 'dy-r-sailing', title: tip }, imgEl, numEl);
+  imgEl.addEventListener('error', () => wrap.remove(), { once: true });
+  return wrap;
+}
+
+function replyUser(r: Reply, ownerMid: BiliId = 0, showSailing = false): HTMLElement {
   const m = r.medal;
   const medalStyle = m ? [
     m.color && `--medal-bg:${m.color}`, m.endColor && `--medal-end:${m.endColor}`,
     m.borderColor && `--medal-border:${m.borderColor}`, m.nameColor && `--medal-name:${m.nameColor}`, m.levelColor && `--medal-level:${m.levelColor}`,
   ].filter(Boolean).join(';') : '';
   return h('div', { class: 'dy-r-user' },
-    h('a', { class: 'dy-r-name', href: `https://space.bilibili.com/${r.mid}`, ...ext }, r.name),
+    h('a', {
+      class: r.vipColor ? 'dy-r-name has-vip' : 'dy-r-name',
+      style: r.vipColor ? `--dy-r-vip:${r.vipColor}` : undefined,
+      href: `https://space.bilibili.com/${r.mid}`, ...ext,
+    }, r.name),
     ownerMid && String(r.mid) === String(ownerMid) ? h('span', { class: 'dy-r-tag dy-r-up', 'aria-label': '动态作者' }, 'UP') : null,
     r.level ? h('img', { class: 'dy-r-level', src: `https://i0.hdslb.com/bfs/seed/jinkela/short/webui/user-profile/img/level_${r.senior ? 'h' : r.level}.svg`, alt: r.senior ? '硬核会员' : `Lv${r.level}`, title: r.senior ? '硬核会员' : `用户等级 Lv${r.level}`, width: '30', height: '30', loading: 'lazy' }) : null,
     m ? h('span', { class: `dy-r-medal${m.firstIcon || m.secondIcon ? ' has-icon' : ''}`, title: `${m.name} ${m.level} 级粉丝勋章`, style: medalStyle },
@@ -48,7 +73,8 @@ function replyUser(r: Reply, ownerMid: BiliId = 0): HTMLElement {
       m.secondIcon ? h('img', { class: 'dy-r-medal-second', src: m.secondIcon, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null,
       h('span', { class: 'dy-r-medal-text' }, h('span', { class: 'dy-r-medal-name' }, m.name), h('b', { class: 'dy-r-medal-level' }, String(m.level)))) : null,
     r.nameplate ? h('img', { class: 'dy-r-nameplate', src: r.nameplate.image, alt: r.nameplate.name, title: r.nameplate.name, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }) : null,
-    r.top ? h('span', { class: 'dy-r-tag dy-r-top' }, '置顶') : null);
+    r.top ? h('span', { class: 'dy-r-tag dy-r-top' }, '置顶') : null,
+    showSailing ? replySailing(r) : null);
 }
 
 /** 动态卡 → 原始数据；屏蔽词变化时重新判断用 */
@@ -385,7 +411,7 @@ function kindLabel(d: Dyn): string {
   return 'NOTE';
 }
 
-function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply?: () => void): HTMLElement {
+function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply?: () => void, isSub = false): HTMLElement {
   const pictures = r.pics.length ? h('div', { class: `dy-r-pics n${Math.min(r.pics.length, 3)}` },
     ...r.pics.map((src, i) => {
       const link = h('a', { href: src, 'aria-label': `查看评论图片 ${i + 1}`, ...ext },
@@ -420,7 +446,7 @@ function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply
       h('img', { class: 'dy-r-avatar', src: r.face ? `${r.face}@64w_64h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
       r.pendant ? h('img', { class: 'dy-r-pendant', src: r.pendant, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }) : null),
     h('div', { class: 'dy-r-b' },
-      replyUser(r, ownerMid),
+      replyUser(r, ownerMid, !isSub),
       h('p', {}, ...(r.richText ? richText(r.text, r.richText) : replyText(r.text, r.emotes))),
       pictures,
       h('span', { class: 'dy-r-meta' }, [fmtAgo(r.ts), r.location].filter(Boolean).join(' · '), like,
@@ -448,7 +474,7 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
       page++;
       for (const reply of result.list) {
         if (seen.has(reply.rpid)) continue;
-        seen.add(reply.rpid); list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply)), status);
+        seen.add(reply.rpid); list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply), true), status);
       }
       status.textContent = seen.size ? '' : '暂无回复';
       more.textContent = '加载更多回复';
@@ -468,7 +494,7 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     if (!page && r.rcount) void load();
     if (!reply || !seen.has(reply.rpid)) {
       if (reply) seen.add(reply.rpid);
-      list.insertBefore(reply ? replyRow(reply, ownerMid, type, oid, () => choose(reply))
+      list.insertBefore(reply ? replyRow(reply, ownerMid, type, oid, () => choose(reply), true)
         : h('div', { class: 'dy-r mine' }, h('div', { class: 'dy-r-b' }, h('b', {}, `我 回复 @${name}`), h('p', {}, message))), status);
     }
     r.rcount++; toggle.hidden = false; toggle.textContent = '收起回复'; toggle.setAttribute('aria-expanded', 'true'); list.hidden = false;

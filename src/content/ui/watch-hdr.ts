@@ -180,7 +180,7 @@ export class WatchHdrController {
     this.strength = settings.hdrStrength;
     document.addEventListener('keydown', event => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing
-        || event.key.toLowerCase() !== 'h') return;
+        || (event.code !== 'KeyH' && event.key.toLowerCase() !== 'h')) return;
       const target = event.composedPath()[0];
       if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return;
       event.preventDefault();

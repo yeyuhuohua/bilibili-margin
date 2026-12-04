@@ -18,6 +18,7 @@ import { uiReducedMotion as reducedMotion } from '../motion';
 import { toast } from './controls';
 import { createFloatingMenu } from './floating-menu';
 import { createCommandPalette } from './command-palette';
+import { bindShortcutsHelpKey, createShortcutsHelp } from './shortcuts-help';
 import { openBili } from '../navigation';
 import { ThemeWriter } from './theme-writer';
 import { createContextMenu } from './context-menu';
@@ -56,11 +57,13 @@ export class PageShell {
     const later = createLaterDrawer(() => this.app, this.filter);
     const hist = createHistoryDrawer();
     const cm = createContextMenu();
+    const shortcuts = createShortcutsHelp();
     const palette = createCommandPalette([
       { id: 'shell-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => this.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' }) },
       { id: 'shell-fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => fav.open() },
       { id: 'shell-theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.toggleTheme() },
       { id: 'shell-settings', title: '打开设置', cat: '操作', icon: ICONS.gear, run: () => this.panel.sheet.open() },
+      { id: 'shell-shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
       { id: 'shell-home', title: '回首页', cat: '跳转', icon: ICONS.logo, run: () => openBili('https://www.bilibili.com/') },
       { id: 'shell-later', title: '稍后再看', cat: '跳转', icon: ICONS.later, keys: ['watchlater'], run: () => later.open() },
       { id: 'shell-history', title: '观看历史', cat: '跳转', icon: ICONS.history, run: () => openBili('https://www.bilibili.com/history') },
@@ -93,10 +96,13 @@ export class PageShell {
     this.app = h('div', { class: 'app','data-glass':settings.glass },
       this.bg.el, this.head.el, this.main,
       h('footer', { class: 'foot tk-foot' }, exit, h('span', {}, '映间 MARGIN · 非 B 站官方')),
-      this.panel.sheet.el, fav.el, later.el, hist.el, palette.el, quick.el, cm.el,
+      this.panel.sheet.el, fav.el, later.el, hist.el, palette.el, shortcuts.el, quick.el, cm.el,
     );
+    this.app.toggleAttribute('data-hide-comment-sailing', !settings.commentSailing);
+    document.documentElement.classList.toggle('margin-hide-comment-sailing', !settings.commentSailing);
     // 标记抽屉状态；大面板使用实底，可见背景保持动态。
-    mountCardPlayback(this.root, this.app, this.bg);
+    const playback = mountCardPlayback(this.root, this.app, this.bg);
+    bindShortcutsHelpKey(shortcuts, this.app, playback);
     bindCardMenu(this.app, cm, () => this.app, {
       onLater: () => later.open(),
       onBlock: (v) => {
@@ -127,6 +133,8 @@ export class PageShell {
     s = this.themeWriter.sync(s);
     this.app.dataset.glass = s.glass;
     this.app.classList.toggle('margin-ui-still', !s.uiEffects);
+    this.app.toggleAttribute('data-hide-comment-sailing', !s.commentSailing);
+    document.documentElement.classList.toggle('margin-hide-comment-sailing', !s.commentSailing);
     const prev = this.settings;
     this.settings = s;
     this.app.classList.toggle('header-static', this.settings.headerStatic);

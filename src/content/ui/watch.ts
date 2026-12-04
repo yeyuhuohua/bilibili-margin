@@ -38,6 +38,8 @@ import { WatchHdrController } from './watch-hdr';
 import { isCompactWatchViewport } from './watch-compact';
 import { HD_MIN_VIEWPORT_WIDTH, WatchHdController } from './watch-hd';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
+import { openLightbox } from './lightbox';
+import { bindShortcutsHelpKey, createShortcutsHelp } from './shortcuts-help';
 import type { SkinKind } from '../routes';
 
 // IconMCP headphones, normalized from its 16-unit grid to the shared 24-unit wrapper.
@@ -73,6 +75,7 @@ export class WatchSkin {
   private themeWriter = new ThemeWriter();
   private hdr?: WatchHdrController;
   private hd?: WatchHdController;
+  private abLoop: { start: number | null; end: number | null; key: string; video: HTMLVideoElement | null; listener?: () => void } = { start: null, end: null, key: '', video: null };
   private music: Promise<{ open: () => void }> | null = null;
 
   constructor(private settings: Settings, private kind: SkinKind = 'watch') {
@@ -118,13 +121,26 @@ export class WatchSkin {
       { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(buildWatchShareUrl(location.href)).then(() => toast(this.app, '链接已复制'), () => toast(this.app, '复制失败')) },
       { id: 'w-copy-time', title: '复制当前进度链接', cat: '操作', icon: ICONS.history, keys: ['时间', '进度', '空降', '分享'], run: () => { void this.copyCurrentTimeLink(); } },
       { id: 'w-shot', title: '截取当前视频帧', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: 'Shift+S', run: () => { void this.captureVideoFrame(); } },
+      { id: 'w-cover', title: '查看 / 下载视频封面', cat: '操作', icon: ICONS.image, keys: ['封面', '原图', 'cover'], run: () => { this.viewVideoCover(); } },
       { id: 'w-pip', title: '切换画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: 'Alt+P', run: () => { void this.togglePip(); } },
+      { id: 'w-ab-a', title: '设置 A-B 循环起点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '起点'], shortcut: 'Alt+[', run: () => { this.setAbPoint('a'); } },
+      { id: 'w-ab-b', title: '设置 A-B 循环终点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '终点'], shortcut: 'Alt+]', run: () => { this.setAbPoint('b'); } },
+      { id: 'w-ab-clear', title: '清除 A-B 循环', cat: '操作', icon: ICONS.close, keys: ['ab', '循环', '清除'], shortcut: 'Alt+\\', run: () => { this.setAbPoint('clear'); } },
+    ] : kind === 'live' ? [
+      { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
+      { id: 'l-web', title: '直播网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏', '剧场'], run: () => clickSel('.bilibili-live-player-video-controller-web-fullscreen-btn button, [data-title="网页全屏"], .live-player-mounter [title*="网页全屏"]') },
+      { id: 'l-mute', title: '直播静音 / 取消静音', cat: '操作', icon: LISTEN_ICON, keys: ['静音', '声音', 'mute'], run: () => { const v = playerVideo(true); if (v) { v.muted = !v.muted; toast(this.app, v.muted ? '已静音' : '已取消静音'); } } },
+      { id: 'l-pip', title: '切换直播画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: 'Alt+P', run: () => { void this.togglePip(); } },
+      { id: 'l-shot', title: '截取直播画面', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: 'Shift+S', run: () => { void this.captureVideoFrame(); } },
+      { id: 'l-copy', title: '复制直播间链接', cat: '操作', icon: ICONS.link, keys: ['分享', '直播'], run: () => navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast(this.app, '直播间链接已复制'), () => toast(this.app, '复制失败')) },
     ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop }];
+    const shortcuts = createShortcutsHelp();
     const palette = createCommandPalette([
       ...watchCmds,
       { id: 'fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => this.fav.open() },
       { id: 'theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.toggleTheme() },
       { id: 'settings', title: '打开设置', cat: '操作', icon: ICONS.gear, run: () => this.panel.sheet.open() },
+      { id: 'shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
       { id: 'home', title: '回首页', cat: '跳转', icon: ICONS.logo, run: () => { location.href = 'https://www.bilibili.com/'; } },
       { id: 'later', title: '稍后再看', cat: '跳转', icon: ICONS.later, keys: ['watchlater'], run: () => later.open() },
       { id: 'history', title: '观看历史', cat: '跳转', icon: ICONS.history, run: () => open('https://www.bilibili.com/history') },
@@ -162,9 +178,11 @@ export class WatchSkin {
     ]);
     const backTop = kind === 'search' ? h('button', { type: 'button', class: 'page-back-top', hidden: true, 'aria-label': '返回顶部',
       onclick: () => window.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' }) }, icon(ICONS.arrowUp)) : undefined;
-    this.app = h('div', { class: 'app wt', 'data-bg': 'off','data-glass':settings.glass,'data-kind':kind }, this.head.el, quick.el, createScrollRuler(backTop), backTop ?? null, this.panel.sheet.el, this.fav.el, palette.el, later.el, cm.el);
+    this.app = h('div', { class: 'app wt', 'data-bg': 'off','data-glass':settings.glass,'data-kind':kind }, this.head.el, quick.el, createScrollRuler(backTop), backTop ?? null, this.panel.sheet.el, this.fav.el, palette.el, shortcuts.el, later.el, cm.el);
     // 标记抽屉状态；大面板使用实底，可见背景保持动态。
     const playback = mountCardPlayback(root, this.app, this.bg);
+    playback.addEventListener('abort', () => this.clearAbLoop(true), { once: true });
+    bindShortcutsHelpKey(shortcuts, this.app, playback);
     root.append(this.app);
     mountUpdateNotice(this.app);
     if (kind === 'search') {
@@ -207,20 +225,40 @@ export class WatchSkin {
     if (isWatch) {
       this.hd = new WatchHdController(settings);
       this.ensureReplySeek(); startTriple(); podProgress(); startWatchCard();
+    }
+    if (isWatch || kind === 'live') {
       document.addEventListener('keydown', (e) => {
-        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.repeat) return;
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.repeat || e.isComposing) return;
         const t = e.composedPath()[0] as HTMLElement | undefined;
         if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        if (this.app.classList.contains('sheeted') || this.app.querySelector('.cp[data-open="true"], .lb, .sh-layer[data-open="true"]')) return;
         const k = e.key.toLowerCase();
-        if (e.altKey && !e.shiftKey && (e.code === 'KeyD' || k === 'd')) {
-          e.preventDefault();
-          void this.toggleHdLayout();
-        } else if (e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p')) {
+        if (e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p')) {
           e.preventDefault();
           void this.togglePip();
         } else if (e.shiftKey && !e.altKey && (e.code === 'KeyS' || k === 's')) {
           e.preventDefault();
           void this.captureVideoFrame();
+        } else if (isWatch && e.altKey && !e.shiftKey && (e.code === 'KeyD' || k === 'd')) {
+          e.preventDefault();
+          void this.toggleHdLayout();
+        } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'BracketLeft') {
+          e.preventDefault();
+          this.setAbPoint('a');
+        } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'BracketRight') {
+          e.preventDefault();
+          this.setAbPoint('b');
+        } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'Backslash') {
+          e.preventDefault();
+          this.setAbPoint('clear');
+        } else if (isWatch && !e.altKey && !e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) {
+          const v = playerVideo(true);
+          if (!v || !v.paused || !Number.isFinite(v.duration)) return;
+          e.preventDefault();
+          const dir = e.code === 'Period' ? 1 : -1;
+          const next = Math.max(0, Math.min(v.duration, v.currentTime + dir / 30));
+          v.currentTime = next;
+          toast(this.app, `逐帧 ${dir > 0 ? '+1' : '-1'} 帧 · ${next.toFixed(2)}s`);
         }
       }, { signal: playback });
     }
@@ -354,6 +392,81 @@ export class WatchSkin {
     } catch {
       toast(this.app, '切换画中画失败，请确认视频已开始加载');
     }
+  }
+
+  private viewVideoCover(): void {
+    const clean = (raw: string | null | undefined): string => {
+      if (!raw) return '';
+      const trimmed = raw.trim();
+      const full = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed.replace(/^http:/i, 'https:');
+      if (!/^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(full)) return '';
+      return full.replace(/@[^/?#]+$/, '');
+    };
+    let cover = clean(document.querySelector<HTMLMetaElement>('meta[property="og:image"], meta[itemprop="image"]')?.content)
+      || clean(playerVideo(true)?.poster);
+    if (!cover) {
+      for (const s of document.scripts) {
+        const text = s.textContent ?? '';
+        if (!text.includes('__INITIAL_STATE__')) continue;
+        const m = text.match(/"videoData"\s*:\s*\{[^]{0,1200}?"pic"\s*:\s*"([^"]+)"/);
+        if (m) { cover = clean(m[1].replace(/\\u002F/gi, '/')); if (cover) break; }
+      }
+    }
+    if (!cover) { toast(this.app, '未找到当前视频封面'); return; }
+    if (this.host.shadowRoot) openLightbox([cover], 0, this.host.shadowRoot);
+  }
+
+  private clearAbLoop(silent = false): void {
+    if (this.abLoop.video && this.abLoop.listener) {
+      this.abLoop.video.removeEventListener('timeupdate', this.abLoop.listener);
+    }
+    const had = this.abLoop.start !== null || this.abLoop.end !== null;
+    this.abLoop = { start: null, end: null, key: '', video: null };
+    if (!silent && had) toast(this.app, '已清除 A-B 循环');
+  }
+
+  private setAbPoint(mode: 'a' | 'b' | 'clear'): void {
+    if (mode === 'clear') { this.clearAbLoop(false); return; }
+    const v = playerVideo(true);
+    if (!v || !Number.isFinite(v.currentTime)) { toast(this.app, '当前没有正在播放的视频'); return; }
+    const key = `${location.pathname}${location.search}`;
+    if (this.abLoop.key && this.abLoop.key !== key) this.clearAbLoop(true);
+    this.abLoop.key = key;
+    const now = Math.max(0, v.currentTime);
+    if (mode === 'a') {
+      this.abLoop.start = now;
+      if (this.abLoop.end !== null && this.abLoop.end <= now + 0.1) this.abLoop.end = null;
+      toast(this.app, this.abLoop.end !== null
+        ? `A-B 循环：${fmtDuration(Math.floor(now))} → ${fmtDuration(Math.floor(this.abLoop.end))}`
+        : `已设 A 点 ${fmtDuration(Math.floor(now))}（按 Alt+] 设 B 点）`);
+      return;
+    }
+    if (this.abLoop.start === null) {
+      toast(this.app, '请先按 Alt+[ 设置起点 A');
+      return;
+    }
+    if (now <= this.abLoop.start + 0.1) {
+      toast(this.app, '终点 B 需要晚于起点 A');
+      return;
+    }
+    this.abLoop.end = now;
+    if (this.abLoop.video && this.abLoop.listener) {
+      this.abLoop.video.removeEventListener('timeupdate', this.abLoop.listener);
+    }
+    const listener = () => {
+      if (this.abLoop.key !== `${location.pathname}${location.search}`) { this.clearAbLoop(true); return; }
+      if (this.abLoop.start !== null && this.abLoop.end !== null && v.currentTime >= this.abLoop.end) {
+        v.currentTime = this.abLoop.start;
+      }
+    };
+    this.abLoop.video = v;
+    this.abLoop.listener = listener;
+    v.addEventListener('timeupdate', listener);
+    v.currentTime = this.abLoop.start;
+    toast(this.app, `A-B 循环：${fmtDuration(Math.floor(this.abLoop.start))} → ${fmtDuration(Math.floor(now))}`, {
+      label: '清除',
+      run: () => this.clearAbLoop(false),
+    });
   }
 
   private async blockUp(target: { author: string; mid: BiliId }): Promise<void> {

@@ -20,6 +20,31 @@ import type { Video } from '../api/feed';
 import type { FilterRuntime } from '../filter-runtime';
 import { targetOfVideo } from '../filter-targets';
 import type { DetailKind } from '../routes';
+import { openLightbox } from './lightbox';
+import { openVideoModal } from './video-modal';
+
+type DetailFont = 'sm' | 'md' | 'lg';
+const DETAIL_FONT_KEY = 'margin:detail-font';
+const DETAIL_FONTS: Record<DetailFont, { label: string; size: string; lh: string }> = {
+  sm: { label: '小', size: '14px', lh: '24px' },
+  md: { label: '中', size: '16px', lh: '28px' },
+  lg: { label: '大', size: '18px', lh: '32px' },
+};
+
+function readDetailFont(): DetailFont {
+  try {
+    const v = localStorage.getItem(DETAIL_FONT_KEY);
+    if (v === 'sm' || v === 'md' || v === 'lg') return v;
+  } catch { /* ignore */ }
+  return 'md';
+}
+
+function applyDetailFont(size: DetailFont): void {
+  const cfg = DETAIL_FONTS[size];
+  document.documentElement.style.setProperty('--margin-detail-fs', cfg.size);
+  document.documentElement.style.setProperty('--margin-detail-lh', cfg.lh);
+  try { localStorage.setItem(DETAIL_FONT_KEY, size); } catch { /* ignore */ }
+}
 
 interface Author { mid: BiliId; name: string; face: string; sign: string; fans: number; following: boolean; official: string }
 
@@ -68,6 +93,16 @@ aside::-webkit-scrollbar { display: none; }
 .bar { height: 2px; border-radius: 2px; background: var(--m-line); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 100%; transform-origin: left; transform: scaleX(var(--p, 0)); background: var(--m-ink); transition: transform .2s linear; }
 
+/* 阅读工具栏：字号切换 + 复制纯净链接 */
+.read-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fs-seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--m-chip); box-shadow: var(--ring); }
+.fs-btn { min-width: 28px; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; color: var(--m-muted); transition: background-color .15s, color .15s; }
+.fs-btn:hover { color: var(--m-ink); }
+.fs-btn[aria-pressed="true"] { background: var(--m-surface); color: var(--m-ink); font-weight: 600; box-shadow: var(--sh-xs); }
+.copy-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--m-line); background: var(--m-surface); color: var(--m-muted); font-size: 12px; transition: background-color .15s, color .15s; }
+.copy-btn:hover { background: var(--m-chip); color: var(--m-ink); }
+.copy-btn svg { width: 13px; height: 13px; }
+
 /* 目录 */
 .toc { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .toc a { display: block; padding: 6px 0 6px 12px; border-left: 2px solid var(--m-line); font-size: 13px; line-height: 20px; color: var(--m-muted); transition: color .15s, border-color .15s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -77,12 +112,20 @@ aside::-webkit-scrollbar { display: none; }
 
 /* 相关：标题 14 medium + 12 次要信息，悬停变淡 */
 .rel { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.rel li { position: relative; }
 .rel a { display: grid; grid-template-columns: 88px 1fr; gap: 12px; align-items: start; }
 .rel img { width: 88px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--m-chip); box-shadow: 0 0 0 1px var(--m-line); }
 .rel span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .rel b { font-size: 13px; line-height: 20px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; transition: color .15s; }
 .rel a:hover b { color: var(--m-muted); }
 .rel small { font: 11px/16px var(--m-mono); color: var(--m-muted); }
+.rel-play {
+  position: absolute; left: 4px; top: 28px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 999px;
+  background: rgb(16 17 19 / .78); color: #fff; opacity: 0; transition: opacity .15s, transform .15s, background-color .15s;
+}
+.rel li:hover .rel-play, .rel-play:focus-visible { opacity: 1; }
+.rel-play:hover { background: var(--m-accent); transform: scale(1.06); }
+.rel-play svg { width: 12px; height: 12px; }
 
 hr { margin: 0; border: 0; height: 1px; background: var(--m-line); }
 
@@ -169,6 +212,7 @@ export class DetailAside {
     syncMotion();
     onUiMotionChange(syncMotion);
     document.documentElement.append(this.host);
+    applyDetailFont(readDetailFont());
     this.waitMain();
   }
 
@@ -202,7 +246,53 @@ export class DetailAside {
     place();
 
     this.aside.append(this.authorSkeleton(), this.tocSection(), this.relatedSection(), h('hr'), this.actionSection());
+    this.bindImageLightbox(main);
     void this.loadAuthor();
+  }
+
+  /** 正文 / 动态相册图片统一走映间灯箱（支持滚轮缩放、旋转、复制与保存原图） */
+  private bindImageLightbox(main: HTMLElement): void {
+    const scopeSel = `${BODY[this.kind]}, .opus-module-top__album__cover, .bili-album__preview__picture, .dyn-card-opus__pics`;
+    const isContentImage = (img: HTMLImageElement): boolean => {
+      if (!img.closest(scopeSel)) return false;
+      if (img.closest('a[href], .bili-avatar, .opus-module-author, .bili-dyn-card-video, .bili-dyn-card-ugc, .bili-dyn-card-live, .vote-card-container, bili-comments, .comment-wrap')) return false;
+      const cls = `${img.className} ${img.parentElement?.className ?? ''}`;
+      if (/(?:emoji|emote|avatar|face|pendent|icon|badge|ornament|decoration)/i.test(cls)) return false;
+      const w = img.clientWidth || img.naturalWidth;
+      const h2 = img.clientHeight || img.naturalHeight;
+      return w >= 48 && h2 >= 48;
+    };
+    const origSrc = (img: HTMLImageElement): string => {
+      const raw = img.getAttribute('data-src') || img.currentSrc || img.src || '';
+      const full = https(raw);
+      return full ? full.replace(/@[^/?#]+$/, '') : '';
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const img = target?.closest('img') ?? target?.closest('.b-img, .bili-album__preview__picture')?.querySelector('img') ?? null;
+      if (!(img instanceof HTMLImageElement) || !isContentImage(img)) return;
+      const clickedUrl = origSrc(img);
+      if (!clickedUrl) return;
+      const allImgs = [...main.querySelectorAll<HTMLImageElement>('img')].filter(isContentImage);
+      const pics: string[] = [];
+      let index = -1;
+      for (const el of allImgs) {
+        const src = origSrc(el);
+        if (!src) continue;
+        let at = pics.indexOf(src);
+        if (at < 0) { at = pics.length; pics.push(src); }
+        if (el === img) index = at;
+      }
+      if (!pics.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      const shadow = document.querySelector('#margin-watch-top, #margin-root')?.shadowRoot;
+      openLightbox(pics, Math.max(0, index), shadow ?? document.body);
+    };
+    main.addEventListener('click', onClick, true);
+    this.disposers.push(() => main.removeEventListener('click', onClick, true));
   }
 
   // ── 作者卡 ──
@@ -247,7 +337,46 @@ export class DetailAside {
     const bar = h('div', { class: 'bar' }, h('i'));
     const chars = (body?.innerText ?? '').replace(/\s/g, '').length;
     const mins = Math.max(1, Math.round(chars / 400));
-    sec.append(h('h3', {}, '阅读', h('i', {}, `${mins} MIN`), pct), bar);
+    let currentFont = readDetailFont();
+    const fontBtns = (['sm', 'md', 'lg'] as const).map((k) => {
+      const btn = h('button', {
+        class: 'fs-btn',
+        type: 'button',
+        'data-size': k,
+        'aria-pressed': String(k === currentFont),
+        title: `正文字号：${DETAIL_FONTS[k].label}`,
+        onclick: () => {
+          currentFont = k;
+          applyDetailFont(k);
+          fontBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.size === k)));
+        },
+      }, DETAIL_FONTS[k].label) as HTMLButtonElement;
+      return btn;
+    });
+    let copyTimer = 0;
+    const copyLabel = h('span', {}, '复制链接');
+    const copyBtn = h('button', {
+      class: 'copy-btn',
+      type: 'button',
+      title: '复制无追踪参数链接',
+      onclick: () => {
+        const clean = `${location.origin}${location.pathname}`;
+        void navigator.clipboard.writeText(clean).then(() => {
+          copyLabel.textContent = '已复制';
+          clearTimeout(copyTimer);
+          copyTimer = window.setTimeout(() => { copyLabel.textContent = '复制链接'; }, 1600);
+        }, () => {
+          copyLabel.textContent = '复制失败';
+          clearTimeout(copyTimer);
+          copyTimer = window.setTimeout(() => { copyLabel.textContent = '复制链接'; }, 1600);
+        });
+      },
+    }, icon(ICONS.link), copyLabel);
+    const readTools = h('div', { class: 'read-tools' },
+      h('div', { class: 'fs-seg', role: 'group', 'aria-label': '阅读字号' }, ...fontBtns),
+      copyBtn,
+    );
+    sec.append(h('h3', {}, '阅读', h('i', {}, `${mins} MIN`), pct), bar, readTools);
 
     const heads = body ? [...body.querySelectorAll<HTMLElement>('h1, h2, h3, h4')].filter((x) => x.innerText.trim()) : [];
     const links: [HTMLElement, HTMLAnchorElement][] = [];
@@ -297,9 +426,23 @@ export class DetailAside {
     if (!list.length) { this.relEl.hidden = true; return; }
     const ul = h('ul', { class: 'rel' });
     for (const v of list) {
-      ul.append(h('li', {}, h('a', { href: `https://www.bilibili.com/video/${v.bvid}`, target: '_blank', rel: 'noopener' },
-        h('img', { src: v.cover + '@176w_112h_1c.webp', alt: '', loading: 'lazy' }),
-        h('span', {}, h('b', {}, v.title), h('small', {}, `${fmtCount(v.views)} 播放`)))));
+      const href = `https://www.bilibili.com/video/${v.bvid}`;
+      const playBtn = h('button', {
+        class: 'rel-play',
+        type: 'button',
+        title: '在此播放',
+        'aria-label': `在此播放 ${v.title}`,
+        onclick: (e: Event) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!openVideoModal({ bvid: v.bvid, title: v.title }, playBtn)) open(href, '_blank', 'noopener');
+        },
+      }, icon(ICONS.play));
+      ul.append(h('li', {},
+        h('a', { href, target: '_blank', rel: 'noopener' },
+          h('img', { src: v.cover + '@176w_112h_1c.webp', alt: '', loading: 'lazy' }),
+          h('span', {}, h('b', {}, v.title), h('small', {}, `${fmtCount(v.views)} 播放`))),
+        playBtn));
     }
     this.relEl.replaceChildren(h('h3', {}, 'UP 主最近', h('i', {}, 'Related')), ul);
     this.relEl.hidden = false;

@@ -128,19 +128,20 @@ describe('新增设置、预设与跨设备差量同步', () => {
     };
   });
 
-  it('commentLocation 默认开启、syncSettings / rememberSpeed / hideCharging / hideLive 默认关闭且严格校验', async () => {
+  it('commentLocation / commentSailing 默认开启、syncSettings / rememberSpeed / hideCharging / hideLive 默认关闭且严格校验', async () => {
     expect(DEFAULTS.commentLocation).toBe(true);
+    expect(DEFAULTS.commentSailing).toBe(true);
     expect(DEFAULTS.syncSettings).toBe(false);
     expect(DEFAULTS.rememberSpeed).toBe(false);
     expect(DEFAULTS.filters.hideCharging).toBe(false);
     expect(DEFAULTS.filters.hideLive).toBe(false);
 
-    expect(sanitizeSettings({ commentLocation: 'false', syncSettings: 'true', rememberSpeed: 'true', filters: { hideCharging: 1, hideLive: 'yes' } }))
-      .toMatchObject({ commentLocation: true, syncSettings: false, rememberSpeed: false, filters: { hideCharging: false, hideLive: false } });
+    expect(sanitizeSettings({ commentLocation: 'false', commentSailing: 'false', syncSettings: 'true', rememberSpeed: 'true', filters: { hideCharging: 1, hideLive: 'yes' } }))
+      .toMatchObject({ commentLocation: true, commentSailing: true, syncSettings: false, rememberSpeed: false, filters: { hideCharging: false, hideLive: false } });
 
-    await saveSettings({ commentLocation: false, syncSettings: true, rememberSpeed: true, filters: { hideCharging: true, hideLive: true } });
+    await saveSettings({ commentLocation: false, commentSailing: false, syncSettings: true, rememberSpeed: true, filters: { hideCharging: true, hideLive: true } });
     expect(await loadSettings()).toMatchObject({
-      commentLocation: false, syncSettings: true, rememberSpeed: true, filters: { hideCharging: true, hideLive: true },
+      commentLocation: false, commentSailing: false, syncSettings: true, rememberSpeed: true, filters: { hideCharging: true, hideLive: true },
     });
   });
 

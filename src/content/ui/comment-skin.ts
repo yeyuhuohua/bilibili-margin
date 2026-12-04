@@ -22,6 +22,20 @@ const SKINS: Record<string, string> = {
     :host([data-margin-comment-detail]):host-context(html.margin-skin) #wrap,
     :host([data-margin-comment-detail]):host-context(html.margin-skin) #content { background: var(--m-surface) !important; color: var(--m-ink) !important; }
   `,
+  'bili-comment-renderer': `
+    :host-context(html.margin-hide-comment-sailing) #ornament,
+    :host-context(html.margin-hide-comment-sailing) bili-comment-user-sailing-card,
+    :host-context(html.margin-hide-comment-sailing) [data-margin-sailing-card],
+    :host-context(html:not(.margin-skin)) [data-margin-sailing-card] { display: none !important; }
+    :host-context(html.margin-watch-hd-active) #ornament { max-width: 118px; overflow: hidden; }
+    [data-margin-sailing-card] { position: absolute; top: 0; right: 0; z-index: 1; display: inline-flex; align-items: center; height: 36px; max-width: 148px; text-decoration: none; user-select: none; overflow: hidden; border-radius: 6px; }
+    [data-margin-sailing-card] img { display: block; height: 100%; width: auto; max-width: 148px; object-fit: contain; pointer-events: none; }
+    [data-margin-sailing-num] { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--margin-sailing-color, var(--m-ink, #17181a)); font: 600 9px/1.12 var(--m-mono, monospace); letter-spacing: .02em; font-variant-numeric: tabular-nums; text-align: center; pointer-events: none; }
+    [data-margin-sailing-pre] { font-style: normal; font-size: 7.5px; opacity: .9; }
+    [data-margin-sailing-num] b { font-weight: 700; }
+    :host-context(html.margin-watch-hd-active) [data-margin-sailing-card] { height: 30px; max-width: 118px; }
+    :host-context(html.margin-watch-hd-active) [data-margin-sailing-num] { right: 7px; font-size: 8px; }
+  `,
   'bili-comment-action-buttons-renderer': `
     #pubdate { width: auto !important; display: inline-flex; flex-wrap: wrap; gap: 8px; }
     [data-margin-location-label] { color: var(--m-faint, #888); white-space: nowrap; font: inherit; }
@@ -95,6 +109,74 @@ function syncLocation(el: Element, sr: ShadowRoot, pull: boolean): void {
   if (label.textContent !== text) label.textContent = text;
 }
 
+function hasNativeSailing(sr: ShadowRoot): boolean {
+  if (sr.querySelector('bili-comment-user-sailing-card')) return true;
+  const img = sr.querySelector<HTMLImageElement>('#ornament img:not([data-margin-sailing-img])');
+  return !!img && !!img.getAttribute('src');
+}
+
+function syncSailing(el: Element, sr: ShadowRoot, pull: boolean): void {
+  if (pull) el.dispatchEvent(new Event('margin:read-comment-sailing', { bubbles: true, composed: true }));
+  const existing = sr.querySelector<HTMLElement>('[data-margin-sailing-card]');
+  if (hasNativeSailing(sr)) { existing?.remove(); return; }
+  const raw = el.getAttribute('data-margin-sailing') || '';
+  if (!raw) { existing?.remove(); return; }
+  if (existing && existing.getAttribute('data-margin-sailing-key') === raw) return;
+  let parsed: { name?: string; image?: string; jumpUrl?: string; isFan?: boolean; fanPrefix?: string; fanNumber?: string; fanColor?: string } | null = null;
+  try { parsed = JSON.parse(raw); } catch { parsed = null; }
+  const image = typeof parsed?.image === 'string' && /^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(parsed.image) ? parsed.image : '';
+  if (!image) { existing?.remove(); return; }
+  const host = sr.querySelector<HTMLElement>('#ornament')
+    ?? sr.querySelector<HTMLElement>('#body')
+    ?? sr.querySelector<HTMLElement>('#main')
+    ?? sr.querySelector<HTMLElement>('#header');
+  if (!host) { existing?.remove(); return; }
+  existing?.remove();
+  if (host.id !== 'ornament' && getComputedStyle(host).position === 'static') host.style.position = 'relative';
+  const jumpUrl = typeof parsed?.jumpUrl === 'string' && /^https:\/\//i.test(parsed.jumpUrl) ? parsed.jumpUrl : '';
+  const name = typeof parsed?.name === 'string' ? parsed.name.trim() : '';
+  const isFan = parsed?.isFan === true;
+  const fanPrefix = isFan && typeof parsed?.fanPrefix === 'string' ? parsed.fanPrefix.trim() : '';
+  const fanNumber = isFan && typeof parsed?.fanNumber === 'string' ? parsed.fanNumber.trim() : '';
+  const fanColor = typeof parsed?.fanColor === 'string' && /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(parsed.fanColor) ? parsed.fanColor : '';
+  const tip = [name || '粉丝装扮', fanNumber ? `${fanPrefix}${fanNumber}` : ''].filter(Boolean).join(' · ');
+  const card = document.createElement(jumpUrl ? 'a' : 'span');
+  card.setAttribute('data-margin-sailing-card', '');
+  card.setAttribute('data-margin-sailing-key', raw);
+  card.title = tip;
+  if (card instanceof HTMLAnchorElement && jumpUrl) {
+    card.href = jumpUrl;
+    card.target = '_blank';
+    card.rel = 'noopener';
+    card.setAttribute('aria-label', tip);
+  }
+  const img = document.createElement('img');
+  img.setAttribute('data-margin-sailing-img', '');
+  img.src = image;
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  img.addEventListener('error', () => card.remove(), { once: true });
+  card.append(img);
+  if (isFan && fanNumber) {
+    const num = document.createElement('span');
+    num.setAttribute('data-margin-sailing-num', '');
+    if (fanColor) num.style.setProperty('--margin-sailing-color', fanColor);
+    if (fanPrefix) {
+      const pre = document.createElement('i');
+      pre.setAttribute('data-margin-sailing-pre', '');
+      pre.textContent = fanPrefix;
+      num.append(pre);
+    }
+    const digits = document.createElement('b');
+    digits.textContent = fanNumber;
+    num.append(digits);
+    card.append(num);
+  }
+  host.append(card);
+}
+
 function hookLocationSync(): void {
   if (locationSyncHooked) return;
   locationSyncHooked = true;
@@ -105,6 +187,14 @@ function hookLocationSync(): void {
     if (!sr) return;
     if (!done.has(sr)) skinElement(target, 4, false);
     else syncLocation(target, sr, false);
+  }, true);
+  document.addEventListener('margin:comment-sailing-sync', (event) => {
+    const target = event.composedPath()[0];
+    if (!(target instanceof Element) || target.localName !== 'bili-comment-renderer') return;
+    const sr = target.shadowRoot;
+    if (!sr) return;
+    if (!done.has(sr)) skinElement(target, 3, false);
+    else syncSailing(target, sr, false);
   }, true);
 }
 
@@ -151,6 +241,7 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
   const tag = el.tagName.toLowerCase();
   if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
   if (tag === 'bili-comment-action-buttons-renderer') syncLocation(el, sr, pullLocation);
+  if (tag === 'bili-comment-renderer') syncSailing(el, sr, pullLocation);
   if (tag === 'bili-comment-replies-renderer') watchReplies(sr);
   if (!done.has(sr)) {
     let s = sheets.get(tag);
@@ -169,6 +260,7 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
     new MutationObserver((records) => {
       if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
       let resyncLocation = false;
+      let resyncSailing = false;
       for (const record of records) {
         if (tag === 'bili-comment-action-buttons-renderer' && !resyncLocation) {
           for (const node of record.addedNodes) {
@@ -178,11 +270,20 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
             if (!(node instanceof Element && node.hasAttribute('data-margin-location-label'))) { resyncLocation = true; break; }
           }
         }
+        if (tag === 'bili-comment-renderer' && !resyncSailing) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element && node.hasAttribute('data-margin-sailing-card'))) { resyncSailing = true; break; }
+          }
+          if (!resyncSailing) for (const node of record.removedNodes) {
+            if (!(node instanceof Element && node.hasAttribute('data-margin-sailing-card'))) { resyncSailing = true; break; }
+          }
+        }
         for (const node of record.addedNodes) {
-          if (node instanceof Element && node.isConnected) skin(node, depth + 1);
+          if (node instanceof Element && node.isConnected && !node.hasAttribute('data-margin-sailing-card')) skin(node, depth + 1);
         }
       }
       if (resyncLocation && el.isConnected) syncLocation(el, sr, true);
+      if (resyncSailing && el.isConnected) syncSailing(el, sr, true);
     }).observe(sr, { childList: true, subtree: true });
   }
   // 评论项也是 Web Component，继续遍历所有 open shadow root，直到找到 tag 所在层级。
@@ -201,20 +302,30 @@ export function skinComments(more: Record<string, string> = {}): void {
   hookLocationSync();
   extra = more;
   let locationOn = true;
+  let sailingOn = true;
   const applyLocationFlag = (enabled: boolean) => {
     locationOn = enabled;
     document.documentElement.classList.toggle('margin-hide-comment-location', !enabled);
   };
+  const applySailingFlag = (enabled: boolean) => {
+    sailingOn = enabled;
+    document.documentElement.classList.toggle('margin-hide-comment-sailing', !enabled);
+  };
   loadSettings().then((st) => {
     treeOn = st.replyTree;
-    applyLocationFlag(st.commentLocation);
+    applyLocationFlag(st.commentLocation !== false);
+    applySailingFlag(st.commentSailing !== false);
     run();
   }).catch(() => {});
   onSettingsChange((st) => {
     if (st.replyTree !== treeOn) { treeOn = st.replyTree; retreeAll(); }
-    if (st.commentLocation !== locationOn) {
+    if (typeof st.commentLocation === 'boolean' && st.commentLocation !== locationOn) {
       applyLocationFlag(st.commentLocation);
       if (st.commentLocation) run();
+    }
+    if (typeof st.commentSailing === 'boolean' && st.commentSailing !== sailingOn) {
+      applySailingFlag(st.commentSailing);
+      if (st.commentSailing) run();
     }
   });
   const containers = new WeakSet<Element>();

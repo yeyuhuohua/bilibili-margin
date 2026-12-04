@@ -109,7 +109,7 @@ export async function spaceInfo(mid: BiliId, onBasic?: (info: SpaceInfo) => void
     likes: up?.likes ?? 0, views: up?.archive?.view ?? 0, videoCount: nav?.video ?? 0 };
 }
 
-export type VideoOrder = 'pubdate' | 'click';
+export type VideoOrder = 'pubdate' | 'click' | 'stow';
 
 export interface SpaceCollection {
   id: BiliId; kind: 'season' | 'series'; name: string; cover: string; total: number;
@@ -217,7 +217,7 @@ export function createSpaceSearch(mid: BiliId, keyword: string, order: VideoOrde
       if (fresh.length && item.seen.size < total) { item.page++; pending.push(item); }
     }
     return {
-      list: [...videos.values()].sort((a, b) => order === 'click' ? b.views - a.views : b.pubdate - a.pubdate),
+      list: order === 'stow' ? [...videos.values()] : [...videos.values()].sort((a, b) => order === 'click' ? b.views - a.views : b.pubdate - a.pubdate),
       collections: [...collections.values()].filter(collection => normQuery(collection.name).includes(query)),
       done: uploadsDone && indexDone && pending.length === 0,
       warning,

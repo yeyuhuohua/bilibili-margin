@@ -65,4 +65,70 @@ describe('动态评论用户资料', () => {
     expect(toReply({ member: { fans_detail: { medal_name: '粉丝', medal_color: '#52BF25' } } }).medal?.color).toBe('#52BF25');
     expect(toReply({ member: { fans_detail: { medal_name: '粉丝', medal_color: 'red; display:none' } } }).medal?.color).toBe('');
   });
+
+  it('解析评论区粉丝装扮卡片、专属编号、v2 结构与大会员昵称色', () => {
+    const classic = toReply({
+      rpid: 101, mid: 10,
+      member: {
+        uname: '装扮用户',
+        vip: { vipStatus: 1, nickname_color: '#FB7299' },
+        user_sailing: {
+          pendant: { image: '//i0.hdslb.com/bfs/garb/pendant.png' },
+          cardbg: {
+            id: 1, name: '星海漫游', image: '//i0.hdslb.com/bfs/garb/item/card.png',
+            jump_url: '//www.bilibili.com/h5/mall/equity-link/collect-home?item_id=1',
+            fan: { is_fan: 1, number: 66, num_prefix: 'NO.', num_desc: '000066', color: '#4f8cff', name: '星海' },
+          },
+        },
+      },
+      content: { message: '好看' },
+    });
+    expect(classic.pendant).toBe('https://i0.hdslb.com/bfs/garb/pendant.png');
+    expect(classic.vipColor).toBe('#FB7299');
+    expect(classic.sailing).toEqual({
+      name: '星海漫游',
+      image: 'https://i0.hdslb.com/bfs/garb/item/card.png',
+      jumpUrl: 'https://www.bilibili.com/h5/mall/equity-link/collect-home?item_id=1',
+      isFan: true,
+      fanPrefix: 'NO.',
+      fanNumber: '000066',
+      fanColor: '#4f8cff',
+    });
+
+    const v2 = toReply({
+      rpid: 102, mid: 11,
+      member: {
+        uname: '收藏集用户',
+        user_sailing_v2: {
+          card_bg: {
+            name: '典藏集', image: 'http://i0.hdslb.com/bfs/garb/open/v2.png',
+            fan: { is_fan: true, num_desc: 'No.008059', color: 0xff6699 },
+          },
+        },
+      },
+      content: { message: '支持' },
+    });
+    expect(v2.sailing).toEqual({
+      name: '典藏集',
+      image: 'https://i0.hdslb.com/bfs/garb/open/v2.png',
+      isFan: true,
+      fanPrefix: 'No.',
+      fanNumber: '008059',
+      fanColor: '#ff6699',
+    });
+
+    const unsafe = toReply({
+      rpid: 103, mid: 12,
+      member: {
+        uname: '异常数据',
+        vip: { vipStatus: 0, nickname_color: '#FB7299' },
+        user_sailing: {
+          cardbg: { image: 'https://evil.example.com/x.png', jump_url: 'javascript:alert(1)', fan: { is_fan: 1, color: 'red;x:1' } },
+        },
+      },
+      content: { message: '测试' },
+    });
+    expect(unsafe.sailing).toBeUndefined();
+    expect(unsafe.vipColor).toBeUndefined();
+  });
 });

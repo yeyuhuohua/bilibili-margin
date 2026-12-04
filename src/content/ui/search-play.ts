@@ -5,6 +5,7 @@ import type { ContextMenu } from './context-menu';
 import { h, icon, ICONS } from '../dom';
 import { openVideoModal } from './video-modal';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
+import { uiReducedMotion } from '../motion';
 
 const CARDS = '.bili-video-card, #margin-search-exact-results > li';
 const BUTTON = 'margin-search-play';
@@ -68,6 +69,24 @@ export function mountSearchPlayButtons(menu: ContextMenu, signal: AbortSignal, a
       ? buildVideoMenuEntries(current, opener, actions)
       : [{ label: PLAY_HERE, icon: ICONS.play, run: () => { openVideoModal(current, opener); } }];
     menu.show(event.clientX, event.clientY, entries, opener);
+  }, { signal });
+  window.addEventListener('keydown', (event) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const target = event.composedPath()[0];
+    if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
+    const shadow = document.getElementById('margin-watch-top')?.shadowRoot;
+    if (shadow?.querySelector('.app.sheeted, .sheet-layer[data-open="true"], .vm-layer[data-state="open"], .cp[data-open="true"], .sh-layer[data-open="true"], .lb')) return;
+    const sides = [...document.querySelectorAll<HTMLButtonElement>('.vui_pagenation--btns > .vui_pagenation--btn-side')]
+      .filter(el => el.offsetParent !== null);
+    if (!sides.length) return;
+    const next = event.key === 'ArrowRight';
+    const want = next ? '下一页' : '上一页';
+    const btn = sides.find(el => (el.textContent || '').includes(want)) ?? (next ? sides.at(-1) : sides[0]);
+    if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('vui_button--disabled')) return;
+    event.preventDefault();
+    btn.click();
+    window.scrollTo({ top: 0, behavior: uiReducedMotion() ? 'instant' : 'smooth' });
   }, { signal });
   signal.addEventListener('abort', () => {
     observer.disconnect();

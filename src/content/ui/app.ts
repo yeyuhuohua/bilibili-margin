@@ -26,6 +26,7 @@ import { createSettingsPanel, type SettingsPanel } from './settings-panel';
 import type { Sheet } from './sheet';
 import { attachGlass, filtersIn } from './liquid-glass';
 import { createCommandPalette } from './command-palette';
+import { bindShortcutsHelpKey, createShortcutsHelp } from './shortcuts-help';
 import { createContextMenu } from './context-menu';
 import { bindCardMenu } from './card-menu';
 import { mountCardPlayback } from './card-play';
@@ -279,6 +280,7 @@ export class MarginApp {
     this.syncDash();
     // v0.20：足迹卡片改用 21st Glass Calendar 的 CSS 玻璃，不再走 GL 折射透镜
     const later = createLaterDrawer(() => this.app, this.filter);
+    const shortcuts = createShortcutsHelp();
     const palette = createCommandPalette([
       { id: 'refresh', title: '换一批推荐', cat: '操作', icon: ICONS.refresh, keys: ['刷新', 'refresh'], run: () => this.reload(true) },
       { id: 'rcmd', title: '看推荐', cat: '跳转', icon: ICONS.moments, keys: ['首页'], run: () => (this.app.querySelector('.tab[data-tab=rcmd]') as HTMLElement)?.click() },
@@ -289,6 +291,7 @@ export class MarginApp {
       { id: 'foot', title: '看足迹', desc: '一年的 B 站热力图', cat: '跳转', icon: ICONS.heat, keys: ['热力图', '足迹'], run: () => this.showFoot() },
       { id: 'theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间', 'dark', 'light'], run: () => this.toggleTheme() },
       { id: 'settings', title: '打开设置', cat: '操作', icon: ICONS.gear, keys: ['背景', '过滤', '屏蔽'], run: () => this.panel.sheet.open() },
+      { id: 'shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
       { id: 'top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => this.app.scrollTo({ top: 0, behavior: 'smooth' }) },
       { id: 'later', title: '稍后再看', cat: '跳转', icon: ICONS.later, keys: ['watchlater'], run: () => later.open() },
       { id: 'moments', title: '动态', cat: '跳转', icon: ICONS.moments, run: () => openBili('https://t.bilibili.com/') },
@@ -379,6 +382,7 @@ export class MarginApp {
       this.panel.sheet.el,
       this.fav.el,
       palette.el,
+      shortcuts.el,
       later.el,
       cm.el,
       quick.el,
@@ -392,11 +396,12 @@ export class MarginApp {
       } else this.fillIfShort();
     };
     const playback = mountCardPlayback(this.root, this.app, this.bg, resumeFeed);
+    bindShortcutsHelpKey(shortcuts, this.app, playback);
     window.addEventListener('keydown', (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing) return;
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       if (!this.batchOn() || this.batchBar.hidden) return;
-      if (this.app.classList.contains('sheeted') || this.app.querySelector('.sheet-layer[data-open="true"], .vm-layer[data-state="open"], .cp[data-open="true"], .lb')) return;
+      if (this.app.classList.contains('sheeted') || this.app.querySelector('.sheet-layer[data-open="true"], .vm-layer[data-state="open"], .cp[data-open="true"], .sh-layer[data-open="true"], .lb')) return;
       const target = e.composedPath()[0];
       if (target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)) return;
       const btn = e.key === 'ArrowLeft' ? this.batchPrev : this.batchNext;

@@ -292,6 +292,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const rememberSpeedT = toggle(s0.rememberSpeed, '跨视频记住倍速', (v) => save({ rememberSpeed: v }));
   const treeT = toggle(s0.replyTree, '楼中楼对话树', (v) => save({ replyTree: v }));
   const commentLocT = toggle(s0.commentLocation, '显示评论 IP 属地', (v) => save({ commentLocation: v }));
+  const commentSailingT = toggle(s0.commentSailing, '显示评论区粉丝装扮', (v) => save({ commentSailing: v }));
   const msgT = toggle(s0.msgRemind, '消息提醒', (v) => save({ msgRemind: v }));
   const tabRefreshT = toggle(s0.tabRefresh, '点击分类标签刷新列表', (v) => save({ tabRefresh: v }));
   // 推荐批次导航（v0.53）：占据分类栏原来的「换一批」位置；关闭后恢复原来的单级「上一批」
@@ -932,6 +933,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('跨视频记住倍速', '切换分 P 或打开新视频时自动恢复上次通过 X / C 调整的倍速', rememberSpeedT),
     row('楼中楼对话树', '展开的楼中楼按「谁回复谁」缩进排列，用细线连起来，最多缩进三层', treeT),
     row('显示评论 IP 属地', '在播放页与原生评论区的时间旁显示公开 IP 属地，默认开启', commentLocT),
+    row('显示评论区粉丝装扮', '在播放页、动态流与个人空间的评论区显示粉丝装扮卡片、专属编号与大会员昵称色', commentSailingT),
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
     row('弹幕跳转建议', '默认关闭；普通 BV 视频中至少 3 个不同发送者给出相同空降时间时提示，点击跳转，可撤销。仅从 B 站读取当前分 P 的弹幕。', jumpT),
     drawer('视频 CDN 节点', s => CDNS.find(([x]) => x === s.cdn)?.[1] ?? 'B 站默认',
@@ -1019,7 +1021,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
     [hdrStrengthS, 'hdrStrength'], [cfsS, 'commentSize'], [wideT, 'wide'], [autoExtT, 'autoplayExt'], [autoW, 'autoWeb'],
-    [webS, 'webScroll'], [spdK, 'speedKeys'], [rememberSpeedT, 'rememberSpeed'], [treeT, 'replyTree'], [commentLocT, 'commentLocation'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
+    [webS, 'webScroll'], [spdK, 'speedKeys'], [rememberSpeedT, 'rememberSpeed'], [treeT, 'replyTree'], [commentLocT, 'commentLocation'], [commentSailingT, 'commentSailing'], [airT, 'danmakuAirborne'], [jumpT, 'danmakuJump'], [cdnList, 'cdn'],
     [kw, { filters: 'keywords' }], [ups, { filters: 'ups' }], [views, { filters: 'minViews' }], [dur, { filters: 'minDuration' }],
     [hideChargingT, { filters: 'hideCharging' }], [hideLiveT, { filters: 'hideLive' }],
     [adsT, 'hideAds'], [sponsorT, 'sponsorSkip'], [externalT, 'privacyExternal'], [updateInterval, 'updateInterval'],
@@ -1118,6 +1120,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       rememberSpeedT.setAttribute('aria-checked', String(s.rememberSpeed));
       treeT.setAttribute('aria-checked', String(s.replyTree));
       commentLocT.setAttribute('aria-checked', String(s.commentLocation));
+      commentSailingT.setAttribute('aria-checked', String(s.commentSailing));
       msgT.setAttribute('aria-checked', String(s.msgRemind));
       adsT.setAttribute('aria-checked', String(s.hideAds));
       cols.set(String(s.cols));

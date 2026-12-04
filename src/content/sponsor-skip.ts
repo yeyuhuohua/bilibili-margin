@@ -14,8 +14,37 @@ export function setSponsorSkip(enabled: boolean): void {
   let segments: SponsorSegment[] = [];
   const ignored = new Set<string>();
   let notice: HTMLElement | null = null, timer = 0;
+  let bar: HTMLElement | null = null, barSig = '';
   let request: AbortController | null = null;
   const clearNotice = () => { clearTimeout(timer); notice?.remove(); notice = null; };
+  const clearBar = () => { bar?.remove(); bar = null; barSig = ''; };
+  const paintBar = () => {
+    const v = video;
+    const dur = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const ranges = dur ? sponsorRanges(segments, cid, dur) : [];
+    const track = v?.closest('.bpx-player-container, #bilibili-player, .bilibili-player')?.querySelector<HTMLElement>('.bpx-player-progress-schedule')
+      ?? document.querySelector<HTMLElement>('.bpx-player-progress-schedule');
+    if (!track || !ranges.length) { clearBar(); return; }
+    const sig = `${Math.round(dur)}|${ranges.map(r => `${r.start.toFixed(2)}-${r.end.toFixed(2)}`).join(',')}`;
+    if (bar && bar.parentElement === track && barSig === sig) return;
+    clearBar();
+    const wrap = document.createElement('div');
+    wrap.id = 'margin-sponsor-bar';
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden;border-radius:inherit';
+    for (const r of ranges) {
+      const left = Math.max(0, Math.min(100, (r.start / dur) * 100));
+      const width = Math.max(0.4, Math.min(100 - left, ((r.end - r.start) / dur) * 100));
+      const mark = document.createElement('span');
+      mark.dataset.range = `${r.start}:${r.end}`;
+      mark.style.cssText = `position:absolute;top:0;bottom:0;left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;background:#2ecc71;opacity:.85;border-radius:2px`;
+      wrap.append(mark);
+    }
+    track.append(wrap);
+    bar = wrap;
+    barSig = sig;
+  };
+  const onMeta = () => { paintBar(); tick(); };
   const tick = () => {
     const v = video;
     if (!v || v.paused || v.ended || v.seeking || currentVideo()?.key !== key) return;
@@ -50,13 +79,18 @@ export function setSponsorSkip(enabled: boolean): void {
     const current = currentVideo();
     const next = current ? document.querySelector<HTMLVideoElement>('.bpx-player-video-wrap video, .bpx-player-container video') : null;
     if (next !== video) {
-      clearNotice();
-      video?.removeEventListener('timeupdate', tick); video?.removeEventListener('loadedmetadata', tick);
-      video = next; video?.addEventListener('timeupdate', tick); video?.addEventListener('loadedmetadata', tick);
+      clearNotice(); clearBar();
+      video?.removeEventListener('timeupdate', tick);
+      video?.removeEventListener('loadedmetadata', onMeta);
+      video?.removeEventListener('durationchange', paintBar);
+      video = next;
+      video?.addEventListener('timeupdate', tick);
+      video?.addEventListener('loadedmetadata', onMeta);
+      video?.addEventListener('durationchange', paintBar);
     }
-    if ((current?.key ?? '') === key) return;
+    if ((current?.key ?? '') === key) { paintBar(); return; }
     key = current?.key ?? ''; const g = ++gen;
-    segments = []; cid = ''; ignored.clear(); clearNotice(); request?.abort();
+    segments = []; cid = ''; ignored.clear(); clearNotice(); clearBar(); request?.abort();
     if (!current) return;
     request = new AbortController();
     // 当前分 P 的 CID 从 B 站元数据取得，禁止把另一 P 的广告套过来。
@@ -70,13 +104,15 @@ export function setSponsorSkip(enabled: boolean): void {
       const part = meta.data?.pages?.find((p: { page: number }) => p.page === current.part);
       const partId = decimalId(part?.cid);
       if (!partId || partId === '0') return;
-      cid = partId; segments = result.segments; tick();
+      cid = partId; segments = result.segments; paintBar(); tick();
     }).catch(() => { /* 接口失败时保留原生播放，不重试轰炸服务 */ });
   };
   const cancel = every(1000, sync, { hidden: true });
   stop = () => {
-    ++gen; request?.abort(); cancel(); clearNotice();
-    video?.removeEventListener('timeupdate', tick); video?.removeEventListener('loadedmetadata', tick);
+    ++gen; request?.abort(); cancel(); clearNotice(); clearBar();
+    video?.removeEventListener('timeupdate', tick);
+    video?.removeEventListener('loadedmetadata', onMeta);
+    video?.removeEventListener('durationchange', paintBar);
   };
   sync();
 }

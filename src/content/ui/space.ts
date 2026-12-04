@@ -1,8 +1,8 @@
 import { positiveId, type BiliId } from '../../shared/json';
-import type { Settings } from '../../shared/settings';
+import { saveSettings, type Settings } from '../../shared/settings';
 import { invalidateFollowStatus } from '../api/follow-status';
-import { block, follow, followTags, setUserTags, userTags, spaceInfo, spaceLive, spaceRecent, spaceVideos, spaceCollections, spaceCollectionVideos, createSpaceSearch, type SpaceCollection, type SpaceInfo, type SpaceMedal, type VideoKind, type VideoOrder } from '../api/space';
-import { deleteSpaceDynamic, spaceDynamics } from '../api/dyn';
+import { block, follow, followTags, normQuery, setUserTags, userTags, spaceInfo, spaceLive, spaceRecent, spaceVideos, spaceCollections, spaceCollectionVideos, createSpaceSearch, type SpaceCollection, type SpaceInfo, type SpaceMedal, type VideoKind, type VideoOrder } from '../api/space';
+import { deleteSpaceDynamic, spaceDynamics, type Dyn } from '../api/dyn';
 import { videoCard, skeleton } from './card';
 import { dynCard, dynData } from './dyn';
 import { segmented, toast } from './controls';
@@ -112,12 +112,18 @@ export class SpaceApp {
     tabs.append(mk('video', '视频'), mk('collections', '合集和系列'), mk('article', '图文'), mk('audio', '音频'), mk('favorites', '收藏夹'), mk('dynamic', '动态'));
     const input = h('input', { type: 'search', class: 'sp-q-in', placeholder: '搜索 TA 的视频', 'aria-label': '搜索 TA 的视频', autocomplete: 'off' }) as HTMLInputElement;
     let qt = 0;
-    const apply = () => { const v = input.value.trim(); if (v === this.q) return; this.q = v; if (this.tab === 'video' || this.collection || this.folder || (this.tab === 'favorites' && this.isOwnSpace)) this.reload(); };
-    input.addEventListener('input', () => { clearTimeout(qt); qt = window.setTimeout(apply, 400); });
+    const apply = () => {
+      const v = input.value.trim();
+      if (v === this.q) return;
+      this.q = v;
+      if (this.tab === 'dynamic') { this.applyFilters(); return; }
+      if (this.tab === 'video' || this.collection || this.folder || (this.tab === 'favorites' && this.isOwnSpace)) this.reload();
+    };
+    input.addEventListener('input', () => { clearTimeout(qt); qt = window.setTimeout(apply, this.tab === 'dynamic' ? 150 : 400); });
     input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { clearTimeout(qt); apply(); } if (e.key === 'Escape') { input.value = ''; clearTimeout(qt); apply(); } });
     this.searchBox = h('label', { class: 'sp-q' }, icon(ICONS.search), input);
     this.qInput = input;
-    this.sort = segmented<VideoOrder>([['pubdate', '最新发布'], ['click', '最多播放']], this.order, (v) => { this.order = v; this.reload(); });
+    this.sort = segmented<VideoOrder>([['pubdate', '最新发布'], ['click', '最多播放'], ['stow', '最多收藏']], this.order, (v) => { this.order = v; this.reload(); });
     this.sort.classList.add('sp-sort');
     this.collectionSort = segmented<'default' | 'reverse'>([['default', '默认排序'], ['reverse', '倒序排序']], 'default', value => {
       const reverse = value === 'reverse';
@@ -203,16 +209,40 @@ export class SpaceApp {
     return !(this.shell.settings.hideAds && t.ad === true);
   }
 
-  /** 屏蔽设置变化后重新标记已渲染的卡片（空间页只受「隐藏广告」影响） */
+  private matchesDynQuery(d: Dyn): boolean {
+    if (this.tab !== 'dynamic' || !this.q) return true;
+    const needle = normQuery(this.q);
+    if (!needle) return true;
+    const hay = [
+      d.title, d.text, d.video?.title, d.article?.title,
+      d.orig?.title, d.orig?.text, d.orig?.video?.title, d.orig?.article?.title,
+    ].filter(Boolean).join(' ');
+    return normQuery(hay).includes(needle);
+  }
+
+  /** 屏蔽设置变化后重新标记已渲染的卡片（空间页只受「隐藏广告」与动态本地筛选影响） */
   private applyFilters(): void {
     this.list.querySelectorAll<HTMLElement>('.card').forEach((card) => {
       const v = cardData.get(card);
       if (v) card.toggleAttribute('data-margin-filtered', !this.allows(targetOfVideo(v)));
     });
-    this.list.querySelectorAll<HTMLElement>('.dy').forEach((card) => {
+    let visibleDyn = 0;
+    this.list.querySelectorAll<HTMLElement>(':scope > .dy').forEach((card) => {
       const d = dynData.get(card);
-      if (d) card.toggleAttribute('data-margin-filtered', !this.allows(targetOfDyn(d)));
+      if (!d) return;
+      const show = this.allows(targetOfDyn(d)) && this.matchesDynQuery(d);
+      card.toggleAttribute('data-margin-filtered', !show);
+      if (show) visibleDyn++;
     });
+    if (this.tab === 'dynamic') {
+      if (this.q) {
+        this.status.replaceChildren(h('span', {}, visibleDyn ? `已筛选出 ${visibleDyn} 条匹配动态` : `已加载动态中没有包含「${this.q}」的内容`));
+      } else if (this.done && this.list.children.length) {
+        this.status.replaceChildren(h('span', {}, '没有更多了'));
+      } else if (!this.loading) {
+        this.status.replaceChildren();
+      }
+    }
   }
 
   private paintTabs(tabs: HTMLElement): void {
@@ -291,12 +321,28 @@ export class SpaceApp {
     moreBtn.addEventListener('click', () => {
       if (!menu.hidden) { closeMenu(); return; }
       menuTrigger = moreBtn;
+      const uid = String(i.mid);
+      const hidden = this.shell.settings.filters.ups.includes(uid);
+      const hideInMargin = item(hidden ? `取消映间屏蔽 ${i.name}` : `在映间隐藏 ${i.name}`, async () => {
+        closeMenu();
+        const prev = this.shell.settings.filters.ups;
+        const next = hidden ? prev.filter(x => x !== uid) : [...new Set([...prev, uid])];
+        try {
+          await saveSettings({ filters: { ups: next } });
+          toast(this.shell.app, hidden ? `已恢复显示「${i.name}」的视频` : `不再在映间首页 / 推荐显示「${i.name}」`, {
+            label: '撤销',
+            run: () => { void saveSettings({ filters: { ups: prev } }); },
+          });
+        } catch {
+          toast(this.shell.app, '保存屏蔽设置失败，请重试');
+        }
+      });
       const report = item('前往原版空间举报', () => {
         closeMenu();
         moreBtn.focus();
         openBili(`https://space.bilibili.com/${i.mid}?margin=off`);
       });
-      openMenu([report, item(`拉黑 ${i.name}`, async () => {
+      openMenu([hideInMargin, report, item(`拉黑 ${i.name}`, async () => {
         closeMenu();
         const token = csrf();
         if (!token) { openBili('https://passport.bilibili.com/login'); return; }
@@ -358,7 +404,15 @@ export class SpaceApp {
             avatar,
             h('div', { class: 'eyebrow' },
               h('span', { class: 'en' }, 'Space'),
-              h('span', { class: 'caps' }, `UID ${i.mid}`),
+              h('button', {
+                class: 'caps sp-uid-btn',
+                type: 'button',
+                title: '点击复制 UID',
+                onclick: () => navigator.clipboard.writeText(String(i.mid)).then(
+                  () => toast(this.shell.app, `已复制 UID ${i.mid}`),
+                  () => toast(this.shell.app, '复制失败'),
+                ),
+              }, `UID ${i.mid}`),
               h('span', { class: 'no' }, `LV${i.level}`),
               i.vip ? h('span', { class: 'sp-vip' }, i.vip) : null,
               i.fansMedal ? renderSpaceMedal(i.fansMedal) : null)),
@@ -417,14 +471,14 @@ export class SpaceApp {
     this.shell.main.querySelectorAll<HTMLElement>('.sp-bar .tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === this.tab)));
     const favRootSearch = this.tab === 'favorites' && !this.folder && this.isOwnSpace && !!this.q;
     const vid = ['video', 'coin', 'like'].includes(this.tab) || !!this.collection || !!this.folder || favRootSearch;
-    const searchable = this.tab === 'video' || (this.tab === 'collections' && !!this.collection) || (this.tab === 'favorites' && (!!this.folder || this.isOwnSpace));
+    const searchable = this.tab === 'video' || this.tab === 'dynamic' || (this.tab === 'collections' && !!this.collection) || (this.tab === 'favorites' && (!!this.folder || this.isOwnSpace));
     this.sort.hidden = this.tab !== 'video';
     this.collectionSort.hidden = !this.collection || !!this.q;
     this.kindSeg.hidden = this.tab !== 'video' || !this.chargingCount;
     this.otherFavLink.hidden = !this.isOwnSpace || this.tab !== 'favorites' || !!this.folder || favRootSearch;
     this.searchBox.hidden = !searchable;
     if (this.qInput) {
-      const label = this.tab === 'collections' ? '搜索合集内视频' : this.tab === 'favorites' ? (this.folder ? '搜索收藏夹内视频' : '搜索全部收藏夹') : '搜索 TA 的视频';
+      const label = this.tab === 'dynamic' ? '筛选已加载动态' : this.tab === 'collections' ? '搜索合集内视频' : this.tab === 'favorites' ? (this.folder ? '搜索收藏夹内视频' : '搜索全部收藏夹') : '搜索 TA 的视频';
       this.qInput.placeholder = label;
       this.qInput.setAttribute('aria-label', label);
     }
@@ -732,13 +786,14 @@ export class SpaceApp {
             }
             card.querySelector(':scope > .dy-eyebrow > .dy-open')?.replaceWith(tools);
           }
-          card.toggleAttribute('data-margin-filtered', !this.allows(targetOfDyn(d)));
+          card.toggleAttribute('data-margin-filtered', !(this.allows(targetOfDyn(d)) && this.matchesDynQuery(d)));
           this.list.append(card);
         });
         this.done = !r.more;
         if (!this.list.children.length) this.status.replaceChildren(h('span', {}, '还没有动态'));
+        else if (this.q) this.applyFilters();
       }
-      if (this.done && this.list.children.length) this.status.replaceChildren(h('span', {}, '没有更多了'));
+      if (this.done && this.list.children.length && !(this.tab === 'dynamic' && this.q)) this.status.replaceChildren(h('span', {}, '没有更多了'));
     } catch (err) {
       if (gen !== this.gen) return;
       this.pageFailed = true;

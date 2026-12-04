@@ -5,6 +5,7 @@
   const boxOf = event => event.composedPath().find(node => node instanceof HTMLElement && node.localName === 'bili-comment-box');
   const active = () => document.documentElement.classList.contains('margin-skin');
   const locationActive = () => active() && !document.documentElement.classList.contains('margin-hide-comment-location');
+  const sailingActive = () => active() && !document.documentElement.classList.contains('margin-hide-comment-sailing');
   document.addEventListener('paste', event => {
     if (!event.isTrusted || !active() || !event.clipboardData?.files.length) return;
     const path = event.composedPath(), box = boxOf(event);
@@ -119,6 +120,86 @@
       target.dispatchEvent(new Event('margin:comment-location-sync', { bubbles: true, composed: true }));
     }
   }
+  function safeBiliUrl(raw, imageOnly) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const full = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed.replace(/^http:/i, 'https:');
+    try {
+      const u = new URL(full);
+      if (u.protocol !== 'https:') return '';
+      if (imageOnly && !/^([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)$/i.test(u.hostname)) return '';
+      return u.href;
+    } catch { return ''; }
+  }
+  function safeHexColor(val) {
+    if (typeof val === 'number' || (typeof val === 'string' && /^\d+$/.test(val))) {
+      const n = Number(val);
+      if (Number.isInteger(n) && n >= 0 && n <= 0xffffff) return `#${n.toString(16).padStart(6, '0')}`;
+      if (Number.isInteger(n) && n <= 0xffffffff) {
+        const argb = n.toString(16).padStart(8, '0');
+        return `#${argb.slice(2)}${argb.slice(0, 2)}`;
+      }
+    }
+    const s = String(val ?? '').trim();
+    return /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(s) ? s : '';
+  }
+  function sailingPayload(renderer) {
+    const m = renderer?.data?.member;
+    if (!m || typeof m !== 'object') return '';
+    const candidates = [
+      m.user_sailing?.cardbg,
+      m.user_sailing?.cardbg_with_focus,
+      m.user_sailing_v2?.card_bg,
+      m.user_sailing_v2?.card_bg_with_focus,
+    ];
+    const card = candidates.find(c => c && typeof c === 'object' && safeBiliUrl(c.image, true));
+    if (!card) return '';
+    const image = safeBiliUrl(card.image, true);
+    const fan = card.fan && typeof card.fan === 'object' ? card.fan : null;
+    const isFan = fan?.is_fan === 1 || fan?.is_fan === true;
+    let fanPrefix = '';
+    let fanNumber = '';
+    if (isFan) {
+      const rawDesc = typeof fan?.num_desc === 'string' ? fan.num_desc.trim()
+        : (typeof fan?.number === 'number' && Number.isFinite(fan.number) && fan.number > 0 ? String(Math.trunc(fan.number)).padStart(6, '0') : '');
+      const rawPrefix = typeof fan?.num_prefix === 'string' ? fan.num_prefix.trim() : '';
+      if (rawDesc) {
+        const split = /^([A-Za-z]+\.?)\s*([0-9A-Za-z-]+)$/.exec(rawDesc);
+        if (split) { fanPrefix = split[1]; fanNumber = split[2]; }
+        else { fanPrefix = rawPrefix || 'NO.'; fanNumber = rawDesc; }
+      }
+    }
+    const name = (typeof card.name === 'string' && card.name.trim()) || (typeof fan?.name === 'string' && fan.name.trim()) || '';
+    const jumpUrl = safeBiliUrl(card.jump_url, false);
+    const fanColor = safeHexColor(fan?.color);
+    return JSON.stringify({
+      name: name.slice(0, 48),
+      image,
+      ...(jumpUrl ? { jumpUrl } : {}),
+      isFan,
+      ...(fanPrefix ? { fanPrefix: fanPrefix.slice(0, 12) } : {}),
+      ...(fanNumber ? { fanNumber: fanNumber.slice(0, 24) } : {}),
+      ...(fanColor ? { fanColor } : {}),
+    });
+  }
+  function syncSailingTarget(renderer, notify) {
+    if (!(renderer instanceof HTMLElement) || renderer.localName !== 'bili-comment-renderer') return;
+    const payload = sailingPayload(renderer);
+    const prev = renderer.getAttribute('data-margin-sailing') || '';
+    if (payload) {
+      if (prev !== payload) renderer.setAttribute('data-margin-sailing', payload);
+    } else if (prev) {
+      renderer.removeAttribute('data-margin-sailing');
+    }
+    if (!notify || !sailingActive() || !renderer.isConnected) return;
+    const sr = renderer.shadowRoot;
+    if (!sr) return;
+    const rendered = sr.querySelector('[data-margin-sailing-card]')?.getAttribute('data-margin-sailing-key') || '';
+    if (payload !== rendered) {
+      renderer.dispatchEvent(new Event('margin:comment-sailing-sync', { bubbles: true, composed: true }));
+    }
+  }
   function hookUpdated(name, onUpdate) {
     if (typeof customElements === 'undefined') return;
     const patch = ctor => {
@@ -127,7 +208,7 @@
       const orig = proto.updated;
       const wrapped = function() {
         const result = Reflect.apply(orig, this, arguments);
-        try { if (locationActive()) onUpdate(this); } catch {}
+        try { if (active()) onUpdate(this); } catch {}
         return result;
       };
       wrapped.__marginLocationHook = true;
@@ -137,12 +218,16 @@
     if (existing) patch(existing);
     else customElements.whenDefined(name).then(patch, () => {});
   }
-  hookUpdated('bili-comment-action-buttons-renderer', el => syncTarget(el, null, true));
+  hookUpdated('bili-comment-action-buttons-renderer', el => { if (locationActive()) syncTarget(el, null, true); });
   hookUpdated('bili-comment-renderer', el => {
-    const btn = el.actionButtons || el.shadowRoot?.querySelector('bili-comment-action-buttons-renderer');
-    if (btn) syncTarget(btn, el, true);
+    if (locationActive()) {
+      const btn = el.actionButtons || el.shadowRoot?.querySelector('bili-comment-action-buttons-renderer');
+      if (btn) syncTarget(btn, el, true);
+    }
+    if (sailingActive()) syncSailingTarget(el, true);
   });
   hookUpdated('bili-comment-reply-renderer', el => {
+    if (!locationActive()) return;
     const btn = el.actionButtons || el.shadowRoot?.querySelector('bili-comment-action-buttons-renderer');
     if (btn) syncTarget(btn, el, true);
   });
@@ -152,5 +237,10 @@
     if (!(target instanceof HTMLElement) || target.localName !== 'bili-comment-action-buttons-renderer') return;
     const renderer = path.find(node => node instanceof HTMLElement && renderers.has(node.localName)) ?? null;
     syncTarget(target, renderer, false);
+  }, true);
+  document.addEventListener('margin:read-comment-sailing', (event) => {
+    const target = event.composedPath()[0];
+    if (!(target instanceof HTMLElement) || target.localName !== 'bili-comment-renderer') return;
+    syncSailingTarget(target, false);
   }, true);
 })();

@@ -175,7 +175,7 @@ function skinStyle(kind: SkinKind | 'live-home', theme: string): HTMLStyleElemen
 function unskin(kind: SkinKind | 'live-home'): void {
   const de = document.documentElement;
   document.getElementById('margin-watch-css')?.remove();
-  de.classList.remove('margin-skin', `margin-${kind}`, 'margin-has-bg', 'margin-detail', 'margin-detail-narrow', 'margin-compose', 'margin-vote', 'margin-watch-compact', 'margin-watch-header-hidden', 'margin-watch-hd-active', 'margin-hide-comment-location');
+  de.classList.remove('margin-skin', `margin-${kind}`, 'margin-has-bg', 'margin-detail', 'margin-detail-narrow', 'margin-compose', 'margin-vote', 'margin-watch-compact', 'margin-watch-header-hidden', 'margin-watch-hd-active', 'margin-hide-comment-location', 'margin-hide-comment-sailing');
   delete de.dataset.marginTheme;
   delete de.dataset.marginDetail;
   delete de.dataset.marginHdTab;
