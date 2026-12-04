@@ -57,6 +57,10 @@ html.margin-skin[data-margin-theme="dark"] {
   --brand_blue_thin: color-mix(in srgb,var(--brand_blue) 20%,var(--m-surface));
   color-scheme: dark;
 }
+/* 跨文档弹窗 iframe（如充电、支付、登录浮层）内部通常保持默认 light color-scheme；
+   按 CSS Color Adjust 规范，父 iframe 的 color-scheme 与子文档不一致时，浏览器会强制把 iframe 画布刷成不透明纯白。
+   把原生页面里的 iframe 重置为 light（与 B 站原版一致）即可恢复透明遮罩。 */
+html.margin-skin[data-margin-theme="dark"] iframe { color-scheme: light; }
 html.margin-skin body { background: var(--m-canvas) !important; color: var(--m-ink); }
 
 /* 顶栏：原生顶栏隐藏，换成 MARGIN 顶栏（#margin-watch-top，Shadow DOM）。
