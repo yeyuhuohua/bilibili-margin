@@ -118,9 +118,11 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   const elapsed=h('span',{},'00:00'),duration=h('span',{},'00:00');
   const status=h('div',{class:'fv-status',role:'status'},'原生视频与弹幕 · 播放时自动启用频谱');
   const dmComposer=button('展开弹幕输入','fv-button');dmComposer.textContent='弹幕';dmComposer.setAttribute('aria-expanded','false');
+  const rateBtn=button('播放倍速','fv-button fv-rate');rateBtn.textContent='1×';
+  const sleepBtn=button('定时暂停','fv-button fv-sleep');sleepBtn.textContent='定时';sleepBtn.setAttribute('aria-pressed','false');
   const dockLens=h('div',{class:'fv-dock-lens','aria-hidden':'true'});
   const dock=h('section',{class:'fv-dock','aria-label':'音乐播放控制'},dockLens,
-    h('div',{class:'fv-top'},h('div',{class:'fv-secondary'},repeat,dmComposer),h('div',{class:'fv-transport'},prevTrackBtn,rewind,play,forward,nextTrackBtn),h('div',{class:'fv-volume'},mute,volume)),
+    h('div',{class:'fv-top'},h('div',{class:'fv-secondary'},repeat,rateBtn,sleepBtn,dmComposer),h('div',{class:'fv-transport'},prevTrackBtn,rewind,play,forward,nextTrackBtn),h('div',{class:'fv-volume'},mute,volume)),
     h('div',{class:'fv-progress'},elapsed,progress,duration));
   app.append(artwork,h('header',{class:'fv-head'},h('div',{class:'fv-brand'},'映间',h('small',{},'聆听')),tabs,h('div',{class:'fv-tools'},theme,back)),
     h('main',{class:'fv-main'},h('div',{class:'fv-scene'},h('section',{class:'fv-left','aria-label':'当前作品'},stage,h('div',{class:'fv-meta'},h('div',{class:'fv-info'},title,author,retryCover),spectrumPanel)),lyricsPanel),
@@ -205,6 +207,12 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     const muteLabel=video.muted?'取消静音':'静音';
     if(mute.getAttribute('aria-label')!==muteLabel){mute.setAttribute('aria-label',muteLabel);mute.title=muteLabel;mute.replaceChildren(icon(video.muted?MUSIC_ICONS.volumeOff:MUSIC_ICONS.volume));}
     repeat.setAttribute('aria-pressed',String(video.loop));
+    const rate = Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
+    const rateText = `${Number(rate.toFixed(2))}×`;
+    if (rateBtn.textContent !== rateText) {
+      rateBtn.textContent = rateText;
+      rateBtn.title = `播放倍速：${rateText}（点击切换，Shift+点击重置 1×）`;
+    }
     syncLyrics();
     if(video.paused||reduced()){cancelAnimationFrame(spectrumFrame);spectrumFrame=0;drawSpectrum();}else if(analyser&&!spectrumFrame&&!document.hidden)spectrumFrame=requestAnimationFrame(tick);
   }
@@ -343,13 +351,97 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     prevTrackBtn.disabled = !hasPrev;
     nextTrackBtn.disabled = !hasNext;
   }
+  type SleepMode = 'off' | 'track' | 15 | 30 | 60;
+  const SLEEP_STEPS: SleepMode[] = ['off', 'track', 15, 30, 60];
+  const RATES = [1, 1.25, 1.5, 2, 0.75];
+  let sleepMode: SleepMode = 'off';
+  let sleepUntil = 0;
+  let sleepTick = 0;
+  function paintSleep(){
+    sleepBtn.setAttribute('aria-pressed', String(sleepMode !== 'off'));
+    if (sleepMode === 'off') {
+      sleepBtn.textContent = '定时';
+      sleepBtn.setAttribute('aria-label', '定时暂停：关闭');
+      sleepBtn.title = '定时暂停（点击切换：播完本首 / 15 / 30 / 60 分钟）';
+      return;
+    }
+    if (sleepMode === 'track') {
+      sleepBtn.textContent = '本首';
+      sleepBtn.setAttribute('aria-label', '定时暂停：播完本首后暂停');
+      sleepBtn.title = '播完本首后自动暂停（再次点击切换时长）';
+      return;
+    }
+    const remain = Math.max(0, Math.ceil((sleepUntil - Date.now()) / 1000));
+    const text = format(remain);
+    sleepBtn.textContent = text;
+    sleepBtn.setAttribute('aria-label', `定时暂停：剩余 ${text}`);
+    sleepBtn.title = `定时暂停剩余 ${text}（点击切换或取消）`;
+  }
+  function clearSleep(note?: string){
+    clearInterval(sleepTick);
+    sleepTick = 0;
+    sleepMode = 'off';
+    sleepUntil = 0;
+    paintSleep();
+    if (note) status.textContent = note;
+  }
+  function setSleep(next: SleepMode){
+    clearInterval(sleepTick);
+    sleepTick = 0;
+    sleepMode = next;
+    if (next === 'off') {
+      sleepUntil = 0;
+      paintSleep();
+      status.textContent = '已取消定时暂停';
+      return;
+    }
+    if (next === 'track') {
+      sleepUntil = 0;
+      paintSleep();
+      status.textContent = '已设定时：播完本首后自动暂停';
+      return;
+    }
+    sleepUntil = Date.now() + next * 60_000;
+    paintSleep();
+    status.textContent = `已设定时：${next} 分钟后自动暂停`;
+    sleepTick = window.setInterval(() => {
+      if (!opened || typeof sleepMode !== 'number') { clearInterval(sleepTick); sleepTick = 0; return; }
+      if (Date.now() >= sleepUntil) {
+        video?.pause();
+        clearSleep('定时暂停已到时，已暂停播放');
+        return;
+      }
+      paintSleep();
+    }, 1000);
+  }
+  function checkTrackSleep(endedEvent = false){
+    if (sleepMode !== 'track' || !video) return;
+    if (endedEvent || (video.loop && !video.paused && Number.isFinite(video.duration) && video.duration > 1 && video.currentTime >= video.duration - 0.35)) {
+      video.pause();
+      clearSleep('本首播放结束，已自动暂停');
+    }
+  }
+  rateBtn.addEventListener('click', (event) => {
+    if (!video) return;
+    if (event.shiftKey) { video.playbackRate = 1; sync(); return; }
+    const cur = video.playbackRate || 1;
+    const idx = RATES.findIndex(r => Math.abs(r - cur) < 0.05);
+    video.playbackRate = RATES[(idx + 1) % RATES.length];
+    status.textContent = `播放倍速已切换为 ${video.playbackRate}×`;
+    sync();
+  });
+  sleepBtn.addEventListener('click', () => {
+    const idx = SLEEP_STEPS.indexOf(sleepMode);
+    setSleep(SLEEP_STEPS[(idx + 1) % SLEEP_STEPS.length]);
+  });
+
   function bind(){
     const nextFrame=findPlayer();
     const frameChanged=nextFrame!==frame;
     if(frameChanged){restoreStyles(viewStyles);restoreStyles();frame=nextFrame;lift();scheduleLayout();}
     const nextVideo=frame?.querySelector<Capturable>(videoSelector)||null;
     const videoChanged=nextVideo!==video;
-    if(videoChanged){restoreStyles(viewStyles);mediaRevision++;mediaEvents?.abort();stopSpectrum();video=nextVideo;mediaEvents=new AbortController();if(video){for(const event of ['timeupdate','play','playing','canplay','pause','volumechange','ratechange','durationchange','loadedmetadata','seeking','emptied'])video.addEventListener(event,()=>{if(event==='emptied')stopSpectrum();sync();if(['play','playing','canplay'].includes(event))void startSpectrum();if(['canplay','loadedmetadata'].includes(event)&&sourceKind==='captions'&&!lyrics.length)readCaptions();},{signal:mediaEvents.signal});video.textTracks.addEventListener('change',()=>{if(sourceKind==='captions'&&!lyrics.length)readCaptions();},{signal:mediaEvents.signal});for(const track of video.querySelectorAll('track'))track.addEventListener('load',()=>{if(sourceKind==='captions')readCaptions();},{signal:mediaEvents.signal});}void startSpectrum();}
+    if(videoChanged){restoreStyles(viewStyles);mediaRevision++;mediaEvents?.abort();stopSpectrum();video=nextVideo;mediaEvents=new AbortController();if(video){for(const event of ['timeupdate','play','playing','canplay','pause','volumechange','ratechange','durationchange','loadedmetadata','seeking','emptied','ended'])video.addEventListener(event,()=>{if(event==='emptied')stopSpectrum();if(event==='ended')checkTrackSleep(true);else if(event==='timeupdate')checkTrackSleep(false);sync();if(['play','playing','canplay'].includes(event))void startSpectrum();if(['canplay','loadedmetadata'].includes(event)&&sourceKind==='captions'&&!lyrics.length)readCaptions();},{signal:mediaEvents.signal});video.textTracks.addEventListener('change',()=>{if(sourceKind==='captions'&&!lyrics.length)readCaptions();},{signal:mediaEvents.signal});for(const track of video.querySelectorAll('track'))track.addEventListener('load',()=>{if(sourceKind==='captions')readCaptions();},{signal:mediaEvents.signal});}void startSpectrum();}
     const nextTitle=document.querySelector('.video-title')?.textContent?.trim()||'当前视频',nextAuthor=document.querySelector('.up-name, .up-info-container .name')?.textContent?.trim()||metadataAuthor||'B 站原生播放器';if(title.textContent!==nextTitle){title.textContent=nextTitle;title.title=nextTitle;}if(author.textContent!==nextAuthor)author.textContent=nextAuthor;play.disabled=!video;
     syncTrackButtons();
     const key=contentKey();
@@ -358,7 +450,7 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     loadCover();
     if(!frame)status.textContent='等待原生播放器加载…';sync();
   }
-  function close(){if(!opened)return;if(picking)finishCrop(false);opened=false;lyricOptions.open=false;viewAnimations.forEach(animation=>animation.cancel());viewAnimations=[];disposeGlass.forEach(dispose=>dispose());disposeGlass=[];document.documentElement.classList.remove('margin-listening-bg');onOpenChange?.(false);mediaRevision++;metadataAbort?.abort();cancelCover();themeObserver.disconnect();clearInterval(poll);cancelAnimationFrame(layoutFrame);layoutFrame=0;ro.disconnect();mediaEvents?.abort();stopSpectrum();restoreStyles(viewStyles);restoreStyles();document.documentElement.classList.remove('margin-listening-mode','margin-listening-input');frame=null;video=null;host.hidden=true;document.removeEventListener('keydown',onKey,true);returnFocus?.isConnected&&returnFocus.focus({preventScroll:true});}
+  function close(){if(!opened)return;if(picking)finishCrop(false);clearSleep();opened=false;lyricOptions.open=false;viewAnimations.forEach(animation=>animation.cancel());viewAnimations=[];disposeGlass.forEach(dispose=>dispose());disposeGlass=[];document.documentElement.classList.remove('margin-listening-bg');onOpenChange?.(false);mediaRevision++;metadataAbort?.abort();cancelCover();themeObserver.disconnect();clearInterval(poll);cancelAnimationFrame(layoutFrame);layoutFrame=0;ro.disconnect();mediaEvents?.abort();stopSpectrum();restoreStyles(viewStyles);restoreStyles();document.documentElement.classList.remove('margin-listening-mode','margin-listening-input');frame=null;video=null;host.hidden=true;document.removeEventListener('keydown',onKey,true);returnFocus?.isConnected&&returnFocus.focus({preventScroll:true});}
   retryCover.addEventListener('click',()=>{cancelCover();coverTried.clear();loadCover();void requestMetadata();});
   function onKey(event:KeyboardEvent){
     if(!opened||document.fullscreenElement)return;

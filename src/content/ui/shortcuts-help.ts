@@ -26,6 +26,7 @@ const GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ['X', 'C', 'Z'], desc: '倍速 −0.1× / +0.1× / 重置 1×' },
       { keys: ['Alt+D'], desc: '切换播放页 HD 分栏布局' },
+      { keys: ['Alt+T'], desc: '切换 HD 右栏「评论 / 相关推荐」' },
       { keys: ['Alt+H'], desc: '切换 SDR → HDR 画面增强' },
       { keys: ['Alt+P'], desc: '切换原生画中画（播放页 / 直播）' },
       { keys: ['Shift+S'], desc: '截取当前视频画面（播放页 / 直播）' },
@@ -154,7 +155,7 @@ export function bindShortcutsHelpKey(help: ShortcutsHelp, app: HTMLElement, sign
     if (
       app.classList.contains('sheeted')
       || app.querySelector('.cp[data-open="true"], .sheet-layer[data-open="true"], .vm-layer[data-state="open"], .lb')
-      || document.querySelector('#margin-music[data-open="true"]')
+      || document.documentElement.classList.contains('margin-listening-bg')
     ) return;
     e.preventDefault();
     help.open();

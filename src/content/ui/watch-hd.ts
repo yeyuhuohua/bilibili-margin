@@ -43,6 +43,8 @@ export class WatchHdController {
   private syncFrame = 0;
   private resizingSelf = false;
   private stopPoll: () => void = () => {};
+  private tabScroll: Record<HdTab, number> = { comments: 0, recommend: 0 };
+  private scrollRoute = '';
 
   constructor(private settings: Settings) {
     this.tab = HAS_COMMENT_HASH() ? 'comments' : settings.watchHdTab;
@@ -67,7 +69,7 @@ export class WatchHdController {
 
   showComments(): boolean {
     if (!this.active) return false;
-    this.setTab('comments');
+    this.setTab('comments', false);
     const right = this.rightPane();
     const target = this.slotEl ?? document.getElementById('commentapp');
     if (right && target) {
@@ -85,13 +87,34 @@ export class WatchHdController {
     const right = this.rightPane();
     left?.scrollTo({ top: 0, behavior });
     right?.scrollTo({ top: 0, behavior });
+    this.tabScroll[this.tab] = 0;
     return true;
   }
 
-  setTab(tab: HdTab): void {
+  setTab(tab: HdTab, restoreScroll = true): void {
+    const route = `${location.pathname}${location.search}`;
+    if (this.scrollRoute !== route) {
+      this.tabScroll = { comments: 0, recommend: 0 };
+      this.scrollRoute = route;
+    }
+    const prev = this.tab;
+    const right = this.active ? this.rightPane() : null;
+    if (right && prev !== tab) this.tabScroll[prev] = right.scrollTop;
     this.tab = tab;
     if (this.active) document.documentElement.dataset.marginHdTab = tab;
     this.paintTabs();
+    if (right && prev !== tab && restoreScroll) {
+      const saved = this.tabScroll[tab] ?? 0;
+      right.scrollTop = saved;
+      requestAnimationFrame(() => { if (this.active && this.tab === tab) right.scrollTop = saved; });
+    }
+  }
+
+  toggleTab(): HdTab | null {
+    if (!this.active) return null;
+    const next: HdTab = this.tab === 'comments' ? 'recommend' : 'comments';
+    this.setTab(next);
+    return next;
   }
 
   private rightPane(): HTMLElement | null {
@@ -203,6 +226,7 @@ export class WatchHdController {
     this.slotEl?.remove();
     const wasActive = this.active;
     this.active = false;
+    this.tabScroll = { comments: 0, recommend: 0 };
     de.classList.remove('margin-watch-hd-active');
     delete de.dataset.marginHdTab;
     de.style.removeProperty('--m-hd-width');

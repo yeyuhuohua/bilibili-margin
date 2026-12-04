@@ -92,7 +92,7 @@ export function createCommandPalette(commands: Command[]): Palette {
   }
 
   const directIcon: Record<DirectKind, string> = {
-    video: ICONS.arrow, modal: ICONS.play, bangumi: ICONS.live, article: ICONS.moments, space: ICONS.user, live: ICONS.live,
+    video: ICONS.arrow, modal: ICONS.play, bangumi: ICONS.live, article: ICONS.moments, space: ICONS.user, live: ICONS.live, dynamic: ICONS.moments,
   };
   function searchSections(): [string, Row[]][] {
     const q = input.value.trim();

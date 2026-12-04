@@ -75,7 +75,16 @@ export class WatchSkin {
   private themeWriter = new ThemeWriter();
   private hdr?: WatchHdrController;
   private hd?: WatchHdController;
-  private abLoop: { start: number | null; end: number | null; key: string; video: HTMLVideoElement | null; listener?: () => void } = { start: null, end: null, key: '', video: null };
+  private abLoop: {
+    start: number | null;
+    end: number | null;
+    key: string;
+    video: HTMLVideoElement | null;
+    bar?: HTMLElement;
+    onTime?: () => void;
+    onEnded?: () => void;
+    onDuration?: () => void;
+  } = { start: null, end: null, key: '', video: null };
   private music: Promise<{ open: () => void }> | null = null;
 
   constructor(private settings: Settings, private kind: SkinKind = 'watch') {
@@ -113,6 +122,7 @@ export class WatchSkin {
       { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
       { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) document.querySelector('#commentapp, bili-comments, .comment-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
       { id: 'w-hd', title: '切换 HD 分栏布局', cat: '操作', icon: ICONS.zone, keys: ['hd', '分栏', '布局'], shortcut: 'Alt+D', run: () => { void this.toggleHdLayout(); } },
+      { id: 'w-hd-tab', title: '切换 HD 右栏（评论 / 相关推荐）', cat: '操作', icon: ICONS.message, keys: ['hd', '评论', '推荐', '分栏', 'tab'], shortcut: 'Alt+T', run: () => { const next = this.hd?.toggleTab(); toast(this.app, next ? (next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐') : '请先开启 HD 分栏布局 (Alt+D)'); } },
       { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
       { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
@@ -231,7 +241,9 @@ export class WatchSkin {
         if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.repeat || e.isComposing) return;
         const t = e.composedPath()[0] as HTMLElement | undefined;
         if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-        if (this.app.classList.contains('sheeted') || this.app.querySelector('.cp[data-open="true"], .lb, .sh-layer[data-open="true"]')) return;
+        if (this.app.classList.contains('sheeted')
+          || this.app.querySelector('.cp[data-open="true"], .lb, .sh-layer[data-open="true"], .vm-layer[data-state="open"]')
+          || document.documentElement.classList.contains('margin-listening-bg')) return;
         const k = e.key.toLowerCase();
         if (e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p')) {
           e.preventDefault();
@@ -242,6 +254,11 @@ export class WatchSkin {
         } else if (isWatch && e.altKey && !e.shiftKey && (e.code === 'KeyD' || k === 'd')) {
           e.preventDefault();
           void this.toggleHdLayout();
+        } else if (isWatch && e.altKey && !e.shiftKey && (e.code === 'KeyT' || k === 't')) {
+          if (!this.hd?.isActive()) return;
+          e.preventDefault();
+          const next = this.hd.toggleTab();
+          if (next) toast(this.app, next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐');
         } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'BracketLeft') {
           e.preventDefault();
           this.setAbPoint('a');
@@ -416,10 +433,81 @@ export class WatchSkin {
     if (this.host.shadowRoot) openLightbox([cover], 0, this.host.shadowRoot);
   }
 
-  private clearAbLoop(silent = false): void {
-    if (this.abLoop.video && this.abLoop.listener) {
-      this.abLoop.video.removeEventListener('timeupdate', this.abLoop.listener);
+  private paintAbBar(v?: HTMLVideoElement | null): void {
+    this.abLoop.bar?.remove();
+    this.abLoop.bar = undefined;
+    document.getElementById('margin-ab-bar')?.remove();
+    const vid = v ?? this.abLoop.video ?? playerVideo(true);
+    const dur = vid && Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+    if (!dur || this.abLoop.start === null) return;
+    const track = vid?.closest('.bpx-player-container, #bilibili-player, .bilibili-player')?.querySelector<HTMLElement>('.bpx-player-progress-schedule')
+      ?? document.querySelector<HTMLElement>('.bpx-player-progress-schedule');
+    if (!track) return;
+    const wrap = document.createElement('div');
+    wrap.id = 'margin-ab-bar';
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:3;overflow:visible;border-radius:inherit';
+    const leftA = Math.max(0, Math.min(100, (this.abLoop.start / dur) * 100));
+    const mark = document.createElement('span');
+    if (this.abLoop.end !== null && this.abLoop.end > this.abLoop.start) {
+      const width = Math.max(0.4, Math.min(100 - leftA, ((this.abLoop.end - this.abLoop.start) / dur) * 100));
+      mark.dataset.ab = 'range';
+      mark.dataset.range = `${this.abLoop.start.toFixed(2)}:${this.abLoop.end.toFixed(2)}`;
+      mark.style.cssText = `position:absolute;top:-1px;bottom:-1px;left:${leftA.toFixed(3)}%;width:${width.toFixed(3)}%;background:#fb7299;opacity:.88;border-radius:2px;box-shadow:0 0 0 1px rgb(255 255 255 / .55)`;
+    } else {
+      mark.dataset.ab = 'a';
+      mark.dataset.point = this.abLoop.start.toFixed(2);
+      mark.style.cssText = `position:absolute;top:-3px;bottom:-3px;left:${leftA.toFixed(3)}%;width:2px;background:#fb7299;border-radius:2px;box-shadow:0 0 0 1px rgb(255 255 255 / .65)`;
     }
+    wrap.append(mark);
+    track.append(wrap);
+    this.abLoop.bar = wrap;
+  }
+
+  private detachAbListeners(): void {
+    const old = this.abLoop.video;
+    if (old) {
+      if (this.abLoop.onTime) old.removeEventListener('timeupdate', this.abLoop.onTime);
+      if (this.abLoop.onEnded) old.removeEventListener('ended', this.abLoop.onEnded);
+      if (this.abLoop.onDuration) old.removeEventListener('durationchange', this.abLoop.onDuration);
+    }
+    this.abLoop.onTime = undefined;
+    this.abLoop.onEnded = undefined;
+    this.abLoop.onDuration = undefined;
+  }
+
+  private attachAbListeners(v: HTMLVideoElement): void {
+    this.detachAbListeners();
+    const onTime = () => {
+      if (this.abLoop.key !== `${location.pathname}${location.search}`) { this.clearAbLoop(true); return; }
+      if (this.abLoop.start !== null && this.abLoop.end !== null && v.currentTime >= this.abLoop.end) {
+        v.currentTime = this.abLoop.start;
+      }
+    };
+    const onEnded = () => {
+      if (this.abLoop.key !== `${location.pathname}${location.search}`) { this.clearAbLoop(true); return; }
+      if (this.abLoop.start !== null && this.abLoop.end !== null) {
+        v.currentTime = this.abLoop.start;
+        void v.play().catch(() => {});
+      }
+    };
+    const onDuration = () => {
+      if (this.abLoop.key !== `${location.pathname}${location.search}`) { this.clearAbLoop(true); return; }
+      this.paintAbBar(v);
+    };
+    this.abLoop.video = v;
+    this.abLoop.onTime = onTime;
+    this.abLoop.onEnded = onEnded;
+    this.abLoop.onDuration = onDuration;
+    v.addEventListener('timeupdate', onTime);
+    v.addEventListener('ended', onEnded);
+    v.addEventListener('durationchange', onDuration);
+  }
+
+  private clearAbLoop(silent = false): void {
+    this.detachAbListeners();
+    this.abLoop.bar?.remove();
+    document.getElementById('margin-ab-bar')?.remove();
     const had = this.abLoop.start !== null || this.abLoop.end !== null;
     this.abLoop = { start: null, end: null, key: '', video: null };
     if (!silent && had) toast(this.app, '已清除 A-B 循环');
@@ -436,9 +524,13 @@ export class WatchSkin {
     if (mode === 'a') {
       this.abLoop.start = now;
       if (this.abLoop.end !== null && this.abLoop.end <= now + 0.1) this.abLoop.end = null;
+      this.attachAbListeners(v);
+      this.paintAbBar(v);
       toast(this.app, this.abLoop.end !== null
         ? `A-B 循环：${fmtDuration(Math.floor(now))} → ${fmtDuration(Math.floor(this.abLoop.end))}`
-        : `已设 A 点 ${fmtDuration(Math.floor(now))}（按 Alt+] 设 B 点）`);
+        : `已设 A 点 ${fmtDuration(Math.floor(now))}（按 Alt+] 设 B 点）`, this.abLoop.end !== null
+        ? { label: '清除', run: () => this.clearAbLoop(false) }
+        : undefined);
       return;
     }
     if (this.abLoop.start === null) {
@@ -450,18 +542,8 @@ export class WatchSkin {
       return;
     }
     this.abLoop.end = now;
-    if (this.abLoop.video && this.abLoop.listener) {
-      this.abLoop.video.removeEventListener('timeupdate', this.abLoop.listener);
-    }
-    const listener = () => {
-      if (this.abLoop.key !== `${location.pathname}${location.search}`) { this.clearAbLoop(true); return; }
-      if (this.abLoop.start !== null && this.abLoop.end !== null && v.currentTime >= this.abLoop.end) {
-        v.currentTime = this.abLoop.start;
-      }
-    };
-    this.abLoop.video = v;
-    this.abLoop.listener = listener;
-    v.addEventListener('timeupdate', listener);
+    this.attachAbListeners(v);
+    this.paintAbBar(v);
     v.currentTime = this.abLoop.start;
     toast(this.app, `A-B 循环：${fmtDuration(Math.floor(this.abLoop.start))} → ${fmtDuration(Math.floor(now))}`, {
       label: '清除',
@@ -931,7 +1013,7 @@ export class WatchSkin {
       hovering
       || top.matches(':focus-within')
       || this.app.classList.contains('sheeted')
-      || !!this.app.querySelector('.cp[data-open="true"], .cm[data-state="open"], .dw:not([hidden]), .dp[data-open], .idcl-stage:not([hidden])');
+      || !!this.app.querySelector('.cp[data-open="true"], .cm[data-state="open"], .dw:not([hidden]), .dp[data-open], .idcl-stage:not([hidden]), .sh-layer[data-open="true"], .lb, .vm-layer[data-state="open"]');
     const setHidden = (next: boolean) => {
       const want = next && canAutoHide() && !pinned();
       if (want === hidden) return;

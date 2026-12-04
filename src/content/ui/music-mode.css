@@ -267,7 +267,9 @@ button svg { pointer-events: none; flex-shrink: 0; }
 }
 .fv-top { grid-template-columns: 1fr auto 1fr; align-items: center; gap: 24px; display: contents; }
 .fv-secondary, .fv-transport, .fv-volume { display: flex; align-items: center; gap: 12px; }
-.fv-secondary { justify-content: flex-start; grid-column: 3; grid-row: 1; gap: 8px; }
+.fv-secondary { justify-content: flex-start; grid-column: 3; grid-row: 1; gap: 6px; flex-wrap: nowrap; }
+.fv-rate, .fv-sleep { font-variant-numeric: tabular-nums; padding-inline: 10px; white-space: nowrap; }
+.fv-sleep[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .fv-transport { grid-column: 1; grid-row: 1; gap: 12px; }
 .fv-volume { justify-content: flex-end; grid-column: 4; grid-row: 1; gap: 7px; }
 .fv-icon { display: grid; place-items: center; padding: 7px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); width: 34px; height: 34px; }

@@ -183,6 +183,9 @@ export class WatchHdrController {
         || (event.code !== 'KeyH' && event.key.toLowerCase() !== 'h')) return;
       const target = event.composedPath()[0];
       if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return;
+      if (document.documentElement.classList.contains('margin-listening-bg')) return;
+      const shadow = document.getElementById('margin-watch-top')?.shadowRoot;
+      if (shadow?.querySelector('.app.sheeted, .cp[data-open="true"], .sh-layer[data-open="true"], .vm-layer[data-state="open"], .lb')) return;
       event.preventDefault();
       event.stopPropagation();
       void this.toggle();

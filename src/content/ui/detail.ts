@@ -331,12 +331,10 @@ export class DetailAside {
 
   // ── 目录 + 阅读进度 ──
   private tocSection(): HTMLElement {
-    const body = document.querySelector<HTMLElement>(BODY[this.kind]);
     const sec = h('div', { class: 'sec' });
     const pct = h('span', { class: 'pct' }, '0%');
+    const minsEl = h('i', {}, '1 MIN');
     const bar = h('div', { class: 'bar' }, h('i'));
-    const chars = (body?.innerText ?? '').replace(/\s/g, '').length;
-    const mins = Math.max(1, Math.round(chars / 400));
     let currentFont = readDetailFont();
     const fontBtns = (['sm', 'md', 'lg'] as const).map((k) => {
       const btn = h('button', {
@@ -376,24 +374,41 @@ export class DetailAside {
       h('div', { class: 'fs-seg', role: 'group', 'aria-label': '阅读字号' }, ...fontBtns),
       copyBtn,
     );
-    sec.append(h('h3', {}, '阅读', h('i', {}, `${mins} MIN`), pct), bar, readTools);
+    const tocList = h('ul', { class: 'toc', hidden: true });
+    sec.append(h('h3', {}, '阅读', minsEl, pct), bar, readTools, tocList);
 
-    const heads = body ? [...body.querySelectorAll<HTMLElement>('h1, h2, h3, h4')].filter((x) => x.innerText.trim()) : [];
-    const links: [HTMLElement, HTMLAnchorElement][] = [];
-    if (heads.length >= 2) {
-      const ul = h('ul', { class: 'toc' });
-      for (const el of heads.slice(0, 24)) {
-        const a = h('a', { href: '#', 'data-lv': el.tagName[1] }, el.innerText.trim());
-        a.addEventListener('click', (e) => { e.preventDefault(); scrollTo({ top: el.getBoundingClientRect().top + scrollY - 96, behavior: 'smooth' }); });
-        ul.append(h('li', {}, a));
-        links.push([el, a]);
+    let body: HTMLElement | null = null;
+    let links: [HTMLElement, HTMLAnchorElement][] = [];
+    let lastSig = '';
+    const rebuildToc = () => {
+      body = document.querySelector<HTMLElement>(BODY[this.kind]);
+      const chars = (body?.innerText ?? '').replace(/\s/g, '').length;
+      const mins = Math.max(1, Math.round(chars / 400));
+      minsEl.textContent = `${mins} MIN`;
+      const heads = body ? [...body.querySelectorAll<HTMLElement>('h1, h2, h3, h4')].filter((x) => x.innerText.trim()) : [];
+      const sig = heads.slice(0, 24).map(el => `${el.tagName}:${el.innerText.trim()}`).join('\n');
+      if (sig === lastSig) return;
+      lastSig = sig;
+      links = [];
+      tocList.replaceChildren();
+      if (heads.length >= 2) {
+        for (const el of heads.slice(0, 24)) {
+          const a = h('a', { href: '#', 'data-lv': el.tagName[1] }, el.innerText.trim());
+          a.addEventListener('click', (e) => { e.preventDefault(); scrollTo({ top: el.getBoundingClientRect().top + scrollY - 96, behavior: 'smooth' }); });
+          tocList.append(h('li', {}, a));
+          links.push([el, a]);
+        }
+        tocList.hidden = false;
+      } else {
+        tocList.hidden = true;
       }
-      sec.append(ul);
-    }
+    };
+
     // 滚动时更新进度和当前小节（rAF 节流）
     let pending = false;
     const update = () => {
       pending = false;
+      if (!body || !body.isConnected) body = document.querySelector<HTMLElement>(BODY[this.kind]);
       if (!body) return;
       const r = body.getBoundingClientRect();
       const p = Math.min(1, Math.max(0, (innerHeight * 0.6 - r.top) / Math.max(1, r.height)));
@@ -406,6 +421,20 @@ export class DetailAside {
     const onScroll = () => { if (!pending) { pending = true; requestAnimationFrame(update); } };
     addEventListener('scroll', onScroll, { passive: true });
     this.disposers.push(() => removeEventListener('scroll', onScroll));
+
+    // 单条动态 / 异步正文可能在 ready() 之后才填充：监听正文容器并在稳定后停止。
+    let syncTimer = 0;
+    const scheduleSync = () => {
+      clearTimeout(syncTimer);
+      syncTimer = window.setTimeout(() => { rebuildToc(); update(); }, 180);
+    };
+    const observeTarget = this.main ?? document.body;
+    const mo = new MutationObserver(scheduleSync);
+    mo.observe(observeTarget, { childList: true, subtree: true, characterData: true });
+    const stopTimer = window.setTimeout(() => mo.disconnect(), 12_000);
+    this.disposers.push(() => { clearTimeout(syncTimer); clearTimeout(stopTimer); mo.disconnect(); });
+
+    rebuildToc();
     update();
     return sec;
   }

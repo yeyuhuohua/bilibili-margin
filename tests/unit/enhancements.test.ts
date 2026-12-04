@@ -49,6 +49,30 @@ describe('parseDirectTarget（命令面板直达解析）', () => {
     expect(parseDirectTarget('live:21452505')[0]).toMatchObject({ kind: 'live', url: 'https://live.bilibili.com/21452505' });
   });
 
+  it('支持从粘贴分享文案中提取 B 站链接、移动端链接、图文/动态链接与内嵌 BV', () => {
+    const share = parseDirectTarget('【黑神话实机演示】 https://www.bilibili.com/video/BV1mdxN68E7F/?p=2&t=45&spm_id_from=333');
+    expect(share).toHaveLength(2);
+    expect(share[0]).toMatchObject({ kind: 'video', url: 'https://www.bilibili.com/video/BV1mdxN68E7F/?p=2&t=45' });
+    expect(share[1].modal).toMatchObject({ bvid: 'BV1mdxN68E7F', p: 2, t: 45 });
+
+    expect(parseDirectTarget('快看这个 https://m.bilibili.com/video/BV1mdxN68E7F?t=12')[0])
+      .toMatchObject({ kind: 'video', url: 'https://www.bilibili.com/video/BV1mdxN68E7F/?t=12' });
+    expect(parseDirectTarget('分享一条动态 https://t.bilibili.com/987654321012345678')[0])
+      .toMatchObject({ kind: 'dynamic', url: 'https://t.bilibili.com/987654321012345678' });
+    expect(parseDirectTarget('https://www.bilibili.com/opus/123456789012345678?spm_id_from=1')[0])
+      .toMatchObject({ kind: 'dynamic', url: 'https://www.bilibili.com/opus/123456789012345678' });
+    expect(parseDirectTarget('opus:123456789')[0])
+      .toMatchObject({ kind: 'dynamic', url: 'https://www.bilibili.com/opus/123456789' });
+    expect(parseDirectTarget('https://www.bilibili.com/bangumi/play/ep12345?from=search')[0])
+      .toMatchObject({ kind: 'bangumi', url: 'https://www.bilibili.com/bangumi/play/ep12345' });
+    expect(parseDirectTarget('https://www.bilibili.com/read/cv54321')[0])
+      .toMatchObject({ kind: 'article', url: 'https://www.bilibili.com/read/cv54321' });
+    expect(parseDirectTarget('https://live.bilibili.com/h5/21452505')[0])
+      .toMatchObject({ kind: 'live', url: 'https://live.bilibili.com/21452505' });
+    expect(parseDirectTarget('推荐一个好视频 BV1mdxN68E7F 强烈安利')[0])
+      .toMatchObject({ kind: 'video', url: 'https://www.bilibili.com/video/BV1mdxN68E7F/' });
+  });
+
   it('普通关键词不误判为直达', () => {
     expect(parseDirectTarget('黑神话悟空')).toEqual([]);
     expect(parseDirectTarget('BV123')).toEqual([]);

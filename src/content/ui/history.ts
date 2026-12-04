@@ -31,6 +31,7 @@ export class HistoryApp {
   private unfinishedOnly = false;
   private batchMode = false;
   private selected = new Set<HTMLElement>();
+  private lastCheckedRow: HTMLElement | null = null;
   private wrap!: HTMLElement;
   private batchBar!: HTMLElement;
   private batchCount!: HTMLElement;
@@ -118,6 +119,14 @@ export class HistoryApp {
     s.main.append(wrap);
     new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) this.load(); }, { root: s.app, rootMargin: '900px 0px' }).observe(this.sentinel);
     this.shell.filter.onChange(() => this.applyFilters());
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !this.batchMode || e.defaultPrevented || e.isComposing) return;
+      const t = e.composedPath()[0];
+      if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (s.app.classList.contains('sheeted') || s.app.querySelector('.sheet-layer[data-open="true"], .cp[data-open="true"], .sh-layer[data-open="true"], .vm-layer[data-state="open"], .dw:not([hidden]), .lb')) return;
+      e.preventDefault();
+      this.setBatchMode(false);
+    });
 
     nav().then((n) => {
       if (!n?.isLogin) {
@@ -132,6 +141,7 @@ export class HistoryApp {
   private reload(): void {
     this.gen++;
     this.selected.clear();
+    this.lastCheckedRow = null;
     this.syncBatchUi();
     this.cursor = null; this.page = 1; this.done = false; this.loading = false;
     this.bucket = ''; this.group = null; this.total = 0; this.count.textContent = '';
@@ -145,7 +155,10 @@ export class HistoryApp {
     this.wrap.classList.toggle('batch', on);
     this.batchBar.hidden = !on;
     this.batchBtn.setAttribute('aria-pressed', String(on));
-    if (!on) this.toggleSelectVisible(false);
+    if (!on) {
+      this.lastCheckedRow = null;
+      this.toggleSelectVisible(false);
+    }
     this.syncBatchUi();
   }
 
@@ -165,6 +178,25 @@ export class HistoryApp {
     li.toggleAttribute('data-selected', checked);
     const cb = li.querySelector<HTMLInputElement>('.hi-pick-in');
     if (cb) cb.checked = checked;
+  }
+
+  private selectRowWithRange(li: HTMLElement, checked: boolean, shiftKey: boolean): void {
+    if (shiftKey && this.lastCheckedRow && this.lastCheckedRow.isConnected) {
+      const rows = [...this.list.querySelectorAll<HTMLElement>('.hi-row:not(.sk):not([data-margin-filtered])')]
+        .filter(r => !r.hidden && !!histData.get(r)?.kid);
+      const a = rows.indexOf(this.lastCheckedRow);
+      const b = rows.indexOf(li);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a <= b ? [a, b] : [b, a];
+        for (let i = lo; i <= hi; i++) this.setRowSelected(rows[i], checked);
+        this.lastCheckedRow = li;
+        this.syncBatchUi();
+        return;
+      }
+    }
+    this.setRowSelected(li, checked);
+    this.lastCheckedRow = li;
+    this.syncBatchUi();
   }
 
   private toggleSelectVisible(checked: boolean, scope: ParentNode = this.list): void {
@@ -321,16 +353,18 @@ export class HistoryApp {
       h('i', { class: 'hi-dot' }),
       media,
       del);
+    let pickShift = false;
+    pickInput.addEventListener('click', (e) => { pickShift = (e as MouseEvent).shiftKey; });
     pickInput.addEventListener('change', () => {
-      this.setRowSelected(li, pickInput.checked);
-      this.syncBatchUi();
+      const shift = pickShift;
+      pickShift = false;
+      this.selectRowWithRange(li, pickInput.checked, shift);
     });
     media.addEventListener('click', (e) => {
       if (!this.batchMode || !it.kid) return;
       e.preventDefault();
       e.stopPropagation();
-      this.setRowSelected(li, !this.selected.has(li));
-      this.syncBatchUi();
+      this.selectRowWithRange(li, !this.selected.has(li), e.shiftKey);
     }, true);
     del.disabled = !it.kid;
     del.addEventListener('click', async (e) => {
