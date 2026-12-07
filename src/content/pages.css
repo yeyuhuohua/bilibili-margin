@@ -47,46 +47,84 @@ html.margin-vote #bp-app .option-li.is-max { border-color: color-mix(in srgb, va
 html.margin-vote #bp-app .is-max :is(.option-text, .vote-percentage) { color: var(--m-vote-accent) !important; }
 
 /* ── 搜索页：编辑式排版，和首页同一套语言 ── */
-/* 壁纸亮暗不固定，文字所在的控件区保留足够底色，不再直接叠在图片上。 */
-html.margin-search { --m-search-surface: color-mix(in srgb, var(--m-surface) 96%, transparent); --ms-glass: rgb(250 250 248 / .8); --ms-ink: #242831; --ms-muted: #343b46; --ms-pill: var(--margin-primary, #ffffffd9); --ms-selected: var(--margin-primary-fg, #171d28); --ms-rim: #ffffff90; }
-html.margin-search[data-margin-theme="dark"] { --ms-glass: rgb(22 25 31 / .72); --ms-ink: #f1f4f8; --ms-muted: #e1e6ed; --ms-pill: var(--margin-primary, #f2f5f8); --ms-selected: var(--margin-primary-fg, #202630); --ms-rim: #ffffff40; }
+html.margin-search {
+  --m-search-surface: color-mix(in srgb, var(--m-surface) 96%, transparent);
+  --ms-tint: 252 251 248; --ms-alpha: .36; --ms-spec: .95;
+  --ms-hi: .78; --ms-lo: .38; --ms-meniscus: rgb(24 22 20 / .11);
+  --ms-shadow: 0 1px 4px rgb(24 22 20 / .07), 0 6px 18px -4px rgb(24 22 20 / .11);
+  --ms-ink: #242831; --ms-muted: #343b46; --ms-badge: rgb(23 24 26 / .06);
+  --ms-pill: var(--margin-primary, #ffffffd9); --ms-selected: var(--margin-primary-fg, #171d28);
+  --ms-pill-sheen: linear-gradient(180deg, rgb(255 255 255 / .10), transparent 44%, rgb(0 0 0 / .07));
+  --ms-pill-hi: .54; --ms-pill-lo: .22;
+  --ms-pill-shadow: inset 0 1px 0 rgb(255 255 255 / .92), inset 0 -1px 1px -.5px rgb(0 0 0 / .12), 0 0 0 .5px rgb(0 0 0 / .14), 0 3px 10px -3px rgb(0 0 0 / .22);
+}
+html.margin-search[data-margin-theme="dark"] {
+  --ms-tint: 20 20 22; --ms-hi: .34; --ms-lo: .16; --ms-meniscus: rgb(0 0 0 / .28);
+  --ms-shadow: 0 1px 4px rgb(0 0 0 / .26), 0 8px 22px -6px rgb(0 0 0 / .38);
+  --ms-ink: #f1f4f8; --ms-muted: rgb(255 255 255 / .78); --ms-badge: rgb(255 255 255 / .10);
+  --ms-pill: var(--margin-primary, #f2f5f8); --ms-selected: var(--margin-primary-fg, #202630);
+  --ms-pill-sheen: linear-gradient(180deg, rgb(255 255 255 / .22), rgb(255 255 255 / .05) 48%, transparent);
+  --ms-pill-hi: .62; --ms-pill-lo: .26;
+  --ms-pill-shadow: inset 0 -1px 0 -.25px rgb(255 255 255 / .18), 0 0 0 .5px rgb(0 0 0 / .45), 0 4px 12px -4px rgb(0 0 0 / .36);
+}
+html.margin-search[data-margin-glass="liquid"][data-margin-glass-preset="prism"] {
+  --ms-alpha: .24; --ms-spec: 1.18; --ms-crystal: 0 0 0 .5px rgb(255 255 255 / .42),;
+  --ms-facet: linear-gradient(135deg, rgb(255 255 255 / .24), transparent 54%, rgb(255 255 255 / .10));
+}
+html.margin-search[data-margin-glass="liquid"][data-margin-glass-preset="prism"][data-margin-theme="dark"] {
+  --ms-crystal: 0 0 0 .5px rgb(255 255 255 / .24),;
+}
+html.margin-search[data-margin-glass="soft"] { --ms-alpha: .54; --ms-spec: .80; }
+html.margin-search[data-margin-glass="soft"][data-margin-theme="dark"] { --ms-alpha: .50; }
+html.margin-search :is(.search-input-wrap, .vui_tabs--nav, .search-condition-row, .i_button_more, .date-trigger) {
+  position: relative; box-sizing: border-box; border-radius: 999px !important;
+  border: 1px solid transparent !important; background: var(--ms-solid, rgb(var(--ms-tint) / var(--ms-fill, var(--ms-alpha)))) !important;
+  --ms-edge: inset 1px 1px 0 -.25px rgb(255 255 255 / calc(var(--ms-hi) * var(--ms-spec))),
+    inset -1px -1px 0 -.25px rgb(255 255 255 / calc(var(--ms-lo) * var(--ms-spec))),
+    inset 0 -1.5px 2px -.5px var(--ms-meniscus), var(--ms-shadow);
+  box-shadow: var(--ms-surface-shadow, var(--ms-edge)) !important;
+  backdrop-filter: blur(5px) saturate(1.25);
+}
 html.margin-search .search-tabs,
 html.margin-search .search-conditions {
   background: transparent !important; border: 0 !important; box-sizing: border-box;
 }
-html.margin-search .search-conditions { padding-block: 0; margin-top: 16px !important; }
-html.margin-search .search-conditions .date-trigger {
-  background: var(--m-chip) !important; color: var(--m-ink) !important; border: 1px solid var(--m-line);
-}
+html.margin-search .search-tabs { margin-top: 0 !important; }
+html.margin-search .search-conditions { padding-block: 0; margin-top: 12px !important; }
 html.margin-search .search-conditions .separator,
 html.margin-search .search-conditions .search-channel-item { color: var(--m-muted) !important; }
-html.margin-search .search-header { padding-top: 0; margin-top: 4px; margin-bottom: 14px; }
-/* 搜索框与映间顶栏的搜索同一种样子：44px 玻璃胶囊、细描边、内高光、无黑色按钮（回车搜索） */
+html.margin-search .search-conditions .separator { opacity: .5; }
+html.margin-search .search-header { position: relative; z-index: 40 !important; padding-top: 0; margin-top: 4px; margin-bottom: 22px; }
 html.margin-search .search-input-wrap {
-  height: 44px !important; width: 640px !important; max-width: calc(100vw - 96px); padding: 0 8px 0 16px !important; gap: 10px;
-  border-radius: 999px !important; border: 1px solid var(--m-line) !important;
-  background: color-mix(in srgb, var(--m-surface) 72%, transparent) !important; backdrop-filter: blur(16px) saturate(1.6);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .55), var(--sh-sm) !important;
-  transition: background-color .2s, border-color .2s;
+  z-index: 2;
+  height: 44px !important; width: 640px !important; max-width: calc(100vw - 96px); padding: 0 10px 0 16px !important; gap: 10px;
+  transition: border-color .2s;
 }
-html.margin-search[data-margin-theme="dark"] .search-input-wrap { box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), var(--sh-sm) !important; }
-html.margin-search[data-margin-glass="liquid"] .search-input-wrap[data-material="lens"] {
-  background: var(--ms-glass) !important; border-color: var(--ms-rim) !important;
-  box-shadow: inset 0 1.5px 1px #ffffff50, inset 0 -1px 1px #00000020, var(--sh-sm) !important;
+html.margin-search .search-input-wrap:focus-within {
+  --ms-hi: .90; --ms-lo: .42;
+  --ms-focus-accent: var(--margin-primary, var(--m-accent, var(--ms-ink)));
+  border-color: color-mix(in srgb, var(--ms-focus-accent) 44%, rgb(255 255 255 / .24)) !important;
+  --ms-surface-shadow: var(--ms-edge), 0 10px 28px -8px rgb(24 22 20 / .16);
 }
-/* 和顶栏外壳共用顶光、冷色底缘；留住原生边框的几何尺寸与聚焦反馈。 */
-html.margin-search[data-margin-theme="dark"][data-margin-glass="liquid"] .search-input-wrap:where([data-material="lens"]:not(:focus-within)) {
-  border-color: transparent !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .34), inset 0 -1px 0 rgb(120 137 151 / .20), 0 3px 8px -4px rgb(5 9 19 / .4) !important;
+html.margin-search[data-margin-theme="dark"] .search-input-wrap:focus-within {
+  --ms-hi: .54; --ms-lo: .24; --ms-tint: 30 34 42;
+  border-color: color-mix(in srgb, var(--ms-focus-accent) 38%, rgb(255 255 255 / .18)) !important;
+  --ms-surface-shadow: var(--ms-edge), 0 12px 32px -8px rgb(0 0 0 / .48);
 }
-html.margin-search .search-input-wrap:focus-within { background: var(--m-surface) !important; border-color: color-mix(in srgb, var(--m-ink) 18%, transparent) !important; }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  html.margin-search[data-margin-glass] .search-input-wrap[data-material="lens"] { background: var(--m-surface) !important; backdrop-filter: none !important; }
+html.margin-search .search-input-wrap > :is(.search-icon, .search-input-el, .clear-icon) { z-index: 1; }
+html.margin-search .search-input-wrap .lg-ripples {
+  position: absolute; inset: 0; pointer-events: none; z-index: 0; border-radius: inherit; overflow: hidden;
 }
-@media (prefers-contrast: more), (forced-colors: active) {
-  html.margin-search[data-margin-glass] .search-input-wrap[data-material="lens"] { border-color: currentColor !important; box-shadow: none !important; }
-  html.margin-search .search-input-wrap:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+html.margin-search .search-input-wrap .lg-glow {
+  position: absolute; top: 0; left: 0; width: 220px; height: 220px; opacity: 0; transition: opacity 220ms ease-out;
+  background: radial-gradient(circle, rgb(255 255 255 / calc(var(--ms-hi) * .45)), transparent 72%);
 }
+html.margin-search .search-input-wrap .lg-ripple {
+  position: absolute; width: var(--rr); height: var(--rr); border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / .42); box-shadow: inset 0 0 4px rgb(255 255 255 / .16);
+  translate: -50% -50%; animation: margin-search-ripple 640ms cubic-bezier(.16, 1, .3, 1) both;
+}
+@keyframes margin-search-ripple { from { transform: scale(.06); opacity: .64; } to { transform: scale(1); opacity: 0; } }
 html.margin-search .search-input-el { flex: 1 !important; padding: 0 !important; margin: 0 !important; text-align: left !important; font: 400 14px/1 "Geist", "Margin Sans SC", "PingFang SC", "Microsoft YaHei", "Arial Unicode MS", "Sinhala MN", "Nirmala UI", "Noto Sans Sinhala", system-ui, sans-serif !important; color: var(--m-ink) !important; letter-spacing: 0; }
 html.margin-search .search-input-el::placeholder { color: var(--m-faint) !important; }
 html.margin-search .search-input-wrap svg, html.margin-search .search-input-wrap .search-input-icon { color: var(--m-faint) !important; width: 18px; height: 18px; }
@@ -94,62 +132,121 @@ html.margin-search .search-button { display: none !important; }
 /* v0.23.0 清空按钮：B 站把它绝对定位在「搜索」按钮左边，按钮隐藏后就悬在中间——放回最右，做成小圆钮 */
 html.margin-search .search-input-wrap .search-icon { order: 1; flex: none; }
 html.margin-search .search-input-wrap .search-input-el { order: 2; }
-html.margin-search .search-input-wrap .clear-icon { order: 3; position: static !important; inset: auto !important; transform: none !important; flex: none; width: 28px !important; height: 28px !important; padding: 6px; margin: 0 !important; border-radius: 999px; box-sizing: border-box; background: var(--m-chip); fill: var(--m-muted) !important; color: var(--m-muted) !important; cursor: pointer; transition: background-color .15s, fill .15s; }
+html.margin-search .search-input-wrap .clear-icon { order: 3; position: static !important; inset: auto !important; transform: none !important; flex: none; width: 24px !important; height: 24px !important; padding: 3px; margin: 0 !important; border-radius: 999px; box-sizing: border-box; background: transparent; fill: rgb(23 24 26 / .32) !important; color: rgb(23 24 26 / .32) !important; cursor: pointer; transition: background-color .16s ease-out, color .16s ease-out, fill .16s ease-out, transform .14s ease-out; }
+html.margin-search[data-margin-theme="dark"] .search-input-wrap .clear-icon { background: transparent; color: rgb(255 255 255 / .36) !important; fill: rgb(255 255 255 / .36) !important; }
 html.margin-search .search-input-wrap .clear-icon path { fill: currentColor !important; }
-html.margin-search .search-input-wrap .clear-icon:hover { color: var(--m-ink) !important; background: color-mix(in srgb, var(--m-ink) 12%, transparent); }
-/* 聚焦压暗：输入时结果区暗下去，只留搜索框和联想 */
-html.margin-search body::after { content: ""; position: fixed; inset: 0; z-index: 39; pointer-events: none; opacity: 0; background: rgb(20 20 22 / .28); transition: opacity .3s cubic-bezier(.23, 1, .32, 1); }
-html.margin-search[data-margin-theme="dark"] body::after { background: rgb(0 0 0 / .5); }
-html.margin-search:has(.search-input-wrap:focus-within) body::after { opacity: 1; }
+html.margin-search .search-input-wrap .clear-icon:hover { color: rgb(23 24 26 / .64) !important; fill: rgb(23 24 26 / .64) !important; background: rgb(23 24 26 / .07); }
+html.margin-search[data-margin-theme="dark"] .search-input-wrap .clear-icon:hover { color: rgb(255 255 255 / .72) !important; fill: rgb(255 255 255 / .72) !important; background: rgb(255 255 255 / .10); }
+html.margin-search .search-input-wrap .clear-icon:active { transform: scale(.92) !important; }
+/* 聚焦压暗：输入时结果区暗下去，只留搜索框和联想；由 search-controls.ts 同步状态类，避免 html:has(...) 影响全局样式失效集 */
+html.margin-search body::after { content: ""; position: fixed; inset: 0; z-index: 39; pointer-events: none; opacity: 0; background: rgb(20 20 22 / .16); transition: opacity .3s cubic-bezier(.23, 1, .32, 1); }
+html.margin-search[data-margin-theme="dark"] body::after { background: rgb(0 0 0 / .34); }
+html.margin-search.margin-search-focus body::after { opacity: 1; }
 
 /* 21st segmented controls: native category/sort nodes, compact optical surfaces. */
 html.margin-search .search-line { display: none !important; }
 html.margin-search .search-tabs .vui_tabs { width: fit-content; max-width: 100%; }
 html.margin-search .search-tabs .vui_tabs--navbar { overflow: visible; height: auto !important; min-height: 0 !important; }
-html.margin-search :is(.vui_tabs--nav, .search-condition-row, .i_button_more) {
-  position: relative; isolation: isolate; width: fit-content; max-width: min(100%, calc(100vw - 128px)); box-sizing: border-box;
-  background: var(--ms-glass) !important; color: var(--ms-ink); border: 1px solid var(--ms-rim) !important;
-  border-radius: 999px !important; padding: 4px !important;
-  box-shadow: inset 0 1px 0 var(--ms-rim), inset 0 -1px 0 #00000014, 0 5px 18px #00000018;
-  backdrop-filter: blur(5px) saturate(125%);
+html.margin-search :is(.vui_tabs--nav, .search-condition-row) {
+  isolation: isolate; width: fit-content; max-width: min(100%, calc(100vw - 128px)); height: 42px !important;
+  display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; padding: 4px !important;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
-html.margin-search :is(.vui_tabs--nav, .search-condition-row) { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+html.margin-search :is(.search-condition-row, .i_button_more) {
+  --ms-fill: calc(var(--ms-alpha) - .10);
+  --ms-shadow: 0 2px 8px -3px rgb(0 0 0 / .16);
+  --ms-hi: .55; --ms-lo: .24;
+}
+html.margin-search[data-margin-theme="dark"] :is(.search-condition-row, .i_button_more) {
+  --ms-hi: .28; --ms-lo: .12;
+}
 html.margin-search :is(.vui_tabs--nav, .search-condition-row)::before {
-  content: ''; position: absolute; top: 0; left: 0; pointer-events: none; background: var(--ms-pill); border-radius: 999px;
+  content: ''; position: absolute; top: 0; left: 0; pointer-events: none; border-radius: 999px;
+  background-color: var(--ms-pill); background-image: var(--ms-facet, none), var(--ms-pill-sheen);
   width: var(--ms-w, 0); height: var(--ms-h, 0); transform: translate(var(--ms-x, 0), var(--ms-y, 0));
-  box-shadow: inset 0 1px 0 #fff9, 0 1px 3px #0002;
-  transition: transform .45s cubic-bezier(.2,.95,.25,1.08), width .45s cubic-bezier(.2,.95,.25,1.08), height .2s;
+  box-shadow: inset 1px 1px 0 -.25px rgb(255 255 255 / var(--ms-pill-hi)),
+    inset -1px -1px 0 -.25px rgb(255 255 255 / var(--ms-pill-lo)), var(--ms-crystal,) var(--ms-pill-shadow);
+  transition: transform .45s cubic-bezier(.22, 1.08, .32, 1), width .45s cubic-bezier(.22, 1.08, .32, 1);
 }
 html.margin-search .vui_tabs--nav-item { position: relative; flex: none; margin: 0 !important; padding: 0 !important; color: var(--ms-muted) !important; font: 500 13px/1 var(--m-sans) !important; }
 html.margin-search .vui_tabs--nav-link { display: flex; align-items: center; gap: 6px; height: 32px !important; padding: 0 14px !important; border-radius: 999px; }
 html.margin-search .search-tabs .vui_tabs .vui_tabs--nav.vui_tabs--nav-pl0 > .vui_tabs--nav-item:first-child > .vui_tabs--nav-link { padding-left: 14px !important; }
-html.margin-search .vui_tabs--nav-text { font-size: 13px !important; }
-html.margin-search .vui_tabs--nav-item-active, html.margin-search .vui_tabs--nav-item-active .vui_tabs--nav-text { color: var(--ms-selected) !important; font-family: var(--m-sans) !important; }
+html.margin-search .vui_tabs--nav-text { font-size: 14px !important; }
+html.margin-search .vui_tabs--nav-item-active, html.margin-search .vui_tabs--nav-item-active .vui_tabs--nav-text { color: var(--ms-selected) !important; font-family: var(--m-sans) !important; font-weight: 600 !important; }
 html.margin-search .vui_tabs--nav-bar, html.margin-search .vui_tabs--nav-slider, html.margin-search .vui_tabs--nav-link-active::after { display: none !important; }
-html.margin-search .vui_tabs--nav-num { font: 500 10px/1 var(--m-mono) !important; color: inherit !important; background: #00000015 !important; opacity: 1 !important; padding: 2px 4px; border-radius: 999px; }
-html.margin-search .vui_tabs--nav-item-active .vui_tabs--nav-num { color: var(--ms-selected) !important; background: #00000014 !important; }
+html.margin-search .vui_tabs--nav-num { font: 500 11px/1 var(--m-mono, monospace) !important; font-variant-numeric: tabular-nums !important; color: inherit !important; background: var(--ms-badge) !important; opacity: 1 !important; padding: 2px 6px !important; border-radius: 999px; }
+html.margin-search .vui_tabs--nav-num[data-margin-zero] { opacity: .48 !important; }
+html.margin-search .vui_tabs--nav-item-active .vui_tabs--nav-num {
+  color: var(--ms-selected) !important; background: color-mix(in srgb, currentColor 14%, transparent) !important;
+}
 html.margin-search .vui_tabs--nav-num:empty::before { content: '…'; }
 html.margin-search .conditions-order { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
 html.margin-search .more-conditions .search-condition-row { margin-top: 8px; }
+html.margin-search .more-conditions .search-condition-row::before {
+  opacity: .72; box-shadow: inset 1px 1px 0 -.25px rgb(255 255 255 / .38), 0 0 0 .5px rgb(0 0 0 / .18);
+}
+html.margin-search .more-conditions .search-condition-row .vui_button--active { font-weight: 500 !important; }
 html.margin-search .more-conditions .search-condition-row > :is(.mt_sm,.mr_sm),
 html.margin-search .more-conditions .search-channel-item { margin-block: 0 !important; }
 html.margin-search .search-date-picker__trigger { display: flex; align-items: center; gap: 8px; height: 32px; }
-html.margin-search .search-conditions .date-trigger { height: 32px !important; min-height: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding-block: 0 !important; font: 500 13px/1 var(--m-sans) !important; }
-html.margin-search .search-conditions .vui_button {
+html.margin-search .search-conditions .search-condition-row .date-trigger {
+  --ms-fill: 0; --ms-shadow: none;
+  --ms-surface-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ms-ink) 16%, transparent);
+  height: 32px !important; min-height: 0; display: flex; align-items: center; justify-content: center;
+  padding: 0 12px !important; font: 500 13px/1 var(--m-sans) !important; color: var(--ms-muted) !important;
+  backdrop-filter: none !important;
+}
+html.margin-search .search-conditions .search-condition-row .date-trigger:hover {
+  background: color-mix(in srgb, var(--ms-ink) 6%, var(--ms-solid, transparent)) !important; color: var(--ms-ink) !important;
+}
+html.margin-search .search-conditions .vui_button:where(:not(.i_button_more, .date-trigger)) {
   position: relative; flex: none; height: 32px; margin: 0 !important; padding: 0 14px !important;
   border: 0 !important; border-radius: 999px !important; background: transparent !important; color: var(--ms-muted) !important; font: 500 13px/1 var(--m-sans) !important;
 }
 html.margin-search .search-conditions .vui_button--active { color: var(--ms-selected) !important; }
-html.margin-search .search-conditions .i_button_more { height: 42px; padding: 0 16px !important; color: var(--ms-ink) !important; background: var(--ms-glass) !important; border: 1px solid var(--ms-rim) !important; margin-left: auto !important; }
-html.margin-search :is(.vui_tabs--nav-link, .search-conditions .vui_button):not(.vui_button--active):hover { background-color: #ffffff0d !important; }
+html.margin-search:not([data-margin-theme="dark"]) .search-conditions .vui_button:where(:not(.i_button_more, .date-trigger, .vui_button--active)) { color: #4a515c !important; }
+html.margin-search[data-margin-theme="dark"] .search-conditions .vui_button:where(:not(.i_button_more, .date-trigger, .vui_button--active)) { color: rgb(255 255 255 / .64) !important; }
+html.margin-search .search-conditions .i_button_more {
+  height: 42px !important; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 16px !important; margin-left: auto !important; color: var(--ms-ink) !important;
+  font: 500 13px/1 var(--m-sans) !important; transition: transform .16s ease-out;
+}
+html.margin-search .search-conditions .i_button_more:hover { --ms-hi: .84; --ms-lo: .36; }
+html.margin-search .search-conditions .i_button_more:active { transform: scale(.97); }
+html.margin-search .search-conditions.margin-more-open .i_button_more {
+  --ms-fill: calc(var(--ms-alpha) + .06); --ms-hi: .82; --ms-lo: .36;
+}
+html.margin-search[data-margin-theme="dark"] .search-conditions.margin-more-open .i_button_more {
+  --ms-hi: .54; --ms-lo: .24;
+}
+html.margin-search .search-conditions .i_button_more svg { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
+html.margin-search .search-conditions.margin-more-open .i_button_more svg { transform: rotate(180deg); }
+html.margin-search .vui_tabs--nav-item:not(.vui_tabs--nav-item-active) .vui_tabs--nav-link:hover,
+html.margin-search .search-condition-row .vui_button:not(.vui_button--active, .date-trigger):hover { background-color: color-mix(in srgb, var(--ms-ink) 6%, transparent) !important; }
 html.margin-search :is(.vui_tabs--nav-item-active .vui_tabs--nav-link, .search-conditions .vui_button--active):hover { background: transparent !important; }
 html.margin-search :is(.vui_tabs--nav-item, .search-conditions .vui_button):focus-visible { outline: 2px solid var(--m-accent); outline-offset: -2px; }
-html.margin-search[data-margin-glass="flat"] :is(.vui_tabs--nav, .search-condition-row, .i_button_more) { background: var(--m-surface) !important; backdrop-filter: none !important; }
-@media (prefers-reduced-transparency: reduce) {
-  html.margin-search :is(.vui_tabs--nav, .search-condition-row, .i_button_more) { background: var(--m-surface) !important; backdrop-filter: none !important; }
+html.margin-search[data-margin-glass="soft"] :is(.search-input-wrap, .vui_tabs--nav, .search-condition-row, .i_button_more, .date-trigger) { backdrop-filter: blur(10px) saturate(1.25) !important; }
+html.margin-search[data-margin-glass="flat"] { --ms-solid: var(--m-surface); --ms-surface-shadow: none; }
+html.margin-search[data-margin-glass="flat"] .search-input-wrap:focus-within { --ms-surface-shadow: none; }
+html.margin-search[data-margin-glass="flat"] :is(.search-input-wrap, .vui_tabs--nav, .search-condition-row, .i_button_more, .date-trigger) { backdrop-filter: none !important; }
+html.margin-search[data-margin-glass="flat"] :is(.vui_tabs--nav, .search-condition-row)::before { background-image: none; box-shadow: none; }
+html.margin-search[data-margin-glass="flat"] .lg-ripples { display: none; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html.margin-search { --ms-solid: var(--m-surface); --ms-surface-shadow: none; }
+  html.margin-search[data-margin-glass] :is(.search-input-wrap, .vui_tabs--nav, .search-condition-row, .i_button_more, .date-trigger) { backdrop-filter: none !important; }
+  html.margin-search .search-input-wrap:focus-within { --ms-surface-shadow: none; }
+  html.margin-search :is(.vui_tabs--nav, .search-condition-row, .more-conditions .search-condition-row)::before { background-image: none; box-shadow: none; }
+  html.margin-search .lg-ripples { display: none; }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  html.margin-search .search-input-wrap, html.margin-search .search-conditions .date-trigger { border-color: currentColor !important; }
+  html.margin-search .search-input-wrap:focus-within { border-color: currentColor !important; outline: 2px solid currentColor; outline-offset: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html.margin-search :is(.vui_tabs--nav, .search-condition-row)::before { transition: none !important; }
+  html.margin-search .search-conditions .i_button_more:active { transition: none; transform: none; }
+  html.margin-search .search-conditions .i_button_more svg { transition: none; }
+  html.margin-search .lg-ripples { display: none; }
 }
 
 /* 视频卡片 */
@@ -343,21 +440,217 @@ html.margin-page .popular-top-tips, html.margin-page .weekly-header, html.margin
 html.margin-page .video-card .up-name, html.margin-page .video-card .video-stat, html.margin-page .rank-item .detail,
 html.margin-page .rank-tips, html.margin-page .popular-tips { color: var(--m-muted) !important; }
 
-/* 搜索联想：盖在结果之上，不透明卡片 */
-html.margin-search .search-header, html.margin-search .search-input { position: relative; z-index: 40 !important; }
-html.margin-search .search-panel, html.margin-search .search-panel-popover {
-  z-index: 1003 !important; margin-top: 8px; padding: 6px !important;
-  background: var(--m-surface) !important; border: 1px solid var(--m-line) !important; border-radius: 16px !important;
-  box-shadow: var(--ring), var(--sh-md) !important;
-  transform-origin: top center; animation: m-panel-in .3s cubic-bezier(.23, 1, .32, 1) both;
+/* 搜索联想 / 历史 / 热搜：Kora 烟熏厚玻璃兄弟底板（绕过输入框 Backdrop Root）+ 21st.dev Caliper UI 滑动行高亮与键盘提示底栏 */
+html.margin-search .search-input { position: relative; z-index: 40 !important; }
+html.margin-search .ms-panel-glass {
+  position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; box-sizing: border-box;
+  border-radius: calc(24px * var(--margin-rk, 1));
+  overflow: hidden;
+  --ms-p-bg: rgb(252 251 248 / .78);
+  --ms-p-blur: 22px; --ms-p-sat: 1.42;
+  --ms-p-line: rgb(23 24 26 / .08);
+  --ms-p-hl: rgb(255 255 255 / .74);
+  --ms-p-hl-ring: inset 0 1px 0 rgb(255 255 255 / .94), 0 0 0 .5px rgb(23 24 26 / .06), 0 1px 4px rgb(24 22 20 / .08);
+  --ms-p-foot-bg: rgb(23 24 26 / .028);
+  --ms-p-kbd-bg: rgb(255 255 255 / .62);
+  --ms-p-rim:
+    inset 1px 1px 0 -.25px rgb(255 255 255 / .86),
+    inset -1px -1px 0 -.25px rgb(255 255 255 / .42),
+    inset 0 -1.5px 2px -.5px rgb(24 22 20 / .08);
+  --ms-p-shadow: 0 16px 44px -10px rgb(24 22 20 / .22), 0 2px 10px -2px rgb(24 22 20 / .10);
+  background: var(--ms-p-bg);
+  backdrop-filter: blur(var(--ms-p-blur)) saturate(var(--ms-p-sat));
+  box-shadow: var(--ms-p-rim), var(--ms-p-shadow);
+  opacity: 0; transform: translate3d(0, -6px, 0) scale(.988); transform-origin: top center;
+  transition: opacity .20s cubic-bezier(.22, 1, .36, 1), transform .24s cubic-bezier(.22, 1, .36, 1), height .18s cubic-bezier(.22, 1, .36, 1);
 }
-@keyframes m-panel-in { from { opacity: 0; transform: translateY(-6px) scale(.98); clip-path: inset(0 0 70% 0 round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
-html.margin-search .search-panel .suggest-item, html.margin-search .search-panel .history-item, html.margin-search .search-panel .trending-item { animation: m-opt-in .3s cubic-bezier(.23, 1, .32, 1) both; animation-delay: 60ms; }
-@keyframes m-opt-in { from { opacity: 0; transform: translateY(4px); } }
-html.margin-search .search-panel .suggestions, html.margin-search .search-panel .suggest-item { background: transparent !important; }
-html.margin-search .search-panel .suggest-item { border-radius: 10px; padding: 0 12px !important; color: var(--m-ink) !important; }
-html.margin-search .search-panel .suggest-item:hover, html.margin-search .search-panel .suggest-item.is-focus { background: var(--m-chip) !important; }
-html.margin-search .search-panel .suggest_high_light, html.margin-search .search-panel em { color: var(--m-accent) !important; font-style: normal; }
+html.margin-search .ms-panel-glass[data-open="true"] { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+html.margin-search[data-margin-theme="dark"] .ms-panel-glass {
+  --ms-p-bg: rgb(18 20 24 / .74);
+  --ms-p-sat: 1.48;
+  --ms-p-line: rgb(255 255 255 / .08);
+  --ms-p-hl: rgb(255 255 255 / .10);
+  --ms-p-hl-ring: inset 0 1px 0 rgb(255 255 255 / .15), 0 2px 8px rgb(0 0 0 / .18);
+  --ms-p-foot-bg: rgb(255 255 255 / .025);
+  --ms-p-kbd-bg: rgb(255 255 255 / .07);
+  --ms-p-rim:
+    inset 1px 1px 0 -.25px rgb(255 255 255 / .30),
+    inset -1px -1px 0 -.25px rgb(255 255 255 / .12),
+    inset 0 -1.5px 2px -.5px rgb(0 0 0 / .28);
+  --ms-p-shadow: 0 22px 56px -10px rgb(0 0 0 / .60), 0 4px 16px -2px rgb(0 0 0 / .36);
+}
+html.margin-search[data-margin-glass="liquid"][data-margin-glass-preset="prism"] .ms-panel-glass {
+  --ms-p-bg: rgb(252 251 248 / .68); --ms-p-blur: 16px; --ms-p-sat: 1.50;
+}
+html.margin-search[data-margin-glass="liquid"][data-margin-glass-preset="prism"][data-margin-theme="dark"] .ms-panel-glass {
+  --ms-p-bg: rgb(16 18 22 / .64); --ms-p-blur: 16px; --ms-p-sat: 1.56;
+  --ms-p-rim:
+    inset 1px 1px 0 -.25px rgb(255 255 255 / .40),
+    inset -1px -1px 0 -.25px rgb(255 255 255 / .18),
+    inset 0 -1.5px 2px -.5px rgb(0 0 0 / .30);
+}
+html.margin-search[data-margin-glass="soft"] .ms-panel-glass {
+  --ms-p-bg: rgb(250 249 246 / .86); --ms-p-blur: 16px; --ms-p-sat: 1.24;
+}
+html.margin-search[data-margin-glass="soft"][data-margin-theme="dark"] .ms-panel-glass {
+  --ms-p-bg: rgb(22 22 26 / .82); --ms-p-blur: 16px; --ms-p-sat: 1.28;
+}
+html.margin-search[data-margin-glass="flat"] .ms-panel-glass {
+  background: var(--m-surface); backdrop-filter: none;
+  box-shadow: var(--ring), var(--sh-md);
+}
+html.margin-search .ms-row-hl {
+  position: absolute; top: 0; left: 0; border-radius: calc(10px * var(--margin-rk, 1));
+  background: var(--ms-p-hl); box-shadow: var(--ms-p-hl-ring);
+  opacity: 0; pointer-events: none; will-change: transform, width, height, opacity;
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), width .18s cubic-bezier(.22, 1, .36, 1), height .16s cubic-bezier(.22, 1, .36, 1), opacity .14s ease-out;
+}
+html.margin-search .ms-row-hl[data-on="true"] { opacity: 1; }
+html.margin-search .ms-row-hl[data-instant="true"] { transition: opacity .12s ease-out !important; }
+html.margin-search .ms-panel-foot {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 34px; padding: 0 14px;
+  display: flex; align-items: center; gap: 16px; box-sizing: border-box;
+  border-top: 1px solid var(--ms-p-line); background: var(--ms-p-foot-bg);
+  color: var(--m-faint); font: 400 11px/1 var(--m-sans);
+}
+html.margin-search .ms-foot-keys { display: inline-flex; align-items: center; gap: 5px; }
+html.margin-search .ms-foot-keys kbd {
+  display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 5px; border: 1px solid var(--ms-p-line); background: var(--ms-p-kbd-bg);
+  color: var(--m-muted); font: 500 10px/1 var(--m-mono, monospace);
+}
+
+html.margin-search .search-panel, html.margin-search .search-panel-popover {
+  position: absolute !important; left: -1px !important; right: -1px !important; width: auto !important;
+  top: calc(100% + 11px) !important; margin-top: 0 !important;
+  z-index: 1003 !important; padding: 8px 8px 42px !important; box-sizing: border-box !important;
+  border-radius: calc(24px * var(--margin-rk, 1)) !important;
+  background: var(--m-surface) !important; border: 1px solid var(--m-line) !important;
+  box-shadow: var(--ring), var(--sh-md) !important;
+  transform-origin: top center; animation: m-panel-in .22s cubic-bezier(.22, 1, .36, 1) both;
+}
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] > :is(.search-panel, .search-panel-popover) {
+  background: transparent !important; border-color: transparent !important;
+  box-shadow: none !important; backdrop-filter: none !important;
+}
+@keyframes m-panel-in { from { opacity: 0; transform: translate3d(0, -6px, 0) scale(.988); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
+html.margin-search .search-panel .suggestions {
+  background: transparent !important; padding: 0 !important; margin: 0 !important;
+  max-height: min(410px, calc(100vh - 230px)); overflow-y: auto; scrollbar-width: thin;
+}
+html.margin-search .search-panel .suggest-item {
+  position: relative !important; display: block !important; box-sizing: border-box !important;
+  height: 38px !important; line-height: 38px !important; margin: 1px 0 !important;
+  padding: 0 36px 0 38px !important; border-radius: calc(10px * var(--margin-rk, 1)) !important;
+  background: transparent !important; color: var(--m-ink) !important;
+  font: 400 14px/38px "Geist", "Margin Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif !important;
+  white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important;
+  cursor: pointer; transition: color .14s ease-out;
+}
+html.margin-search .search-panel .suggest-item::before {
+  content: ""; position: absolute; left: 13px; top: 50%; width: 14px; height: 14px;
+  transform: translateY(-50%); background-color: var(--m-faint); pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: background-color .14s ease-out;
+}
+html.margin-search .search-panel .suggest-item::after {
+  content: "↵"; position: absolute; right: 12px; top: 50%;
+  transform: translate3d(-4px, -50%, 0); opacity: 0; pointer-events: none;
+  color: var(--m-muted); font: 500 11px/1 var(--m-mono, monospace);
+  transition: opacity .15s ease-out, transform .18s cubic-bezier(.22, 1, .36, 1);
+}
+html.margin-search .search-panel .suggest-item:is(:hover, .is-focus, :focus)::before { background-color: var(--m-ink); }
+html.margin-search .search-panel .suggest-item:is(:hover, .is-focus, :focus)::after { opacity: .62; transform: translate3d(0, -50%, 0); }
+html.margin-search .search-input-wrap:not([data-ms-panel-open="true"]) .search-panel .suggest-item:is(:hover, .is-focus) { background: var(--m-chip) !important; }
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .suggest-item:is(:hover, .is-focus, :focus) { background: transparent !important; }
+html.margin-search .search-panel .suggest_high_light, html.margin-search .search-panel em {
+  color: color-mix(in srgb, var(--margin-primary, var(--m-accent)) 88%, #000 12%) !important;
+  font-style: normal !important; font-weight: 600 !important;
+}
+html.margin-search[data-margin-theme="dark"] .search-panel .suggest_high_light,
+html.margin-search[data-margin-theme="dark"] .search-panel em {
+  color: color-mix(in srgb, var(--margin-primary, var(--m-accent)) 74%, #fff 26%) !important;
+}
+
+/* 搜索历史与热搜双栏（空输入展开态） */
+html.margin-search .search-panel :is(.history, .trending) { padding: 4px 6px 6px !important; background: transparent !important; }
+html.margin-search .search-panel :is(.history, .trending) .header {
+  display: flex !important; align-items: center !important; justify-content: space-between !important;
+  margin: 0 0 6px !important; padding: 2px 6px 0 !important; height: auto !important;
+}
+html.margin-search .search-panel :is(.history, .trending) .header .title {
+  margin: 0 !important; padding: 0 !important; height: auto !important;
+  font: 500 11px/1.3 var(--m-sans) !important; letter-spacing: .04em; color: var(--m-faint) !important;
+}
+html.margin-search .search-panel .history .header .clear {
+  font: 400 12px/1 var(--m-sans) !important; color: var(--m-muted) !important;
+  padding: 4px 8px !important; border-radius: 999px; transition: background-color .15s, color .15s;
+}
+html.margin-search .search-panel .history .header .clear:hover { color: var(--m-ink) !important; background: var(--m-chip) !important; }
+html.margin-search .search-panel .histories-wrap { max-height: 92px; overflow: hidden; }
+html.margin-search .search-panel .histories { display: flex !important; flex-wrap: wrap !important; gap: 6px !important; margin: 0 0 6px !important; }
+html.margin-search .search-panel .history-item {
+  height: 28px !important; padding: 0 12px !important; margin: 0 !important; border-radius: 999px !important; border: 0 !important;
+  background: rgb(255 255 255 / .46) !important; color: var(--m-ink) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .70), 0 1px 2px rgb(24 22 20 / .05);
+  font: 400 12px/28px var(--m-sans) !important; transition: background-color .15s, box-shadow .15s;
+}
+html.margin-search[data-margin-theme="dark"] .search-panel .history-item {
+  background: rgb(255 255 255 / .065) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .11);
+}
+html.margin-search .search-panel .history-item:hover {
+  background: rgb(255 255 255 / .72) !important;
+}
+html.margin-search[data-margin-theme="dark"] .search-panel .history-item:hover {
+  background: rgb(255 255 255 / .13) !important;
+}
+html.margin-search .search-panel .history + .trending {
+  margin-top: 6px !important; padding-top: 10px !important;
+  border-top: 1px solid rgb(23 24 26 / .08);
+}
+html.margin-search[data-margin-theme="dark"] .search-panel .history + .trending {
+  border-top-color: rgb(255 255 255 / .08);
+}
+html.margin-search .search-panel .trendings-double {
+  display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 2px 10px !important;
+}
+html.margin-search .search-panel .trendings-col { max-width: none !important; min-width: 0 !important; }
+html.margin-search .search-panel .trending-item {
+  display: flex !important; align-items: center !important; gap: 8px !important;
+  height: 36px !important; padding: 0 10px !important; border-radius: calc(10px * var(--margin-rk, 1)) !important;
+  background: transparent !important; color: var(--m-ink) !important; cursor: pointer;
+}
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .trending-item:is(:hover, .is-focus, :focus) { background: transparent !important; }
+html.margin-search .search-panel .trendings-rank {
+  flex: none; width: 18px !important; text-align: center;
+  font: 600 12px/1 var(--m-mono, monospace) !important; font-variant-numeric: tabular-nums;
+  color: var(--m-faint) !important;
+}
+html.margin-search .search-panel .trendings-rank.search-rank-top {
+  color: color-mix(in srgb, var(--margin-primary, var(--m-accent)) 88%, #000 12%) !important;
+}
+html.margin-search[data-margin-theme="dark"] .search-panel .trendings-rank.search-rank-top {
+  color: color-mix(in srgb, var(--margin-primary, var(--m-accent)) 74%, #fff 26%) !important;
+}
+html.margin-search .search-panel .trending-text {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 400 13px/1.4 var(--m-sans) !important; color: var(--m-ink) !important;
+}
+html.margin-search .search-panel .trending-mark { flex: none; height: 14px !important; width: auto !important; opacity: .9; }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html.margin-search .ms-panel-glass { background: var(--m-surface) !important; backdrop-filter: none !important; box-shadow: var(--ring), var(--sh-md) !important; }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  html.margin-search .ms-panel-glass { border: 1px solid currentColor; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.margin-search .ms-panel-glass, html.margin-search .ms-row-hl,
+  html.margin-search .search-panel, html.margin-search .search-panel-popover,
+  html.margin-search .search-panel .suggest-item::after { transition: none !important; animation: none !important; }
+}
 html.margin-search :is(.search-panel, .search-panel-popover) .history-fold-wrap { width: fit-content !important; min-width: 64px; white-space: nowrap !important; gap: 4px; }
 html.margin-search :is(.search-panel, .search-panel-popover) .history-fold-wrap .fold-text { width: auto !important; height: auto !important; flex: none; white-space: nowrap !important; }
 html.margin-search :is(.search-panel, .search-panel-popover) .history-fold-wrap .fold-icon { flex: none; margin-left: 0 !important; }

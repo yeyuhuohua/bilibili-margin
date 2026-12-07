@@ -26,8 +26,8 @@ export function packSyncPayload(settings: Settings, updatedAt = Date.now()): { p
       const bgDiff: Record<string, unknown> = {};
       const cur = settings.bg;
       const def = DEFAULTS.bg;
-      // 自定义图片只保存在本机 storage.local，不同步 image 模式避免另一台设备白屏。
-      if (cur.mode !== def.mode && cur.mode !== 'image') bgDiff.mode = cur.mode;
+      // 自定义图片与动态壁纸只保存在本机存储，不同步 image / wallpaper 模式避免另一台设备缺失资源。
+      if (cur.mode !== def.mode && cur.mode !== 'image' && cur.mode !== 'wallpaper') bgDiff.mode = cur.mode;
       if (cur.shader !== def.shader) bgDiff.shader = cur.shader;
       if (cur.intensity !== def.intensity) bgDiff.intensity = cur.intensity;
       if (!stableEqual(cur.pool ?? [], def.pool ?? [])) bgDiff.pool = cur.pool ?? [];
@@ -64,9 +64,9 @@ export function unpackSyncPayload(raw: unknown, current: Settings): { settings: 
     ...cleaned,
     cdn: current.cdn,
     syncSettings: current.syncSettings,
-    // 本机正在使用自定义背景图且远端未指定其他背景模式时，保留本机图片背景。
-    bg: current.bg.mode === 'image' && !(diff.bg && typeof diff.bg === 'object' && 'mode' in diff.bg)
-      ? { ...cleaned.bg, mode: 'image' }
+    // 本机正在使用自定义背景图或本地动态壁纸且远端未指定其他背景模式时，保留本机背景。
+    bg: (current.bg.mode === 'image' || current.bg.mode === 'wallpaper') && !(diff.bg && typeof diff.bg === 'object' && 'mode' in diff.bg)
+      ? { ...cleaned.bg, mode: current.bg.mode, wallpaperId: current.bg.wallpaperId }
       : cleaned.bg,
   };
   return { settings: merged, updatedAt: Math.floor(rec.updatedAt) };

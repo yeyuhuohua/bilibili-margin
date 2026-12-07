@@ -104,6 +104,15 @@ export async function replyNotice(target: ReplyTarget, message: string): Promise
 const person = (u: any): Person => ({ mid: u?.mid ?? 0, name: u?.nickname ?? u?.name ?? '', face: https(u?.avatar ?? u?.face) });
 const VERB: Record<string, string> = { video: '视频', reply: '评论', dynamic: '动态', article: '专栏', album: '动态' };
 
+function replyVerb(x: any): string {
+  const subject = x.item?.business || VERB[x.item?.type] || '内容';
+  if (subject === '评论' || x.item?.type === 'danmu') return `回复了我的${subject}`;
+  // counts 是评论条数；is_multi 仅表示多人。通知只附一条可定位的评论。
+  const count = Number(x.counts);
+  const quantity = Number.isSafeInteger(count) && count > 1 ? ` ${count} 条` : '';
+  return `${Number(x.is_multi) === 1 ? '等人' : ''}对我的${subject}发表了${quantity}评论`;
+}
+
 export function unread(): Promise<Unread> {
   if (unreadRequest) return unreadRequest;
   const revision = unreadRevision;
@@ -129,7 +138,7 @@ export async function replies(c: Page['cursor']): Promise<Page> {
   return {
     list: (d.items ?? []).map((x: any): Notice => ({
       id: x.id, kind: 'reply', users: [person(x.user)], more: 0, time: x.reply_time,
-      verb: `回复了我的${VERB[x.item?.type] ?? '内容'}`, content: x.item?.source_content ?? '',
+      verb: replyVerb(x), content: x.item?.source_content ?? '',
       quote: x.item?.target_reply_content || x.item?.root_reply_content || x.item?.title || '',
       title: x.item?.title ?? '', image: https(x.item?.image), url: jumpUrl('reply', x.item),
       replyTarget: parseReplyTarget(x.item), liked: Number(x.item?.like_state) === 1,
@@ -207,6 +216,16 @@ export async function systemRead(cursor: string, csrf: string): Promise<void> {
 export async function ackSession(talker: Id, seq: Id, csrf: string): Promise<void> {
   const body = new URLSearchParams({ talker_id: String(talker), session_type: '1', ack_seqno: String(seq), build: '0', mobi_app: 'web', csrf_token: csrf, csrf });
   const response = await fetch('https://api.vc.bilibili.com/session_svr/v1/session_svr/update_ack', { method: 'POST', credentials: 'include', body });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const result = await readMessageResponse(response);
+  if (result.code !== 0) throw new Error(result.message || result.msg || `code ${result.code}`);
+}
+
+/** 从当前用户的私信列表移除指定会话，聊天记录由 B 站保留。 */
+export async function removeSession(talker: Id, csrf: string): Promise<void> {
+  if (!csrf) throw new Error('登录状态已失效，请重新登录');
+  const body = new URLSearchParams({ talker_id: String(talker), session_type: '1', csrf_token: csrf, csrf, mobi_app: 'web' });
+  const response = await fetch('https://api.vc.bilibili.com/session_svr/v1/session_svr/remove_session', { method: 'POST', credentials: 'include', body });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const result = await readMessageResponse(response);
   if (result.code !== 0) throw new Error(result.message || result.msg || `code ${result.code}`);

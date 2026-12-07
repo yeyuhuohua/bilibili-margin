@@ -1,8 +1,9 @@
 import type { Settings } from '../../shared/settings';
+import { decimalId } from '../../shared/json';
 import { httpUrl } from '../../shared/url';
 import { parseVideoUrl } from '../../shared/video-modal';
 import { nav } from '../api/http';
-import { canRecallMessage, recallMessage, ackSession, ats, fillPeople, likes, markMsgRead, onMsgRead, maxSeq, mergeMessages, messages, readAllMessages, readAllSessions, replies, replyNotice, sessions, system, systemRead, unread, type MessageEmote, type Msg, type MsgCard, type Notice, type Page, type ReplyTarget, type Session, type Unread } from '../api/msg';
+import { canRecallMessage, recallMessage, removeSession, ackSession, ats, fillPeople, likes, markMsgRead, onMsgRead, maxSeq, mergeMessages, messages, readAllMessages, readAllSessions, replies, replyNotice, sessions, system, systemRead, unread, type MessageEmote, type Msg, type MsgCard, type Notice, type Page, type ReplyTarget, type Session, type Unread } from '../api/msg';
 import { dayBucket, fmtAgo, h, icon, ICONS } from '../dom';
 import { openLightbox } from './lightbox';
 import { toast } from './controls';
@@ -12,6 +13,7 @@ import { targetOfMsgCard } from '../filter-targets';
 import { createMessageComposer } from './message-composer';
 import { dynReplyLike } from '../api/dyn';
 import { messageEmotes, replyEmotes, textEmotes } from '../api/msg';
+import { createMessageEditor } from './message-editor';
 import { commentEmojiTools } from './comment-tools';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 import { PLAY_HERE } from './card-play';
@@ -326,6 +328,7 @@ export class MessageApp {
     this.pane.append(list, more);
     let cursor: Page['cursor'] = null;
     let bucket = '';
+    const seenReplyIds = new Set<string>();
     const fetcher = (c: Page['cursor']) => this.view === 'reply' ? replies(c) : this.view === 'at' ? ats(c) : this.view === 'like' ? likes(c) : system(csrf(), c);
     const load = async () => {
       more.disabled = true;
@@ -337,6 +340,11 @@ export class MessageApp {
         if (!first) this.feedPage++;
         list.querySelectorAll('.sk').forEach((n) => n.remove());
         p.list.forEach((n) => {
+          const id = n.kind === 'reply' ? decimalId(n.id) : undefined;
+          if (id && id !== '0') {
+            if (seenReplyIds.has(id)) return;
+            seenReplyIds.add(id);
+          }
           const b = dayBucket(n.time, true);
           if (b !== bucket) { bucket = b; list.append(h('div', { class: 'ms-day' }, h('span', {}, b))); }
           list.append(this.row(n));
@@ -430,11 +438,14 @@ export class MessageApp {
 
   private openReply(target: ReplyTarget, name: string | undefined, main: HTMLElement, acts: HTMLElement, button: HTMLButtonElement): void {
     const placeholder = name ? `回复 @${name}` : '写下回复';
-    const input = h('textarea', { class: 'ms-reply-in', rows: 2, maxlength: 1000, placeholder, 'aria-label': placeholder });
     const error = h('p', { class: 'ms-reply-err', role: 'status', hidden: true });
     const cancel = h('button', { class: 'ms-act ghost', type: 'button' }, '取消');
     const send = h('button', { class: 'ms-act', type: 'submit' }, '发送');
-    const picker = commentEmojiTools(input, text => { error.textContent = text; error.hidden = false; }, this.loadReplyPacks);
+    const say = (text: string) => { error.textContent = text; error.hidden = false; };
+    const editor = createMessageEditor(placeholder, say, 1000);
+    const input = editor.el;
+    input.classList.add('ms-reply-in');
+    const picker = commentEmojiTools(editor, say, this.loadReplyPacks);
     const box = h('form', { class: 'ms-reply-box' }, input, picker.panel, error, h('div', { class: 'ms-reply-foot' }, picker.emoji, cancel, send));
     let sending = false;
     const close = () => {
@@ -444,7 +455,8 @@ export class MessageApp {
     };
     const setSending = (value: boolean) => {
       sending = value;
-      input.disabled = picker.emoji.disabled = button.disabled = cancel.disabled = send.disabled = value;
+      editor.disabled(value);
+      picker.emoji.disabled = button.disabled = cancel.disabled = send.disabled = value;
       if (value) picker.close();
       send.textContent = value ? '发送中…' : '发送';
     };
@@ -464,8 +476,8 @@ export class MessageApp {
       error.hidden = true;
       setSending(true);
       try {
-        const sent = await replyNotice(target, input.value);
-        input.value = '';
+        const sent = await replyNotice(target, editor.value());
+        editor.clear();
         main.append(h('p', { class: 'ms-replied' }, '我回复：', this.replyText(sent.message)));
         toast(this.shell.app, '回复已发送');
         setSending(false);
@@ -743,8 +755,25 @@ export class MessageApp {
         if (composer.el.isConnected) paint(cache.list, true); else this.paintChat?.(id);
       }, refresh: () => load() });
     this.chatDispose = () => { closeMenu?.(); composer.dispose(); };
+    const remove = h('button', { class: 'ghost small wh-remove', type: 'button' }, '删除会话');
+    remove.onclick = async () => {
+      if (remove.disabled || !confirm(`从私信列表删除与「${name}」的会话？聊天记录会保留。`)) return;
+      remove.disabled = true;
+      try {
+        await removeSession(s.talker, csrf());
+        this.chatCache.delete(id);
+        if (this.view !== 'whisper') return;
+        if (remove.isConnected) history.replaceState(null, '', '#/whisper');
+        // Start a new list generation. A refresh started before deletion must not restore its stale row.
+        this.show();
+        void this.refreshUnread();
+      } catch (err) {
+        remove.disabled = false;
+        toast(this.shell.app, `删除会话失败：${(err as Error).message}`);
+      }
+    };
     chat.replaceChildren(
-      h('header', { class: 'wh-head' }, h('a', { href: `https://space.bilibili.com/${s.talker}`, target: '_blank', rel: 'noopener' }, name), h('span', { class: 'eyebrow' }, `UID ${s.talker}`)),
+      h('header', { class: 'wh-head' }, h('a', { href: `https://space.bilibili.com/${s.talker}`, target: '_blank', rel: 'noopener' }, name), h('span', { class: 'eyebrow' }, `UID ${s.talker}`), remove),
       log, composer.el);
     const paint = (list: Msg[], bottom = false) => {
       closeMenu?.();

@@ -107,6 +107,7 @@ try {
   // 补充真实高度的评论区与 UP 卡片以便测试独立滚动与视觉呈现
   const enrichWatch = () => page.evaluate(() => {
     const right = document.querySelector('.right-container');
+    if (right) right.style.pointerEvents = 'none';
     if (right && !right.querySelector('.up-panel-container')) {
       const up = document.createElement('div');
       up.className = 'up-panel-container';
@@ -182,6 +183,26 @@ try {
   assert.equal(hdState.commentInSlot, true);
   assert.equal(hdState.recDisplay, 'none');
   assert(hdState.rightScrolled >= 300 && hdState.leftScroll === 0, JSON.stringify(hdState));
+  await setSettings({ watchHeaderHide: true });
+  await page.mouse.move(400, 400);
+  const leftPane = page.locator('.video-container-v1 > .left-container');
+  await leftPane.evaluate(el => {
+    el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    el.scrollTop = 45;
+  });
+  await page.waitForFunction(() => document.querySelector('.left-container').scrollTop >= 40);
+  await leftPane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.waitForFunction(() => document.documentElement.classList.contains('margin-watch-header-hidden'));
+  await leftPane.evaluate(async el => {
+    for (let i = 0; i < 15; i++) await new Promise(requestAnimationFrame);
+    if (!document.documentElement.classList.contains('margin-watch-header-hidden')) throw new Error('header bounced at the bottom');
+    const card = el.querySelector('.m-wcard'), player = el.querySelector('#playerWrap') ?? el.querySelector('.bpx-player-container');
+    if (!card || !player || Math.abs(card.getBoundingClientRect().top - player.getBoundingClientRect().top) > 2) throw new Error('scrolled card lost alignment');
+    el.scrollTop = 0;
+  });
+  await page.waitForFunction(() => !document.documentElement.classList.contains('margin-watch-header-hidden'));
+  await setSettings({ watchHeaderHide: false });
   await page.screenshot({ path: join(out, 'watch-hd-comments-dark.png') });
 
   // 切换到「相关推荐」标签
@@ -208,6 +229,19 @@ try {
   await page.screenshot({ path: join(out, 'watch-hd-comments-light.png') });
   results.push('watch HD split layout mounts right-pane tabs, moves #commentapp live, and scrolls panes independently');
 
+  // The live comment renderer must never disconnect across fullscreen.
+  await page.evaluate(() => {
+    window.commentDisconnects = 0;
+    customElements.define('fixture-comment-thread', class extends HTMLElement {
+      disconnectedCallback() { window.commentDisconnects++; }
+    });
+    document.getElementById('commentapp').append(document.createElement('fixture-comment-thread'));
+    document.querySelector('.bpx-player-container').dataset.screen = 'full';
+  });
+  await page.waitForFunction(() => !document.documentElement.classList.contains('margin-watch-hd-active'));
+  await page.evaluate(() => { document.querySelector('.bpx-player-container').dataset.screen = 'normal'; });
+  await page.waitForFunction(() => document.documentElement.classList.contains('margin-watch-hd-active'));
+  assert.equal(await page.evaluate(() => window.commentDisconnects), 0);
   // 缩窄视口 < 1024px 自动暂退并归位 #commentapp
   await page.setViewportSize({ width: 920, height: 760 });
   await page.waitForFunction(() => !document.documentElement.classList.contains('margin-watch-hd-active'));
@@ -226,6 +260,34 @@ try {
   await setSettings({ watchHdLayout: false });
   await page.waitForFunction(() => !document.documentElement.classList.contains('margin-watch-hd-active'));
   assert.equal(await page.evaluate(() => !!document.querySelector('.left-container #commentapp') && !document.getElementById('margin-hd-tabs')), true);
+  await page.evaluate(() => {
+    const player = document.querySelector('.bpx-player-container');
+    const docker = document.createElement('div');
+    docker.className = 'bpx-docker bpx-docker-major bpx-state-light-off';
+    player.before(docker);
+    docker.append(player);
+  });
+  await page.waitForSelector('#margin-watch-shade', { state: 'attached' });
+  assert.ok(await page.evaluate(() => {
+    const shade = document.getElementById('margin-watch-shade');
+    const player = document.querySelector('.bpx-player-container');
+    const a = shade.getBoundingClientRect(), b = player.getBoundingClientRect();
+    return Math.abs(a.left - b.left) < 1 && Math.abs(a.width - b.width) < 1 &&
+      getComputedStyle(shade).pointerEvents === 'none' && getComputedStyle(shade).boxShadow !== 'none';
+  }));
+  await page.evaluate(() => document.querySelector('.bpx-docker').classList.remove('bpx-state-light-off'));
+  await page.waitForSelector('#margin-watch-shade', { state: 'detached' });
+  await page.route('https://www.bilibili.com/list/watchlater?bvid=*', route => route.fulfill({
+    contentType: 'text/html', body: '<main class="playlist-container" data-server-rendered="true"><div class="playlist-container--left"><div class="bpx-player-container"></div><section id="comment"></section></div><aside class="playlist-container--right"></aside></main>',
+  }));
+  await setSettings({ watchHdLayout: true });
+  await page.goto('https://www.bilibili.com/list/watchlater?bvid=BV1mdxN68E7F');
+  await page.waitForFunction(() => document.documentElement.dataset.marginHdPreview === 'comments');
+  assert.equal(await page.locator('.playlist-container').evaluate(el => getComputedStyle(el).display), 'grid');
+  assert.equal(await page.locator('#comment').isVisible(), false);
+  await page.locator('.playlist-container').evaluate(el => el.removeAttribute('data-server-rendered'));
+  await page.locator('.playlist-container--right #margin-hd-comments-slot #comment').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.playlist-container').evaluate(el => getComputedStyle(el).display), 'grid');
   results.push('watch HD layout suspends cleanly on narrow/wide viewports and restores #commentapp when turned off');
 
   assert.deepEqual(errors, []);

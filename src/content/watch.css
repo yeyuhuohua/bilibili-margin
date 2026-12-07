@@ -84,6 +84,7 @@ html.margin-watch .follow-btn-inner { background:var(--margin-primary,var(--m-in
 html.margin-watch .video-info-container { height: auto !important; padding-top: 0 !important; margin-bottom: 20px; }
 html.margin-watch.margin-wide .video-info-container { width: var(--m-wide-width, 100%) !important; max-width: none !important; box-sizing: border-box; }
 html.margin-watch .video-info-title { height: auto !important; margin-bottom: 10px; }
+html.margin-course #root [class*="_contentWrap_"] > [class*="_courseTitle_"],
 html.margin-watch h1.video-title, html.margin-watch .video-info-title .video-title {
   font: 600 24px/1.38 var(--m-sans) !important; letter-spacing: .01em; color: var(--m-ink) !important;
   white-space: normal !important; overflow: visible !important; height: auto !important; max-height: none !important; -webkit-line-clamp: unset !important;
@@ -119,9 +120,9 @@ html.margin-watch .bpx-player-container[data-screen="wide"] .bpx-player-video-ar
 html.margin-watch :is(.bpx-player-video-area, .bpx-player-video-perch, .bpx-player-video-wrap) {
   box-sizing: border-box; min-width: 0; min-height: 0; padding: 0 !important; border: 0 !important; outline: 0 !important;
 }
-html.margin-watch :is(.bpx-player-video-perch, .bpx-player-video-wrap) { width: 100%; height: 100%; }
-html.margin-watch .bpx-player-video-area[data-margin-exact-fit="1"] .bpx-player-video-wrap :is(video, bwp-video) {
-  object-fit: cover !important; width: 100% !important; height: 100% !important;
+:where(html.margin-watch) :where(.bpx-player-video-perch, .bpx-player-video-wrap) { width: 100%; height: 100%; }
+:where(html.margin-watch .bpx-player-video-area[data-margin-exact-fit="1"] .bpx-player-video-wrap) :where(video, bwp-video) {
+  object-fit: cover;
 }
 html.margin-watch:is(.margin-rtx-compat, .margin-player-square) :is(
   #playerWrap, .bpx-player-container, .bpx-player-primary-area, .bpx-player-video-area, .bpx-player-video-perch, .bpx-player-video-wrap
@@ -219,6 +220,7 @@ html.margin-watch #danmukuBox, html.margin-watch #danmukuBox :has(.bui-collapse-
   background: transparent !important; border-radius: var(--m-radius) !important; box-shadow: none !important;
 }
 
+html.margin-course #root [class*="_chapterWrap_"],
 html.margin-watch .video-pod, html.margin-watch .base-video-sections-v1, html.margin-watch .multi-page-v1 {
   background: var(--m-surface) !important; border: 1px solid var(--m-line) !important; border-radius: var(--m-radius) !important;
 }
@@ -429,42 +431,59 @@ html.margin-watch .upinfo-btn-panel > .default-btn:active { transform: scale(.97
 html.margin-watch #danmukuBox .bui-collapse-header :is(.danmaku-title, .bui-collapse-title, .bui-dropdown-name) { font-size: 14px !important; font-weight: 600; color: var(--m-ink) !important; }
 
 /* 选集：编号目录 + 进度 */
+html.margin-course #root [class*="_chapterWrap_"],
 html.margin-watch .video-pod { padding: 16px 8px 8px !important; box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+html.margin-course #root [class*="_chapterWrap_"] [class*="_titleWrap_"],
 html.margin-watch .video-pod__header { padding: 0 8px 12px !important; margin: 0 !important; border-bottom: 1px solid var(--m-line); position: relative; }
+html.margin-course #root [class*="_chapterWrap_"] [class*="_titleWrap_"],
 html.margin-watch .video-pod__header .header-top { display: flex !important; align-items: center; height: 24px; }
+html.margin-course #root [class*="_chapterWrap_"] [class*="_titleWrap_"],
 html.margin-watch .video-pod__header .header-top .left { display: flex !important; align-items: center; gap: 8px; }
+html.margin-course #root [class*="_chapterWrap_"] [class*="_title_"],
 html.margin-watch .video-pod__header .title { font-size: 14px !important; font-weight: 600 !important; color: var(--m-ink) !important; }
+html.margin-course #root [class*="_chapterWrap_"] [class*="_hours_"],
 html.margin-watch .video-pod__header .amt {
   font-family: var(--m-mono) !important; font-size: 11px !important; color: var(--m-muted) !important;
   padding: 2px 8px; border-radius: 999px; background: var(--m-chip); letter-spacing: .04em;
 }
 html.margin-watch .video-pod__header .view-mode { color: var(--m-muted) !important; margin-left: 2px !important; }
 /* 进度：当前第几集 / 共几集（watch.ts 写 --pod-p） */
+html.margin-course #root [class*="_chapterWrap_"] [class*="_titleWrap_"]::after,
 html.margin-watch .video-pod__header::after {
   content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px;
   background: linear-gradient(90deg, var(--m-accent) calc(var(--pod-p, 0) * 100%), transparent 0);
   transition: background-size .3s;
 }
 html.margin-watch .video-pod__body { margin: 8px 0 0 !important; }
+html.margin-course #root #chapter-scroll,
 html.margin-watch .video-pod__list { counter-reset: pod; padding: 0 !important; margin: 0 !important; scrollbar-width: thin; }
+html.margin-course #root #chapter-scroll [class*="_sectionWrap_"],
 html.margin-watch .video-pod__list .simple-base-item {
   counter-increment: pod; display: grid !important; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; column-gap: 4px;
   height: 36px !important; padding: 0 10px 0 8px !important; margin: 0 0 2px !important; border-radius: 10px; cursor: pointer;
   background: transparent !important; transition: background .15s;
 }
+html.margin-course #root #chapter-scroll [class*="_sectionWrap_"]::before,
 html.margin-watch .video-pod__list .simple-base-item::before {
   content: counter(pod, decimal-leading-zero); font: 500 11px/1 var(--m-mono); color: var(--m-faint); letter-spacing: .02em;
 }
+html.margin-course #root #chapter-scroll [class*="_sectionWrapEnable_"]:hover,
 html.margin-watch .video-pod__list .simple-base-item:hover { background: var(--m-chip) !important; }
 html.margin-watch .video-pod__list .simple-base-item .title { display: flex !important; align-items: center; min-width: 0; gap: 6px; }
+html.margin-course #root #chapter-scroll [class*="_sectionName_"],
 html.margin-watch .video-pod__list .simple-base-item .title-txt {
   font-size: 13px !important; color: var(--m-ink) !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 html.margin-watch .video-pod__list .simple-base-item .stats { margin: 0 !important; }
+html.margin-course #root #chapter-scroll [class*="_sectionTime_"],
 html.margin-watch .video-pod__list .simple-base-item .stat-item { font-family: var(--m-mono) !important; font-size: 11px !important; color: var(--m-muted) !important; }
+html.margin-course #root #chapter-scroll [class*="_sectionWrap_"]:has([class*="_sectionPlayName_"]),
 html.margin-watch .video-pod__list .simple-base-item.active { background: color-mix(in srgb, var(--m-accent) 12%, transparent) !important; }
+html.margin-course #root #chapter-scroll [class*="_sectionWrap_"]:has([class*="_sectionPlayName_"])::before,
 html.margin-watch .video-pod__list .simple-base-item.active::before { color: var(--m-accent); font-weight: 600; }
+html.margin-course #root #chapter-scroll [class*="_sectionPlayName_"],
 html.margin-watch .video-pod__list .simple-base-item.active .title-txt { color: var(--m-accent) !important; font-weight: 600; }
+html.margin-course #root #chapter-scroll [class*="_sectionWrap_"]:has([class*="_sectionPlayName_"]) [class*="_sectionTime_"],
 html.margin-watch .video-pod__list .simple-base-item.active .stat-item { color: var(--m-accent) !important; }
 html.margin-watch .video-pod__list .simple-base-item .playing-gif { flex: none; }
 /* 封面模式（view-mode 切到图文）不套编号栅格 */
@@ -484,12 +503,12 @@ html.margin-watch .bpx-player-sending-area::before { display: none !important; }
 /* v0.41.0 一张卡片（21st Post Card / shadcnui-blocks card-06）：播放器 + 互动条 + 简介 + 标签共用一块表面；
    底板 .m-wcard 由 ui/watch-card.ts 对齐。播放器贴卡片顶边，下面的内容内缩 20px */
 html.margin-watch :is(.left-container, .playlist-container--left) { position: relative; isolation: isolate; }
-/* 原生音乐详情和滚动小窗会伸到右栏；提升所属层，保留卡片底板的隔离。 */
-html.margin-watch :is(.left-container, .playlist-container--left):is(:has(#bgm-entry[style*="z-index"]), :has(.bpx-player-container[data-screen="mini"])) { z-index: 2; }
+/* 原生音乐详情和滚动小窗会伸到右栏；由 watch.ts 同步 .margin-left-raise 提升所属层，避免 :has([style*=...]) 触发整页样式重算。 */
+html.margin-watch :is(.left-container, .playlist-container--left).margin-left-raise { z-index: 2 !important; }
 html.margin-watch #bgm-entry #musicApp { border-radius: 20px !important; }
 html.margin-watch #bgm-entry .mainWarp { border-radius: 0 !important; }
-html.margin-watch .m-wcard {
-  position: absolute; left: 0; right: 0; z-index: -1; pointer-events: none;
+html.margin-watch .m-wcard { position: absolute; left: 0; right: 0; z-index: -1; pointer-events: none; }
+html.margin-watch .m-wcard, html.margin-course #root [class*="_videoWrap_"] {
   background: var(--m-surface); border-radius: 20px; box-shadow: var(--ring), var(--sh-sm);
 }
 html.margin-watch .m-wcard:not(.from-player) { margin-top: 0; }
@@ -590,10 +609,10 @@ html.margin-skin[data-margin-glass="flat"] :is(.search-input-wrap,.up-panel-cont
 html.margin-ui-still :is(.mt-ring,.mt-spark,.mt-tag) { display:none!important; }
 
 /* 网页全屏 / 全屏：B 站把播放器 fixed 铺满，但 .left-container 的 isolation 会把它困在自己的层里，
-   右栏（UP 卡、推荐）就盖到播放器上面。全屏时撤掉隔离和卡片底板，顶栏等浮层也让开 */
-html.margin-watch :is(.left-container, .playlist-container--left):has(.bpx-player-container:is([data-screen="web"], [data-screen="full"])) { isolation: auto; }
-html.margin-watch :is(.left-container, .playlist-container--left):has(.bpx-player-container:is([data-screen="web"], [data-screen="full"])) > .m-wcard { display: none; }
-html.margin-watch:has(.bpx-player-container[data-screen="web"]) #margin-watch-top { display: none; }
+   右栏（UP 卡、推荐）就盖到播放器上面。全屏时由 watch.ts 挂上 html.margin-webscreen 撤掉隔离和卡片底板，避免 html:has(...) 触发整页样式重算。 */
+html.margin-watch.margin-webscreen :is(.left-container, .playlist-container--left) { isolation: auto; }
+html.margin-watch.margin-webscreen :is(.left-container, .playlist-container--left) > .m-wcard { display: none; }
+html.margin-watch.margin-webscreen #margin-watch-top { display: none; }
 
 /* v0.43 网页全屏可滚动：解除 B 站给 body 的 position:fixed，
    播放器改为 absolute 贴在文档顶端（坐标由 JS 写入），页面照常滚动，评论接在播放器下面 */
@@ -645,7 +664,7 @@ html.margin-watch.margin-watch-hd-active { --m-hd-top: 76px; }
 html.margin-watch.margin-watch-hd-active.margin-watch-header-hidden { --m-hd-top: 12px; }
 html.margin-watch.margin-watch-hd-active,
 html.margin-watch.margin-watch-hd-active body { height: 100dvh !important; overflow: hidden !important; }
-html.margin-watch.margin-watch-hd-active .video-container-v1 {
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) {
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) var(--m-hd-width, 400px) !important;
   gap: 20px !important;
@@ -653,9 +672,9 @@ html.margin-watch.margin-watch-hd-active .video-container-v1 {
   height: 100dvh !important; box-sizing: border-box !important;
   margin: 0 !important; padding: var(--m-hd-top, 76px) 20px 0 20px !important;
   overflow: hidden !important;
-  transition: padding-top .22s cubic-bezier(.23, 1, .32, 1);
+  grid-template-rows: minmax(0, 1fr);
 }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container {
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) {
   position: relative !important; top: auto !important;
   width: auto !important; max-width: none !important; min-width: 0 !important;
   height: 100% !important; box-sizing: border-box !important;
@@ -663,31 +682,42 @@ html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container {
   overscroll-behavior: contain; padding: 0 4px 32px 0 !important;
   scrollbar-width: thin;
 }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container .video-info-container { margin-bottom: 12px !important; }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container :is(h1.video-title, .video-info-title .video-title) { font-size: 20px !important; line-height: 1.35 !important; }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container :is(#playerWrap, #bilibili-player, .bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) {
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) > .m-wcard { right: 4px; }
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) .video-info-container { margin-bottom: 12px !important; }
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) :is(h1.video-title, .video-info-title .video-title) { font-size: clamp(20px, 1.6vw, 24px) !important; line-height: 1.35 !important; }
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) :is(#playerWrap, #bilibili-player, .bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) {
   width: 100% !important; max-width: 100% !important;
 }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container :is(.bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) {
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) #playerWrap {
   height: auto !important;
 }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .left-container :is(.bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) .bpx-player-video-area {
-  width: 100% !important; aspect-ratio: 16 / 9; height: auto !important; max-height: calc(100dvh - 220px);
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) #bilibili-player {
+  position: relative !important; inset: auto !important; height: auto !important;
 }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .right-container {
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) :is(.bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) {
+  height: auto !important;
+}
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) :is(.bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) .bpx-player-video-area {
+  flex: none; width: 100% !important; aspect-ratio: 16 / 9; height: auto !important; max-height: calc(100dvh - 220px);
+}
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.right-container, .playlist-container--right) {
   width: var(--m-hd-width, 400px) !important; min-width: 0 !important;
   height: 100% !important; margin: 0 !important; padding: 0 !important;
   box-sizing: border-box !important; display: flex !important; flex-direction: column !important;
   overflow: hidden !important;
 }
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .right-container > .right-container-inner,
-html.margin-watch.margin-watch-hd-active .video-container-v1 > .right-container:not(:has(.right-container-inner)) {
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.right-container, .playlist-container--right) > .right-container-inner,
+html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.right-container, .playlist-container--right):not(:has(.right-container-inner)) {
   position: static !important; top: auto !important;
   flex: 1 1 auto; min-height: 0; height: 100%; width: 100% !important; box-sizing: border-box;
   overflow-y: auto !important; overflow-x: hidden !important;
   overscroll-behavior: contain; padding: 0 4px 32px 0 !important;
   scrollbar-width: thin;
 }
+html.margin-watch[data-margin-hd-preview] :is(.left-container, .playlist-container--left) :is(#commentapp, #comment),
+html.margin-watch[data-margin-hd-preview="comments"] :is(.right-container-inner, .right-container:not(:has(.right-container-inner)), .playlist-container--right:not(:has(.right-container-inner))) > :not(.up-panel-container) { display: none !important; }
+/* Native watch pages disable hit testing on the right rail and opt individual panels back in. */
+html.margin-watch.margin-watch-hd-active :is(#margin-hd-tabs, #margin-hd-comments-slot) { pointer-events: auto; }
 html.margin-watch.margin-watch-hd-active #margin-hd-tabs {
   position: sticky; top: 0; z-index: 6;
   display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
@@ -705,9 +735,9 @@ html.margin-watch.margin-watch-hd-active .m-hd-tab[aria-selected="true"] {
   background: var(--m-ink); color: var(--m-canvas); font-weight: 600;
 }
 html.margin-watch.margin-watch-hd-active .m-hd-tab:focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px; }
-html.margin-watch.margin-watch-hd-active #margin-hd-comments-slot #commentapp { margin-top: 0 !important; padding: 16px !important; }
+html.margin-watch.margin-watch-hd-active #margin-hd-comments-slot :is(#commentapp, #comment) { margin-top: 0 !important; padding: 16px !important; }
 html.margin-watch.margin-watch-hd-active[data-margin-hd-tab="comments"] .right-container-inner > :not(.up-panel-container):not(#margin-hd-tabs):not(#margin-hd-comments-slot),
-html.margin-watch.margin-watch-hd-active[data-margin-hd-tab="comments"] .right-container:not(:has(.right-container-inner)) > :not(.up-panel-container):not(#margin-hd-tabs):not(#margin-hd-comments-slot) {
+html.margin-watch.margin-watch-hd-active[data-margin-hd-tab="comments"] :is(.right-container, .playlist-container--right):not(:has(.right-container-inner)) > :not(.up-panel-container):not(#margin-hd-tabs):not(#margin-hd-comments-slot) {
   display: none !important;
 }
 html.margin-watch.margin-watch-hd-active[data-margin-hd-tab="recommend"] #margin-hd-comments-slot { display: none !important; }
@@ -716,4 +746,12 @@ html.margin-watch.margin-watch-hd-active.margin-ui-still .video-container-v1 { t
 @media (prefers-reduced-motion: reduce) {
   html.margin-watch.margin-watch-hd-active .video-container-v1,
   html.margin-watch.margin-watch-hd-active .m-hd-tab { transition: none; }
+}
+
+html.margin-watch > #margin-watch-shade {
+  position: fixed; z-index: 2147483646; pointer-events: none;
+  background: transparent; box-shadow: 0 0 0 200vmax rgb(0 0 0 / .68);
+}
+html.margin-watch:has(> #margin-watch-shade) .bpx-docker.bpx-state-light-off::before {
+  background: transparent !important; pointer-events: none !important;
 }

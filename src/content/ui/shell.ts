@@ -5,7 +5,7 @@ import { attachNavigationGlass } from './navigation-glass';
 import { loadSettings, saveSettings } from '../../shared/settings';
 import { BackgroundLayer } from '../bg/background';
 import { h, ICONS, guardTyping } from '../dom';
-import { createHeader, type Header, SITE_LINKS } from './header';
+import { COURSE_ENTRY, createHeader, type Header, SITE_LINKS } from './header';
 import { createSettingsPanel, type SettingsPanel } from './settings-panel';
 import { attachGlass, filtersIn } from './liquid-glass';
 import { createLaterDrawer } from './drawer';
@@ -62,6 +62,7 @@ export class PageShell {
       { id: 'shell-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => this.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' }) },
       { id: 'shell-fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => fav.open() },
       { id: 'shell-theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.toggleTheme() },
+      { id: 'wallpaper-studio', title: '打开动态壁纸库', desc: '管理本地视频与 Steam 431960 动态壁纸', cat: '操作', icon: ICONS.play, keys: ['壁纸', '动态壁纸', '背景', 'wallpaper', 'steam', '431960'], run: () => { void chrome.runtime.sendMessage({ margin: 'open-wallpaper-manager' }); } },
       { id: 'shell-settings', title: '打开设置', cat: '操作', icon: ICONS.gear, run: () => this.panel.sheet.open() },
       { id: 'shell-shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
       { id: 'shell-home', title: '回首页', cat: '跳转', icon: ICONS.logo, run: () => openBili('https://www.bilibili.com/') },
@@ -83,6 +84,7 @@ export class PageShell {
         'separator',
         { title: '收藏', icon: ICONS.fav, run: () => fav.open() },
         { title: '稍后', icon: ICONS.later, run: () => later.open() },
+        COURSE_ENTRY,
         { title: '原版', icon: ICONS.exit, run: () => { sessionStorage.setItem('margin:off', '1'); location.reload(); } },
       ],
     });
@@ -93,7 +95,7 @@ export class PageShell {
       { label: '回到顶部', en: 'Back to Top', run: () => this.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' }) },
       { label: '收藏夹', en: 'Favorites', run: () => fav.open() },
     ]);
-    this.app = h('div', { class: 'app','data-glass':settings.glass },
+    this.app = h('div', { class: 'app', 'data-glass': settings.glass, 'data-glass-preset': settings.glassPreset },
       this.bg.el, this.head.el, this.main,
       h('footer', { class: 'foot tk-foot' }, exit, h('span', {}, '映间 MARGIN · 非 B 站官方')),
       this.panel.sheet.el, fav.el, later.el, hist.el, palette.el, shortcuts.el, quick.el, cm.el,
@@ -132,6 +134,7 @@ export class PageShell {
   update(s: Settings): void {
     s = this.themeWriter.sync(s);
     this.app.dataset.glass = s.glass;
+    this.app.dataset.glassPreset = s.glassPreset;
     this.app.classList.toggle('margin-ui-still', !s.uiEffects);
     this.app.toggleAttribute('data-hide-comment-sailing', !s.commentSailing);
     document.documentElement.classList.toggle('margin-hide-comment-sailing', !s.commentSailing);

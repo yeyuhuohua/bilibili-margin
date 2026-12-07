@@ -33,7 +33,7 @@ try {
       <div class="tabs"><div class="tab-list"><span class="item active">高能榜</span><span class="item">大航海</span></div></div>
       <div class="rank-list-content guard-rank-cntr"><div class="list"><div class="item gift-rank-list-item"><span class="rank">1</span><span class="fans-medal">粉丝牌</span><span class="uname name"><a class="live-skin-main-a-text" href="https://space.bilibili.com/1">排行榜用户</a></span><span class="score">1280</span></div></div></div>
       <div class="own">我的排名</div>
-    </div></section><div class="chat-history-panel">聊天区</div></aside></main></body></html>` }));
+    </div></section><div class="chat-history-panel"><div id="chat-history-list" style="background-color:#292929">聊天区</div></div></aside></main></body></html>` }));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   for (const theme of ['dark', 'light']) {
@@ -70,5 +70,94 @@ try {
       console.log(`PASS ${theme} rank skin=${skin}`);
     }
   }
+  // The native room mounts both scrolling panels after the player.
+  await page.locator('.app-body').evaluate(main => main.insertAdjacentHTML('afterend', `
+    <section id="sections-vm"><div class="room-feed trends" style="height:140px;overflow:auto">
+      <ul class="new-tabs" style="background-color:#292929;border:1px solid #eee"><li>TA 的动态</li></ul>
+      <div class="room-feed-content"><div class="bili-dyn-list__item" style="background-color:#292929">
+        <article class="bili-dyn-item" style="height:190px;background-color:#292929"><img alt="直播封面"><div class="bili-dyn-card-video__body" style="background-color:#292929">直播标题</div></article>
+      </div></div></div>
+      <div class="room-info-cntr" style="background-color:#292929">
+        <div class="announce-cntr" style="background-color:#292929"><p class="a-content-text" style="color:#2f3238">主播公告</p></div>
+      </div></section>`));
+  const setMaterial = async (glass, glassPreset, theme) => {
+    await worker.evaluate(async patch => {
+      const key = 'margin:settings', last = (await chrome.storage.local.get(key))[key];
+      await chrome.storage.local.set({ [key]: { ...last, ...patch, bg: { mode: 'mesh' } } });
+    }, { glass, glassPreset, theme });
+    await page.locator(`html.margin-has-bg[data-margin-theme="${theme}"][data-margin-glass="${glass}"][data-margin-glass-preset="${glassPreset}"]`).waitFor();
+  };
+  for (const theme of ['light', 'dark']) {
+    for (const [mode, preset] of [['soft','clear'], ['liquid','clear'], ['liquid','prism'], ['liquid','frost'], ['flat','clear']]) {
+      await setMaterial(mode, preset, theme);
+      const panels = await page.evaluate(() => {
+        const css = s => getComputedStyle(document.querySelector(s));
+        const feed = document.querySelector('.room-feed'); feed.scrollTop = 28;
+        return {
+          filter: css('.room-feed').backdropFilter, infoFilter: css('.room-info-cntr').backdropFilter,
+          fill: css('.room-feed').backgroundColor, card: css('.bili-dyn-card-video__body').backgroundColor,
+          nested: ['.new-tabs','.bili-dyn-list__item','.bili-dyn-item','.announce-cntr','#chat-history-list'].map(s => css(s).backgroundColor),
+          border: css('.new-tabs').borderColor, scroll: feed.scrollTop, video: css('#player-ctnr video').backdropFilter,
+          text: css('.a-content-text').color,
+        };
+      });
+      assert.equal(panels.filter, panels.infoFilter);
+      assert.equal(panels.filter === 'none', mode === 'flat');
+      assert.equal(panels.fill.includes(' / '), mode !== 'flat');
+      assert.match(panels.card, /^rgba\(/);
+      assert.ok(panels.nested.every(c => c === 'rgba(0, 0, 0, 0)'));
+      assert.notEqual(panels.border, 'rgb(238, 238, 238)');
+      assert.equal(panels.scroll, 28);
+      assert.equal(panels.video, 'none');
+      assert.equal(panels.text, theme === 'dark' ? 'rgb(237, 237, 238)' : 'rgb(23, 24, 26)');
+    }
+    console.log(`PASS ${theme} live room materials, announcement text, nested cards and scrolling`);
+  }
+  // Bilibili expands the hovered rank list over the chat without moving the chat down.
+  await page.addStyleTag({ content: `
+    #rank-list-vm { position: relative; height: 96px; z-index: 0; }
+    #rank-list-vm:hover { z-index: 799; }
+    #rank-list-ctnr-box { position: absolute; inset: 0 0 auto; box-sizing: border-box; height: 96px; overflow: hidden; }
+    #rank-list-vm:hover #rank-list-ctnr-box { height: 228px; }
+    .chat-history-panel { position: relative; z-index: 9; height: 240px; }
+  ` });
+  const chat = page.locator('#chat-history-list');
+  await chat.evaluate(el => {
+    el.textContent = '弹幕与粉丝勋章 '.repeat(50);
+    el.style.color = '#f09';
+  });
+  const rank = page.locator('#rank-list-ctnr-box');
+  for (const theme of ['light', 'dark']) {
+    await setMaterial('liquid', 'clear', theme);
+    await rank.hover({ position: { x: 16, y: 16 } });
+    const box = await rank.boundingBox(), chatBox = await chat.boundingBox();
+    assert.ok(box && chatBox && box.y + box.height > chatBox.y + 30);
+    // Only the overlapping interior can reveal chat text. Rounded edges and the
+    // animated wallpaper outside the covered area can change between frames.
+    const x = Math.ceil(Math.max(box.x, chatBox.x)) + 8;
+    const y = Math.ceil(Math.max(box.y, chatBox.y)) + 4;
+    const width = Math.floor(Math.min(box.x + box.width, chatBox.x + chatBox.width)) - x - 8;
+    const height = Math.min(32, Math.floor(Math.min(box.y + box.height, chatBox.y + chatBox.height)) - y - 8);
+    assert.ok(width > 0 && height > 0);
+    assert.equal(await rank.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), { x, y }), true);
+    assert.equal(await rank.evaluate(el => getComputedStyle(el).backgroundColor),
+      theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(26, 26, 28)');
+    const captureOverlap = () => page.screenshot({ clip: { x, y, width, height }, animations: 'disabled' });
+    const rankBefore = await captureOverlap();
+    await chat.evaluate(el => { el.style.visibility = 'hidden'; });
+    const rankAfter = await captureOverlap();
+    await chat.evaluate(el => { el.style.visibility = ''; });
+    assert.ok(rankBefore.equals(rankAfter), `${theme}: messages are visible through the expanded rank panel`);
+    await page.mouse.move(0, 0);
+    assert.equal((await rank.boundingBox()).height, 96);
+    assert.ok(await chat.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + 10, r.top + 10));
+    }), 'chat should receive input again when the ranking collapses');
+  }
+  console.log('PASS expanded ranking masks chat in both themes and collapsed ranking releases the chat');
+  await setMaterial('liquid', 'prism', 'dark');
+  await page.emulateMedia({ contrast: 'more' });
+  assert.equal(await page.locator('.room-feed').evaluate(e => getComputedStyle(e).backdropFilter), 'none');
   assert.deepEqual(errors, []);
 } finally { writeFileSync(join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2)); await context.close(); }

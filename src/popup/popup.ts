@@ -1,6 +1,8 @@
 import { loadSettings, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type SettingsWrite, type Theme } from '../shared/settings';
 import { BUILTIN_PRESETS } from '../shared/presets';
 import { checkRelease, checkViaReleasePage, RELEASE_PERMISSION, newerRelease } from '../shared/releases';
+import { BG_WALLPAPER_SUMMARY_KEY, type WallpaperSummary } from '../shared/wallpaper';
+import { releaseHistory } from '../content/ui/release-history';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -71,6 +73,7 @@ function paint(s: Settings): void {
     return;
   }
   const manifest = chrome.runtime.getManifest();
+  $('#release-history').append(releaseHistory());
   $('#ver').textContent = manifest.version_name || manifest.version;
   let s = await loadSettings();
   const hours = s.updateInterval;
@@ -92,6 +95,7 @@ function paint(s: Settings): void {
     };
     row.append(label, button); $('#pages').append(row);
   }
+  let saving = false;
   const presetsBox = $('#presets');
   const presetHint = $('#presetHint');
   let presetTimer = 0;
@@ -118,7 +122,6 @@ function paint(s: Settings): void {
     presetsBox.append(button);
   }
   paint(s);
-  let saving = false;
   const changeSwitch = async (key: 'enabled' | 'watch' | 'watchHdLayout' | 'hideHotSearch') => {
     if (saving) return;
     saving = true;
@@ -138,6 +141,23 @@ function paint(s: Settings): void {
     if (!v) return;
     s = await saveSettings({ theme: v });
     paint(s);
+  });
+  const wpSub = document.getElementById('wpSub');
+  const paintWp = (raw: unknown) => {
+    if (!wpSub) return;
+    const sum = raw && typeof raw === 'object' ? (raw as WallpaperSummary) : null;
+    wpSub.textContent = sum?.count
+      ? `已导入 ${sum.count} 项${sum.activeTitle ? ` · ${sum.activeTitle}` : ''}`
+      : '本地视频 / Steam 431960';
+  };
+  void chrome.storage.local.get(BG_WALLPAPER_SUMMARY_KEY).then((r) => paintWp(r[BG_WALLPAPER_SUMMARY_KEY])).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[BG_WALLPAPER_SUMMARY_KEY]) paintWp(changes[BG_WALLPAPER_SUMMARY_KEY].newValue);
+  });
+  $('#openWallpaper').addEventListener('click', () => {
+    void chrome.tabs.create({ url: chrome.runtime.getURL('wallpaper.html') }).catch(() => {
+      void chrome.runtime.sendMessage({ margin: 'open-wallpaper-manager' }).catch(() => {});
+    });
   });
 })();
 

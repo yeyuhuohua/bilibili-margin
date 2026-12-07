@@ -37,8 +37,8 @@
 .app.wt[data-kind="search"] .brand { margin-inline-end: auto; }
 .app.wt[data-kind="search"] .top .acts { min-width: 0; margin-left: 0; }
 .top-command {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; min-width: 44px; min-height: 44px; padding: 0 12px;
-  border: 1px solid var(--line); border-radius: calc(12px * var(--margin-rk, 1)); background: var(--surface); color: var(--ink);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; min-width: 44px; min-height: 44px; padding: 0 14px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink);
   font: 500 13px/1 var(--sans); white-space: nowrap; transition: border-color .15s, color .15s;
 }
 .top-command kbd { padding: 3px 5px; border-radius: calc(4px * var(--margin-rk, 1)); background: var(--chip); color: var(--muted); font: 11px/1 var(--mono); }
@@ -88,29 +88,35 @@
 .app:not([data-bg="off"]) .top { background: color-mix(in srgb, var(--canvas) 55%, transparent); }
 .eyebrow { display: flex; align-items: baseline; gap: 20px; font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin-bottom: 16px; }
 .eyebrow .caps, .eyebrow .no { letter-spacing: .16em; }
-/* 装饰性英文眉标：Instrument Serif 斜体，和等宽小注一大一小 */
-.eyebrow .en { font: italic 400 18px/1 var(--display); letter-spacing: .01em; text-transform: none; color: var(--accent); }
+/* 英文眉标：克制等宽大写，与中文小注保持同一冷静编辑部气质 */
+.eyebrow .en { font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); }
 .bar-row { display: flex; align-items: center; justify-content: space-between; }
-.tabs { display: flex; gap: 28px; }
-.tab { position: relative; font: 500 24px/1.2 var(--serif); color: var(--faint); padding-bottom: 8px; transition: color .2s var(--ease-out); }
+.tabs { position: relative; isolation: isolate; display: flex; gap: 28px; }
+.tab { position: relative; z-index: 1; font: 500 24px/1.2 var(--serif); color: var(--faint); padding-bottom: 8px; transition: color .2s var(--ease-out); }
 .tab[aria-selected="true"] { color: var(--ink); }
-.tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+.tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); transition: opacity .2s var(--ease-out); }
+.tabs[data-ind="ready"] .tab[aria-selected="true"]::after { opacity: 0; }
+.tabs-ind {
+  position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
+  border-radius: 999px; background: var(--accent); opacity: 0;
+  will-change: transform, width;
+}
+.tabs[data-ind="ready"] .tabs-ind { opacity: 1; }
+.tabs[data-ind-anim="on"] .tabs-ind {
+  transition:
+    transform .36s cubic-bezier(.25, 1.04, .35, 1),
+    width .34s cubic-bezier(.22, 1, .36, 1),
+    height .32s cubic-bezier(.22, 1, .36, 1),
+    background-color .28s var(--ease-out),
+    box-shadow .28s var(--ease-out),
+    opacity .18s var(--ease-out);
+}
 .tab:hover { color: var(--ink); }
 .ghost { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 13px; transition: color .2s var(--ease-out), background .2s var(--ease-out); }
 .ghost:hover { color: var(--ink); background: var(--chip); }
 .ghost svg { width: 16px; height: 16px; }
 .ghost.small { height: 30px; font-size: 12px; }
 
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 28px 24px; padding-top: 8px; }
-.card { min-width: 0; animation: rise .5s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 28ms); }
-.cover { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--chip); }
-.cover img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .5s var(--ease-out); }
-.card:hover .cover img { transform: scale(1.04); }
-.dur { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; font: 11px/1.5 var(--mono); color: #fff; background: rgb(0 0 0 / .62); }
-.body { padding: 10px 2px 0; }
-.title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 1.5; min-height: 3em; transition: color .2s var(--ease-out); }
-.title:hover { color: var(--accent); }
-.meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font: 12px/1.4 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: .01em; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .author { overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
 .author:hover { color: var(--ink); }
 .dot { color: var(--faint); }
@@ -124,11 +130,13 @@
 .sentinel { height: 1px; }
 .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); font: 11px/1 var(--mono); letter-spacing: .12em; color: var(--faint); }
 /* background */
-.bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: var(--bg-o, .6); transition: opacity .6s var(--ease-out); }
-.bg canvas, .bg-img { position: absolute; inset: 0; width: 100%; height: 100%; }
-.bg-img { background: center / cover no-repeat; display: none; }
+.bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: var(--bg-o, .6); overflow: hidden; transition: opacity .6s var(--ease-out); }
+.bg canvas, .bg-img, .bg-wall { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.bg-img { background: center / cover no-repeat; display: none; filter: blur(var(--bg-blur, 0px)); transform: scale(var(--bg-scale, 1)); }
+.bg-wall { display: none; pointer-events: none; background: transparent; }
 .bg[data-mode="image"] .bg-img { display: block; }
-.bg[data-mode="image"] canvas, .bg[data-mode="off"] { display: none; }
+.bg[data-mode="wallpaper"] .bg-wall { display: block; }
+.bg[data-mode="image"] canvas, .bg[data-mode="wallpaper"] canvas, .bg[data-mode="off"] { display: none; }
 .bg[data-composite] { opacity: 1; transition: none; }
 .bg[data-composite] .bg-scrim { display: none; }
 /* 汇流的 2D 点线层：合成模式下 GL 自己处理强度，叠层按强度单独变淡 */

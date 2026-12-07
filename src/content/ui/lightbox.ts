@@ -227,12 +227,14 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     setZoom(target, e.clientX, e.clientY, true);
   });
 
-  el.addEventListener('wheel', (e) => {
+  const onWheel = (e: WheelEvent) => {
     if (closed) return;
-    if (thumbs && thumbs.contains(e.target as Node)) {
+    if (thumbs && e.composedPath().includes(thumbs)) {
       if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
         e.preventDefault();
         thumbs.scrollLeft += e.deltaY;
+      } else if (thumbs.scrollWidth <= thumbs.clientWidth) {
+        e.preventDefault();
       }
       return;
     }
@@ -240,7 +242,7 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     e.stopPropagation();
     const factor = wheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey);
     setZoom(zoom.scale * factor, e.clientX, e.clientY, false);
-  }, { passive: false });
+  };
 
   const pointers = new Map<number, { x: number; y: number }>();
   let downX = 0, downY = 0, panning = false, suppressClick = false, suppressTimer = 0;
@@ -303,7 +305,6 @@ export function openLightbox(sources: string[], start: number, root: Node): void
       else renderZoom(false);
     }
   };
-
   const onPointerEnd = (e: PointerEvent) => {
     if (!pointers.delete(e.pointerId)) return;
     if (pointers.size < 2) {
@@ -329,7 +330,6 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); e.stopPropagation(); rotate(e.shiftKey ? -90 : 90); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'l') { e.preventDefault(); e.stopPropagation(); rotate(-90); }
   };
-
   function close(): void {
     if (closed) return;
     closed = true;
@@ -343,17 +343,18 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     removeEventListener('pointerup', onPointerEnd);
     removeEventListener('pointercancel', onPointerEnd);
     removeEventListener('resize', onResize);
+    el.removeEventListener('wheel', onWheel);
     el.inert = true;
     el.removeAttribute('data-open');
     releaseFocus();
     setTimeout(() => el.remove(), 200);
     cur = null;
   }
-
   el.addEventListener('click', (e) => {
     if (suppressClick) { suppressClick = false; clearTimeout(suppressTimer); return; }
     if (e.target === el || e.target === stage) close();
   });
+  el.addEventListener('wheel', onWheel, { passive: false });
   addEventListener('keydown', key, true);
   addEventListener('pointermove', onPointerMove);
   addEventListener('pointerup', onPointerEnd);

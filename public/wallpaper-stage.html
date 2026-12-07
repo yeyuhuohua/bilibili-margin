@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MARGIN Wallpaper Stage</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  .stage { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+  .slot { position: absolute; inset: 0; opacity: 0; transition: opacity 420ms cubic-bezier(.23, 1, .32, 1); will-change: opacity; }
+  .slot.on { opacity: 1; }
+  .slot.on[data-scene-state="poster"] { transition-duration: 0s; }
+  .slot-fx {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    transform: scale(var(--wp-scale, 1));
+    transform-origin: center;
+  }
+  .slot-fx > video, .slot-fx > img {
+    display: block; width: 100%; height: 100%;
+    object-fit: var(--wp-fit, cover);
+    filter: blur(var(--wp-blur, 0px));
+    transform-origin: center;
+  }
+  .slot-fx > iframe.scene-frame {
+    position: absolute; inset: 0;
+    display: block; width: 100%; height: 100%; border: 0;
+    background: transparent;
+    filter: blur(var(--wp-blur, 0px));
+    opacity: 0;
+  }
+  .slot-fx > iframe.scene-frame.ready { opacity: 1; transition: opacity .32s ease; }
+  .slot-fx > img.scene-poster { position: absolute; inset: 0; }
+  .stage[data-reduced-motion="true"] .slot-fx > iframe.scene-frame.ready { transition: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .slot { transition: none; }
+    .slot-fx > iframe.scene-frame.ready { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage" aria-hidden="true"></div>
+  <script src="wallpaperStage.js"></script>
+</body>
+</html>
