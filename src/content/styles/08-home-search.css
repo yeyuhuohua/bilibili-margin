@@ -671,7 +671,17 @@
 .dp-detail-content .dy-pics a { display: block; overflow: hidden; border-radius: 12px; }
 .dp-detail-content .dy-pics img { display: block; width: 100%; height: auto; }
 .dp-detail-content .dy-orig { padding: 12px; background: var(--chip); border-radius: 12px; }
-.dp-detail-content .dy-orig-by { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.dp-detail-content .dy-orig .dy-by { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-bottom: 10px; }
+.dp-detail-content .dy-orig .dy-by.no-face { grid-template-columns: minmax(0, 1fr) auto; }
+.dp-detail-content .dy-orig .dy-by-face img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; display: block; background: var(--chip); box-shadow: var(--ring); }
+.dp-detail-content .dy-orig .dy-by-b { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dp-detail-content .dy-orig .dy-by-name { font-size: 13px; font-weight: 600; color: var(--ink); width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-detail-content .dy-orig a.dy-by-name:hover { color: var(--accent); }
+.dp-detail-content .dy-orig .dy-eyebrow { display: flex; align-items: center; gap: 8px; margin: 0; font: 500 10px/1 var(--mono); letter-spacing: .06em; color: var(--faint); }
+.dp-detail-content .dy-orig .dy-kind { color: var(--accent-text); letter-spacing: .12em; }
+.dp-detail-content .dy-orig .dy-open { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--faint); }
+.dp-detail-content .dy-orig .dy-open:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.dp-detail-content .dy-orig .dy-open svg { width: 14px; height: 14px; }
 .dp-detail-content .dy-article { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 12px; }
 .dp-detail-content .dy-article img { width: 100%; border-radius: 8px; }
 .dp-detail-content .dy-blocked { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--chip); }

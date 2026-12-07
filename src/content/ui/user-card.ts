@@ -84,7 +84,7 @@ function resolveTrigger(target: EventTarget | null): { el: HTMLElement; seed: Us
   if (!el || el.closest('.fd-me')) return null;
 
   const owner = el.closest<HTMLElement>('[data-mid]');
-  const rawMid = positiveId(el.dataset.mid) ?? positiveId(owner?.dataset.mid) ?? positiveId(midFromHref(el.getAttribute('href')));
+  const rawMid = positiveId(el.dataset.mid) ?? positiveId(midFromHref(el.getAttribute('href'))) ?? positiveId(owner?.dataset.mid);
   if (!rawMid) return null;
   const mid = String(rawMid);
 

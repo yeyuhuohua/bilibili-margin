@@ -20,7 +20,7 @@ export interface DynReserve {
   button?: { type: number; status: number; check?: ReserveStyle; uncheck?: ReserveStyle; jump_style?: ReserveStyle };
 }
 export interface Dyn {
-  id: string; type: string; author: string; face: string; mid: BiliId; ts: number; time: string;
+  id: string; type: string; author: string; face: string; mid: BiliId; authorUrl?: string; ts: number; time: string;
   text: string; emotes?: Record<string, string>; richText?: DynText[]; title?: string;
   video?: { bvid: string; title: string; cover: string; dur: string; play: string; danmaku?: string; desc: string; ad?: boolean };
   pics: string[];
@@ -79,12 +79,16 @@ export function toDyn(it: any): Dyn | null {
   });
   const emotes = Object.fromEntries((desc?.rich_text_nodes ?? []).filter((n: any) => n?.emoji?.icon_url)
     .map((n: any): [string, string] => [n.orig_text || n.text || n.emoji.text, https(n.emoji.icon_url)]).filter(([token]: [string, string]) => token));
+  const id = it.id_str != null ? String(it.id_str).trim() : '';
+  const authorUrl = positiveId(a.mid) ? `https://space.bilibili.com/${a.mid}` : https(a.jump_url);
   const out: Dyn = {
-    id: it.id_str, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0, ts: a.pub_ts ?? 0, time: a.pub_time ?? '',
+    id, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0,
+    ...(authorUrl ? { authorUrl } : {}),
+    ts: Number(a.pub_ts) || 0, time: a.pub_time ?? '',
     text, emotes, richText: nodes.length && nodes.map((n) => n.text).join('').trim() === text ? nodes : undefined,
     title: cleanText(opus?.title) || cleanText(m.module_title?.text) || cleanText(it.basic?.title) || undefined, pics: [],
     stat: { comment: s.comment?.count ?? 0, forward: s.forward?.count ?? 0, like: s.like?.count ?? 0 },
-    url: `https://www.bilibili.com/opus/${it.id_str}`,
+    url: id ? `https://www.bilibili.com/opus/${id}` : https(opus?.jump_url),
     liked: s.like?.status === true, cmtType: Number(it.basic?.comment_type) || undefined, cmtOid: decimalId(it.basic?.comment_id_str) ?? decimalId(it.basic?.comment_id),
   };
   const menu = m.module_more?.three_point_items;

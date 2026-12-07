@@ -134,7 +134,7 @@ html.margin-reduce .sp-menu { animation: none; }
 /* 动态：杂志单栏 */
 .dy-list { display: flex; flex-direction: column; gap: 0; max-width: 720px; margin: 8px auto 0; }
 .dy { padding: 28px 0; border-bottom: 1px solid var(--line); }
-.dy:first-child { padding-top: 12px; }
+.dy:first-child:not(.nested) { padding-top: 12px; }
 .dy-eyebrow { display: flex; align-items: center; gap: 16px; font: 500 11px/1 var(--mono); letter-spacing: .06em; color: var(--faint); margin-bottom: 16px; }
 .dy-kind { color: var(--accent-text); letter-spacing: .16em; }
 .dy-charge-badge { padding: 2px 8px; border-radius: 999px; font: 500 11px/1.4 var(--sans); letter-spacing: 0; color: #fb7299; background: color-mix(in srgb, #fb7299 12%, transparent); border: 1px solid color-mix(in srgb, #fb7299 28%, transparent); }
@@ -234,17 +234,30 @@ html.margin-reduce .sp-menu { animation: none; }
 .dy-vote-btn.is-link { background: transparent; color: var(--ink); border-color: var(--line); text-decoration: none; }
 .dy-vote-btn:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
 .dy-orig { padding: 16px 20px; border-radius: 16px; background: var(--chip); }
-.dy-orig-by { font-size: 13px; color: var(--accent-text); margin-bottom: 8px; }
+.dy-orig[data-href] { cursor: pointer; transition: background-color 150ms var(--ease-out); }
+.app:not([data-glass="liquid"]):not([data-glass="soft"]) .dy-orig[data-href]:hover { background: color-mix(in srgb, var(--ink) 7%, var(--chip)); }
+.dy-orig[data-href] :is(.dy-box, .dy-vote) { cursor: default; }
+.dy-orig[data-href]:hover:not(:has(a:hover, button:hover)) > .dy.nested > .dy-by > .dy-open,
+.dy-orig[data-href]:hover:not(:has(a:hover, button:hover)) > .dy.nested > .dy-eyebrow > .dy-open { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 .dy.nested { padding: 0; border: 0; }
+.dy.nested > .dy-by { gap: 10px; margin-bottom: 12px; }
+.dy.nested > .dy-by .dy-by-face img { width: 32px; height: 32px; }
+.dy.nested > .dy-by .dy-by-b { gap: 4px; }
+.dy.nested > .dy-by .dy-by-name { font-size: 14px; }
+.dy.nested > .dy-by .dy-eyebrow { gap: 10px; }
+.dy.nested > .dy-by .dy-open { width: 32px; height: 32px; }
+.dy.nested > .dy-eyebrow { margin-bottom: 12px; }
+.dy.nested > .dy-body { gap: 12px; }
 .dy-by { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; margin-bottom: 16px; }
+.dy-by.no-face { grid-template-columns: minmax(0, 1fr) auto; }
 .dy-by-face img { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; display: block; background: var(--chip); box-shadow: var(--ring); }
 .dy-by-b { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .dy-by-name { font-size: 16px; font-weight: 600; color: var(--ink); width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dy-by-name:hover { color: var(--accent); }
+a.dy-by-name:hover { color: var(--accent); }
 .dy-by .dy-eyebrow { margin: 0; }
 .dy-by .dy-open { margin-left: 0; }
-.dy.with-by .dy-body, .dy.with-by .dy-stat { padding-left: 56px; }
-.dy.with-by .dy-box { margin-left: 56px; }
+.dy.with-by > .dy-body, .dy.with-by > .dy-foot > .dy-stat { padding-left: 56px; }
+.dy.with-by > .dy-foot > .dy-box { margin-left: 56px; }
 .dy-stat { display: flex; gap: 24px; margin-top: 16px; font: 500 11px/1 var(--mono); letter-spacing: .08em; color: var(--faint); }
 .dy.sk .line { height: 14px; border-radius: 6px; background: var(--chip); margin-bottom: 12px; }
 .dy.sk .line.short { width: 40%; }
@@ -835,6 +848,10 @@ a.wh-card:hover, .wh-card-video:hover { box-shadow: var(--ring), var(--sh-sm); t
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   border-radius: inherit; corner-shape: inherit; background: var(--chip);
   -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  transition: background-color 150ms var(--ease-out);
+}
+.app:is([data-glass="liquid"], [data-glass="soft"]) .dy-orig[data-href]:hover::before {
+  background: color-mix(in srgb, var(--ink) 7%, var(--chip));
 }
 @supports (mask-composite: exclude) and (backdrop-filter: blur(3px)) {
   .app[data-glass="liquid"] :is(.dy-orig, .dy-cbox).dy-refract::after {

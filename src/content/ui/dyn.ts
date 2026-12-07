@@ -6,13 +6,72 @@ import { laterButton } from './later-btn';
 import { cardPlayButton } from './card-play';
 import { setCardMenuMeta } from './card-menu';
 import { openLightbox } from './lightbox';
+import { appUrl, openBili } from '../navigation';
 import { decorateSendButton } from './send-button';
 import { observeDynamicGlass } from './dynamic-glass';
 import { commentTools } from './comment-tools';
 import { toast } from './controls';
 
 const img = (src: string, w: number, hgt?: number) => h('img', { src: src ? `${src}@${w}w${hgt ? `_${hgt}h_1c` : ''}.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+const faceUrl = (src: string) => (!src ? '' : /^data:|[@?]/i.test(src) ? src : `${src}@80w_80h_1c.webp`);
 const ext = { target: '_blank', rel: 'noopener' };
+
+function hasSelection(el: Element): boolean {
+  const root = el.getRootNode() as { getSelection?: () => Selection | null };
+  const sel = root.getSelection?.() ?? window.getSelection();
+  return !!String(sel ?? '').trim();
+}
+
+/** 转发内的原动态整卡可点进原动态；卡内链接、按钮、表单、投票、选字照常不误触。 */
+function clickable(el: HTMLElement, url: string): HTMLElement {
+  if (!url || !safeUrl(url)) return el;
+  el.dataset.href = url;
+  const interactive = 'a, button, input, textarea, select, label, video, .dy-box, .dy-vote';
+  const go = (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest(interactive)) return;
+    if (hasSelection(el)) return;
+    e.stopPropagation();
+    openBili(url, '_blank', 'noopener', e);
+  };
+  el.addEventListener('click', go);
+  // Windows 自动滚屏会吞掉非链接卡片的 auxclick，应用窗口内先取消它。
+  el.addEventListener('mousedown', (e) => {
+    if (e.button !== 1 || (e.target as HTMLElement).closest(interactive)) return;
+    if (appUrl(url, e)) e.preventDefault();
+  });
+  el.addEventListener('auxclick', (e) => { if (e.button === 1) go(e); });
+  return el;
+}
+
+function authorHeader(d: Dyn, nested: boolean, openEl: HTMLElement | null, badgeEl: HTMLElement | null): HTMLElement | null {
+  const hasFace = !!d.face;
+  const hasName = !!d.author;
+  if (nested && !hasFace && !hasName) return null;
+  const href = positiveId(d.mid) ? `https://space.bilibili.com/${d.mid}` : (d.authorUrl || '');
+  const hasLink = !!href && safeUrl(href);
+  const avatarImg = hasFace || !nested
+    ? h('img', { src: faceUrl(d.face), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
+    : null;
+  const face = avatarImg
+    ? (hasLink
+      ? h('a', { class: 'dy-by-face', href, 'aria-label': `${d.author || '作者'} 的个人空间`, ...ext }, avatarImg)
+      : h('span', { class: 'dy-by-face' }, avatarImg))
+    : null;
+  const name = hasName
+    ? (hasLink
+      ? h('a', { class: 'dy-by-name', href, ...ext }, d.author)
+      : h('span', { class: 'dy-by-name' }, d.author))
+    : null;
+  const when = d.ts ? fmtAgo(d.ts) : d.time;
+  const meta = h('div', { class: 'dy-eyebrow' },
+    when ? h('span', {}, when) : null,
+    h('span', { class: 'dy-kind' }, kindLabel(d)),
+    badgeEl);
+  return h('div', { class: face ? 'dy-by' : 'dy-by no-face' },
+    face,
+    h('div', { class: 'dy-by-b' }, name, meta),
+    openEl);
+}
 
 function replyText(text: string, emotes: Record<string, string> = {}): (Node | string)[] {
   const out: (Node | string)[] = [];
@@ -177,7 +236,7 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
   if (d.reserve) media.push(reserveCard(d));
   if (d.blocked) media.push(blockedCard(d));
   if (d.orig) {
-    const original = h('div', { class: 'dy-orig' }, h('div', { class: 'dy-orig-by' }, `@${d.orig.author}`), dynCard(d.orig, true, false, onPreview));
+    const original = clickable(h('div', { class: 'dy-orig' }, dynCard(d.orig, true, true, onPreview)), d.orig.url);
     observeDynamicGlass(original); media.push(original);
   }
 
@@ -187,26 +246,28 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
     copy.forEach(node => node.remove());
     copy = dynamicCopy(d); body.prepend(...copy); onPreview?.();
   };
-  const open = () => h('a', { class: 'dy-open', href: d.url, ...ext, title: '查看详情', 'aria-label': '查看详情' }, icon(ICONS.arrow));
+  const openTitle = nested ? '查看原动态' : '查看详情';
+  const open = () => (d.url || !withAuthor)
+    ? h('a', { class: 'dy-open', href: d.url, ...ext, title: openTitle, 'aria-label': openTitle }, icon(ICONS.arrow))
+    : null;
+  const badgeEl = () => d.badge && !d.blocked?.charging ? h('span', { class: 'dy-charge-badge' }, d.badge) : null;
   if (nested) {
-    const card = h('div', { class: 'dy nested' }, h('div', { class: 'dy-eyebrow' }, open()), body);
+    const head = withAuthor ? authorHeader(d, true, open(), badgeEl()) : null;
+    const fallbackEyebrow = !head && (d.url || !withAuthor) ? h('div', { class: 'dy-eyebrow' }, open()) : null;
+    const card = h('div', { class: 'dy nested' }, head ?? fallbackEyebrow, body);
+    if (d.url && safeUrl(d.url)) card.dataset.href = d.url;
     observePreview(card, d, updatePreview);
     return card;
   }
-  const badgeEl = () => d.badge && !d.blocked?.charging ? h('span', { class: 'dy-charge-badge' }, d.badge) : null;
   // 动态首页：21st SocialPostCard 的作者行（头像 · 名字 · 时间/类型），空间页作者固定所以只留眉标
-  const by = withAuthor ? h('div', { class: 'dy-by' },
-    h('a', { class: 'dy-by-face', href: `https://space.bilibili.com/${d.mid}`, 'aria-label': `${d.author} 的个人空间`, ...ext }, h('img', { src: d.face ? `${d.face}@80w_80h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })),
-    h('div', { class: 'dy-by-b' },
-      h('a', { class: 'dy-by-name', href: `https://space.bilibili.com/${d.mid}`, ...ext }, d.author),
-      h('div', { class: 'dy-eyebrow' }, h('span', {}, d.ts ? fmtAgo(d.ts) : d.time), h('span', { class: 'dy-kind' }, kindLabel(d)), badgeEl())),
-    open()) : null;
+  const by = withAuthor ? authorHeader(d, false, open(), badgeEl()) : null;
+  const when = d.ts ? fmtAgo(d.ts) : d.time;
   const el = h('article', { class: withAuthor ? 'dy with-by' : 'dy' },
     by ?? h('div', { class: 'dy-eyebrow' },
-      h('span', {}, d.ts ? fmtAgo(d.ts) : d.time),
+      when ? h('span', {}, when) : null,
       h('span', { class: 'dy-kind' }, kindLabel(d)),
       badgeEl(),
-      h('a', { class: 'dy-open', href: d.url, ...ext, title: '查看详情', 'aria-label': '查看详情' }, icon(ICONS.arrow))),
+      open()),
     body,
     actions(d));
   dynData.set(el, d);

@@ -272,6 +272,62 @@ describe('动态正文与表情', () => {
     expect(chargingVideo.badge).toBe('充电专属');
     expect(chargingVideo.blocked).toBeUndefined();
   });
+
+  it('转发原动态保留作者头像、主页链接、发布时间，并在无 ID 时不拼出非法详情链接', () => {
+    const repost = toDyn({
+      ...item({ desc: { text: '转发动态' } }),
+      type: 'DYNAMIC_TYPE_FORWARD',
+      orig: {
+        id_str: '900888',
+        type: 'DYNAMIC_TYPE_WORD',
+        modules: {
+          module_author: { mid: 417615884, name: '席亚洲', face: 'http://i0.hdslb.com/bfs/face/orig.jpg', pub_ts: 1765000000, pub_time: '2小时前' },
+          module_dynamic: { desc: { text: '原动态正文' } },
+        },
+      },
+    })!;
+    expect(repost.orig).toMatchObject({
+      id: '900888',
+      author: '席亚洲',
+      mid: 417615884,
+      face: 'https://i0.hdslb.com/bfs/face/orig.jpg',
+      authorUrl: 'https://space.bilibili.com/417615884',
+      ts: 1765000000,
+      time: '2小时前',
+      url: 'https://www.bilibili.com/opus/900888',
+    });
+
+    const pgcRepost = toDyn({
+      ...item({ desc: { text: '追番转发' } }),
+      type: 'DYNAMIC_TYPE_FORWARD',
+      orig: {
+        id_str: '900889',
+        type: 'DYNAMIC_TYPE_PGC',
+        modules: {
+          module_author: { mid: 0, name: '某番剧', face: '//i0.hdslb.com/bfs/pgc/cover.jpg', jump_url: '//www.bilibili.com/bangumi/play/ss123' },
+          module_dynamic: { major: { pgc: { title: '第 1 话', jump_url: '//www.bilibili.com/bangumi/play/ep456' } } },
+        },
+      },
+    })!;
+    expect(pgcRepost.orig?.authorUrl).toBe('https://www.bilibili.com/bangumi/play/ss123');
+    expect(pgcRepost.orig?.url).toBe('https://www.bilibili.com/bangumi/play/ep456');
+
+    const deletedOrig = toDyn({
+      ...item({ desc: { text: '原动态已删除' } }),
+      type: 'DYNAMIC_TYPE_FORWARD',
+      orig: {
+        id_str: '',
+        type: 'DYNAMIC_TYPE_NONE',
+        modules: {
+          module_author: { mid: 0, name: '', face: '' },
+          module_dynamic: { major: { type: 'MAJOR_TYPE_NONE', none: { tips: '源动态已被作者删除' } } },
+        },
+      },
+    })!;
+    expect(deletedOrig.orig?.url).toBe('');
+    expect(deletedOrig.orig?.authorUrl).toBeUndefined();
+    expect(deletedOrig.orig?.blocked?.hint).toBe('源动态已被作者删除');
+  });
 });
 
 describe('评论标识与置顶评论', () => {
