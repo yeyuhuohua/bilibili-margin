@@ -1,4 +1,4 @@
-import { type BiliId } from '../../shared/json';
+import { positiveId, type BiliId } from '../../shared/json';
 import { attachPreview } from './preview';
 import { saveSettings, type Settings } from '../../shared/settings';
 import { nav } from '../api/http';
@@ -16,6 +16,7 @@ import { uiReducedMotion as reducedMotion } from '../motion';
 import { toast } from './controls';
 import { every } from '../sched';
 import { attachTabsIndicator } from './tabs-indicator';
+import { attachUserCard } from './user-card';
 
 type FeedTab = FeedType | 'posts';
 const TYPES: [FeedTab, string][] = [['all', '全部'], ['posts', '图文'], ['video', '视频投稿'], ['pgc', '追番追剧'], ['article', '专栏']];
@@ -58,6 +59,7 @@ export class FeedApp {
   readonly shell: PageShell;
   private type: FeedTab;
   private host: BiliId = 0;
+  private meMid: BiliId = 0;
   private offset = '';
   private done = false;
   private loading = false;
@@ -214,6 +216,7 @@ export class FeedApp {
       this.newPill, this.list, this.status, this.sentinel);
     s.main.append(h('div', { class: 'fd' }, left, center, this.rightAside));
     attachTabsIndicator(this.tabs);
+    attachUserCard(s.main, s.app, { isSelf: (mid) => !!this.meMid && String(this.meMid) === String(mid) });
     this.applyLayout();
     new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) this.load(); }, { root: s.app, rootMargin: '1200px 0px' }).observe(this.sentinel);
     // 动态流同时用 compileDynFilter（含转发内容）和 FilterRuntime，条件变化后重新拉取一次
@@ -229,6 +232,7 @@ export class FeedApp {
         this.list.replaceChildren(h('div', { class: 'ms-empty' }, h('p', {}, '登录后查看关注的人的动态'), h('a', { class: 'sp-follow', href: 'https://passport.bilibili.com/login', ...ext }, '去登录')));
         return;
       }
+      this.meMid = n.mid ?? 0;
       refresh.disabled = false;
       this.startPolling();
       this.renderMe(left);
@@ -376,9 +380,14 @@ export class FeedApp {
 
   private renderLive(left: HTMLElement, live: LiveUp[], count: number): void {
     if (!live.length) return;
-    const row = (u: LiveUp) => h('a', { class: 'fd-live-row', href: u.url, ...ext },
-      h('span', { class: 'fd-live-face' }, face(u.face, '', 80)),
-      h('span', { class: 'fd-live-b' }, h('b', {}, u.name), h('span', {}, u.title)));
+    const row = (u: LiveUp) => {
+      const a = h('a', { class: 'fd-live-row', href: u.url, ...ext },
+        h('span', { class: 'fd-live-face' }, face(u.face, '', 80)),
+        h('span', { class: 'fd-live-b' }, h('b', {}, u.name), h('span', {}, u.title)));
+      const mid = positiveId(u.mid);
+      if (mid) a.dataset.mid = String(mid);
+      return a;
+    };
     let entries = live, shown = Math.min(8, live.length), complete = count <= live.length, busy = false;
     const list = h('div', {}, ...entries.slice(0, shown).map(row));
     const more = h('button', { class: 'ghost small fd-live-more', type: 'button', hidden: shown >= entries.length && complete }, '加载更多') as HTMLButtonElement;

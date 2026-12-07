@@ -27,6 +27,7 @@ import { nav } from '../api/http';
 import { favoriteActions } from './favorite-actions';
 import { ensureFolderPocket, folderPocketLayers } from './folder-pocket';
 import { attachTabsIndicator, setBarStuck } from './tabs-indicator';
+import { attachUserCard } from './user-card';
 
 type Tab = 'video' | 'dynamic' | 'coin' | 'like' | 'collections' | 'article' | 'audio' | 'favorites';
 type Layout = 'grid' | 'list';
@@ -84,6 +85,7 @@ export class SpaceApp {
   private folderTargets: Promise<Folder[]> | null = null;
   private otherFavLink!: HTMLAnchorElement;
   private isOwnSpace = false;
+  private meMid: BiliId = 0;
   private contentSeen = new Set<string>();
   /** 最近投币 / 点赞：进页面时各请求一次，对方公开了才出标签 */
   private recent: Partial<Record<'coin' | 'like', Video[]>> = {};
@@ -153,6 +155,8 @@ export class SpaceApp {
     this.collectionHead = h('div', { class: 'sp-collection-head', hidden: true });
     this.hitBox = h('div', { class: 'sp-search-hit-box', hidden: true });
     attachPreview(this.list, () => s.settings.hoverPreview);
+    attachUserCard(s.main, s.app, { isSelf: (mid) => !!this.meMid && String(this.meMid) === String(mid) });
+    void nav().then((n) => { this.meMid = n?.isLogin ? (n.mid ?? 0) : 0; }).catch(() => {});
     // 吸顶时标签变成和首页一样的玻璃胶囊，不再直接压在封面上（v0.47.1）
     const barMark = h('div', { class: 'bar-mark', 'aria-hidden': 'true' });
     s.main.append(hero, barMark, bar, this.collectionHead, this.hitBox, this.list, this.status, this.sentinel);
