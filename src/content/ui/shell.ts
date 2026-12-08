@@ -42,9 +42,12 @@ export class PageShell {
   private sunMoon: SunMoon;
   private bg = new BackgroundLayer();
   private panel: SettingsPanel;
+  private readonly panelMap: Record<'fav' | 'hist' | 'later', { open(): void }>;
   private fadeTimer = 0;
   private media = matchMedia('(prefers-color-scheme: dark)');
   private themeWriter = new ThemeWriter();
+
+  readonly contextMenu = createContextMenu();
 
   constructor(public settings: Settings, kind: string) {
     this.host = h('div', { id: 'margin-root' });
@@ -56,7 +59,7 @@ export class PageShell {
     const fav = createFavorites((g) => attachPreview(g, () => this.settings.hoverPreview), () => this.settings.favDirect, this.filter);
     const later = createLaterDrawer(() => this.app, this.filter);
     const hist = createHistoryDrawer();
-    const cm = createContextMenu();
+    const cm = this.contextMenu;
     const shortcuts = createShortcutsHelp();
     const palette = createCommandPalette([
       { id: 'shell-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => this.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' }) },
@@ -73,6 +76,7 @@ export class PageShell {
     panels.fav = fav;
     panels.later = later;
     panels.hist = hist;
+    this.panelMap = { fav, later, hist };
     this.head = createHeader({
       onTheme: () => this.toggleTheme(),
       onSearch: (q, origin) => palette.open(q, origin),
@@ -126,6 +130,11 @@ export class PageShell {
     attachNavigationGlass(this.head, lg);
     this.applyTheme();
     this.media.addEventListener('change', () => this.applyTheme());
+  }
+
+  /** 空间页内部复用同一个外壳实例持有的抽屉，避免重复挂载隐藏 DOM。 */
+  openPanel(kind: 'fav' | 'hist' | 'later'): void {
+    this.panelMap[kind].open();
   }
 
   /** 页面里的胶囊控件也做成液态玻璃 */

@@ -1,4 +1,4 @@
-import { loadSettings, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type SettingsWrite, type Theme } from '../shared/settings';
+import { loadSettings, onSettingsChange, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type SettingsWrite, type Theme } from '../shared/settings';
 import { BUILTIN_PRESETS } from '../shared/presets';
 import { checkRelease, checkViaReleasePage, RELEASE_PERMISSION, newerRelease } from '../shared/releases';
 import { BG_WALLPAPER_SUMMARY_KEY, type WallpaperSummary } from '../shared/wallpaper';
@@ -24,6 +24,10 @@ function presetMatches(s: Settings, patch: SettingsWrite['patch']): boolean {
 }
 
 function paint(s: Settings): void {
+  const root = document.documentElement;
+  root.dataset.theme = s.theme === 'auto' ? '' : s.theme;
+  root.style.setProperty('--margin-rk', String(s.radius / 100));
+  root.style.setProperty('--accent', s.accent === 'pink' ? '#fb7299' : '#00aeec');
   $('#enabled').setAttribute('aria-checked', String(s.enabled));
   $('#watch').setAttribute('aria-checked', String(s.watch));
   $('#watchHdLayout').setAttribute('aria-checked', String(s.watchHdLayout));
@@ -139,7 +143,15 @@ function paint(s: Settings): void {
   $('#theme').addEventListener('click', async (e) => {
     const v = (e.target as HTMLElement).closest('button')?.dataset.v as Theme | undefined;
     if (!v) return;
-    s = await saveSettings({ theme: v });
+    try {
+      s = await saveSettings({ theme: v });
+      paint(s);
+    } catch {
+      paint(s);
+    }
+  });
+  onSettingsChange((next) => {
+    s = next;
     paint(s);
   });
   const wpSub = document.getElementById('wpSub');

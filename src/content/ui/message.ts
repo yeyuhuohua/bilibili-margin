@@ -78,6 +78,8 @@ export class MessageApp {
   private filterSessions?: () => void;
   private chatCache = new Map<string, { list: Msg[]; preview?: Pick<Session, 'last' | 'lastKey' | 'lastSender' | 'ts' | 'lastRecalled' | 'lastTarget'>; previousKeys?: Set<string> }>();
   private gen = 0;
+  private deletingSessions = new Set<string>();
+  private sessionRemoved?: (id: string) => void;
   private replyPacks?: ReturnType<typeof messageEmotes>;
   private loadReplyPacks = () => this.replyPacks ??= messageEmotes().catch(error => { this.replyPacks = undefined; throw error; });
 
@@ -158,8 +160,9 @@ export class MessageApp {
   /** 私信增量更新；通知被动刷新时保留已翻页或已滚动的列表。 */
   private async hardRefresh(mode: 'poll' | 'return' | 'manual'): Promise<void> {
     if (this.view === 'whisper') {
-      if (mode === 'poll' && Date.now() - this.shownAt < 10_000) return;
-      this.shownAt = Date.now();
+      const now = Date.now();
+      if (mode === 'poll' && now - this.shownAt < 10_000) return;
+      this.shownAt = now;
       await Promise.allSettled([this.refreshUnread(), this.refreshSessions?.(), this.refreshChat?.()]);
       return;
     }
@@ -299,6 +302,7 @@ export class MessageApp {
     this.whisperDispose?.(); this.whisperDispose = undefined;
     this.refreshSessions = this.refreshChat = this.paintChat = this.filterSessions = undefined;
     this.visibleSessions = undefined;
+    this.sessionRemoved = undefined;
     this.gen++;
   }
 
@@ -505,6 +509,26 @@ export class MessageApp {
     const want = location.hash.match(/mid([1-9]\d*)$/)?.[1];
     // v0.49：会话分页（每页 20 个，滚到底自动加载下一页）+ 一键全部已读
     const models = this.visibleSessions = new Map<string, Session>();
+    installRightDragGuard();
+    const rowByTalker = new Map<string, HTMLElement>();
+    const removedAt = new Map<string, number>();
+    let listRevision = 0;
+    this.sessionRemoved = id => {
+      removedAt.set(id, ++listRevision);
+      models.delete(id);
+      rowByTalker.get(id)?.remove();
+      rowByTalker.delete(id);
+      if (location.hash === '#/whisper/mid' + id) {
+        history.replaceState(null, '', '#/whisper');
+        this.show();
+      } else {
+        for (const heading of rowsWrap.querySelectorAll('.wh-day')) {
+          if (!heading.nextElementSibling?.matches('.wh-s')) heading.remove();
+        }
+        if (!models.size) rowsWrap.replaceChildren(this.empty('还没有私信'));
+        this.filterSessions?.();
+      }
+    };
     let endTs = 0, more = true, busy = false, first = true;
     const sentinel = h('button', { class: 'wh-more', type: 'button' }, '加载更多会话');
     sentinel.addEventListener('click', () => page());
@@ -599,10 +623,11 @@ export class MessageApp {
       busy = true;
       sentinel.textContent = '加载中…';
       try {
+        const requestRevision = listRevision;
         const p = await sessions(refresh ? 0 : endTs, this.me);
         if (gen !== this.gen) return;
         if (!refresh || first || !endTs) { more = p.more; endTs = p.endTs; }
-        const ss = p.list.map(remote => {
+        const ss = p.list.filter(remote => (removedAt.get(String(remote.talker)) ?? 0) <= requestRevision).map(remote => {
           const id = String(remote.talker), cache = this.chatCache.get(id);
           const local = cache?.preview;
           const serverRecalled = remote.lastRecalled, serverText = remote.last;
@@ -646,7 +671,12 @@ export class MessageApp {
         for (const s of rows) {
           const b = s.ts ? dayBucket(s.ts) : '';
           if (b && b !== bucket) { bucket = b; nodes.push(h('div', { class: 'wh-day' }, b)); }
-          const row = rowsWrap.querySelector<HTMLElement>(`[data-talker="${s.talker}"]`) ?? this.sessionRow(s, chat, list);
+          const key = String(s.talker);
+          let row = rowByTalker.get(key);
+          if (!row) {
+            row = this.sessionRow(s, chat, list);
+            rowByTalker.set(key, row);
+          }
           row.querySelector('.wh-sl')!.textContent = s.last;
           row.querySelector('time')!.textContent = s.ts ? fmtAgo(s.ts) : '';
           const dot = row.querySelector('.wh-dot');
@@ -661,8 +691,8 @@ export class MessageApp {
         applySessionFilter();
         list.scrollTop = top;
         focused?.focus({ preventScroll: true });
-        if (target) (rowsWrap.querySelector(`[data-talker="${target.talker}"]`) as HTMLElement)?.click();
-        this.hydrateSessions(ss, list, chat, gen);
+        if (target) rowByTalker.get(String(target.talker))?.click();
+        this.hydrateSessions(ss, rowByTalker, chat, gen);
         sentinel.textContent = '加载更多会话';
       } catch (e) {
         if (gen === this.gen) {
@@ -677,7 +707,7 @@ export class MessageApp {
     const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) page(); }, { root: list, rootMargin: '0px 0px 300px 0px' });
     rowsWrap.append(sentinel);
     this.refreshSessions = () => page(true);
-    this.whisperDispose = () => { io.disconnect(); stopFit(); };
+    this.whisperDispose = () => { this.shell.contextMenu.close(); io.disconnect(); stopFit(); };
     io.observe(sentinel);
     page();
   }
@@ -689,6 +719,15 @@ export class MessageApp {
       h('span', { class: 'wh-sb' }, h('span', { class: 'wh-sn' }, h('b', {}, name), h('time', {}, s.ts ? fmtAgo(s.ts) : '')), h('span', { class: 'wh-sl' }, s.last)),
       s.unread ? h('i', { class: 'wh-dot' }, String(s.unread)) : null);
     b.dataset.talker = String(s.talker);
+    b.addEventListener('contextmenu', event => {
+      if (event.shiftKey || isGestureContextMenu(event)) return;
+      event.preventDefault();
+      const box = b.getBoundingClientRect();
+      this.shell.contextMenu.show(event.clientX || box.left, event.clientY || box.bottom, [{
+        label: '删除会话', icon: ICONS.close, danger: true,
+        disabled: this.deletingSessions.has(String(s.talker)), run: () => void this.deleteConversation(s),
+      }], b);
+    });
     b.addEventListener('click', () => {
       list.querySelectorAll('.wh-s').forEach((x) => x.toggleAttribute('data-selected', x === b));
       history.replaceState(null, '', `#/whisper/mid${s.talker}`);
@@ -697,12 +736,12 @@ export class MessageApp {
     return b;
   }
 
-  private hydrateSessions(ss: Session[], list: HTMLElement, chat: HTMLElement, gen: number): void {
+  private hydrateSessions(ss: Session[], rowByTalker: Map<string, HTMLElement>, chat: HTMLElement, gen: number): void {
     void fillPeople(ss, () => {
-      if (gen !== this.gen || !list.isConnected) return;
+      if (gen !== this.gen || !this.pane.isConnected) return;
       for (const s of ss) {
-        const p = s.person, row = list.querySelector<HTMLElement>(`[data-talker="${s.talker}"]`);
-        if (!p?.name || !row) continue;
+        const p = s.person, row = rowByTalker.get(String(s.talker));
+        if (!p?.name || !row || !row.isConnected) continue;
         const label = row.querySelector('b'); if (label && label.textContent !== p.name) label.textContent = p.name;
         if (p.face) {
           const face = row.querySelector('.ms-face'), src = `${p.face}@80w_80h_1c.webp`;
@@ -724,6 +763,20 @@ export class MessageApp {
       }
       this.filterSessions?.();
     });
+  }
+
+  private async deleteConversation(s: Session): Promise<void> {
+    const id = String(s.talker);
+    if (!this.visibleSessions?.has(id) || this.deletingSessions.has(id)) return;
+    if (!confirm(`从私信列表删除与「${s.person?.name || 'UID ' + id}」的会话？聊天记录会保留。`)) return;
+    this.deletingSessions.add(id);
+    try {
+      await removeSession(s.talker, csrf());
+      this.chatCache.delete(id);
+      this.sessionRemoved?.(id);
+      void this.refreshUnread();
+    } catch (err) { toast(this.shell.app, `删除会话失败：${(err as Error).message}`); }
+    finally { this.deletingSessions.delete(id); }
   }
 
   private async openChat(s: Session, name: string, chat: HTMLElement): Promise<void> {
@@ -756,26 +809,28 @@ export class MessageApp {
       }, refresh: () => load() });
     this.chatDispose = () => { closeMenu?.(); composer.dispose(); };
     const remove = h('button', { class: 'ghost small wh-remove', type: 'button' }, '删除会话');
-    remove.onclick = async () => {
-      if (remove.disabled || !confirm(`从私信列表删除与「${name}」的会话？聊天记录会保留。`)) return;
-      remove.disabled = true;
-      try {
-        await removeSession(s.talker, csrf());
-        this.chatCache.delete(id);
-        if (this.view !== 'whisper') return;
-        if (remove.isConnected) history.replaceState(null, '', '#/whisper');
-        // Start a new list generation. A refresh started before deletion must not restore its stale row.
-        this.show();
-        void this.refreshUnread();
-      } catch (err) {
-        remove.disabled = false;
-        toast(this.shell.app, `删除会话失败：${(err as Error).message}`);
-      }
-    };
+    remove.onclick = () => void this.deleteConversation(s);
     chat.replaceChildren(
       h('header', { class: 'wh-head' }, h('a', { href: `https://space.bilibili.com/${s.talker}`, target: '_blank', rel: 'noopener' }, name), h('span', { class: 'eyebrow' }, `UID ${s.talker}`), remove),
       log, composer.el);
+    let renderedSig = '';
     const paint = (list: Msg[], bottom = false) => {
+      const sig = JSON.stringify(list);
+      if (sig === renderedSig && log.children.length === list.length && !bottom) {
+        for (let i = 0; i < list.length; i++) {
+          const row = log.children[i] as HTMLElement | undefined;
+          const m = list[i];
+          if (!row) continue;
+          const tEl = row.querySelector('time');
+          const nextTime = m.pendingKey ? '已发送，等待同步' : fmtAgo(m.ts);
+          if (tEl && tEl.textContent !== nextTime) tEl.textContent = nextTime;
+          const cardEl = row.querySelector<HTMLElement>('.wh-card');
+          const cardData = cardEl ? msgCardData.get(cardEl) : undefined;
+          if (cardEl && cardData) cardEl.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfMsgCard(cardData)));
+        }
+        return;
+      }
+      renderedSig = sig;
       closeMenu?.();
       const top = log.scrollTop, atBottom = log.scrollHeight - top - log.clientHeight < 40;
       const focused = log.querySelector<HTMLElement>(':focus'), focusKey = focused?.closest<HTMLElement>('[data-key]')?.dataset.key;
@@ -882,8 +937,9 @@ export class MessageApp {
             closeMenu = close;
             document.addEventListener('pointerdown', e => { if (!e.composedPath().includes(popup)) close(); }, options);
             document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } else if (e.key === 'Tab') close(); }, options);
-            this.shell.app.addEventListener('scroll', close, options);
-            window.addEventListener('scroll', close, options);
+            const scrollOptions = { capture: true, passive: true, signal: controller.signal };
+            this.shell.app.addEventListener('scroll', close, scrollOptions);
+            window.addEventListener('scroll', close, scrollOptions);
             action.focus({ preventScroll: true });
           };
           installRightDragGuard();

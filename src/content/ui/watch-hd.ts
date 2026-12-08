@@ -43,6 +43,7 @@ export class WatchHdController {
   private startupTimer = 0;
   private syncFrame = 0;
   private resizingSelf = false;
+  private disposed = false;
   private stopPoll: () => void = () => {};
   private tabScroll: Record<HdTab, number> = { comments: 0, recommend: 0 };
   private scrollRoute = '';
@@ -241,6 +242,7 @@ export class WatchHdController {
   }
 
   sync(): void {
+    if (this.disposed) return;
     const de = document.documentElement;
     const vc = document.querySelector<HTMLElement>('.video-container-v1, .playlist-container');
     const left = vc?.querySelector<HTMLElement>('.left-container, .playlist-container--left');
@@ -293,7 +295,7 @@ export class WatchHdController {
   }
 
   private scheduleSync(): void {
-    if (this.resizingSelf || this.syncFrame) return;
+    if (this.disposed || this.resizingSelf || this.syncFrame) return;
     this.syncFrame = requestAnimationFrame(() => {
       this.syncFrame = 0;
       this.sync();
@@ -325,6 +327,7 @@ export class WatchHdController {
     });
 
     const cleanup = () => {
+      this.disposed = true;
       this.stopStartup();
       this.stopPoll();
       classObserver.disconnect();

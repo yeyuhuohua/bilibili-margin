@@ -1,10 +1,11 @@
+import { addCurrentTrack } from '../listening-queue';
 import { watchLights } from './watch-lights';
 import { every } from '../sched';
 import type { Settings } from '../../shared/settings';
 import { loadSettings, saveSettings } from '../../shared/settings';
 import { buildWatchShareUrl } from '../../shared/video-modal';
 import type { BiliId } from '../../shared/json';
-import { fmtDuration, h, icon, ICONS, guardTyping } from '../dom';
+import { fmtDuration, h, icon, ICONS, guardTyping, scrollWindowToElement } from '../dom';
 import { toast } from './controls';
 import { addWatchLater } from '../api/search';
 import { resumeWatchLater } from '../api/watchlater-resume';
@@ -119,14 +120,23 @@ export class WatchSkin {
     const clickSel = (sel: string) => (document.querySelector(sel) as HTMLElement | null)?.click();
     const later = createLaterDrawer(() => this.app, this.filter);
     const scrollToTop = () => {
-      if (!this.hd?.scrollTop(reducedMotion())) scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' });
+      if (!this.hd?.scrollTop(reducedMotion())) scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
     };
+    const enqueue = () => void addCurrentTrack().then(message => toast(this.app, message));
+    if (isWatch) document.addEventListener('keydown', event => {
+      const el = event.composedPath()[0];
+      if (event.defaultPrevented || event.repeat || event.isComposing || !event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.code !== 'KeyQ') return;
+      if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      event.preventDefault();
+      enqueue();
+    });
     const watchCmds: Command[] = isWatch ? [
       { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
-      { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) document.querySelector('#commentapp, bili-comments, .comment-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+      { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
       { id: 'w-hd', title: '切换 HD 分栏布局', cat: '操作', icon: ICONS.zone, keys: ['hd', '分栏', '布局'], shortcut: 'Alt+D', run: () => { void this.toggleHdLayout(); } },
       { id: 'w-hd-tab', title: '切换 HD 右栏（评论 / 相关推荐）', cat: '操作', icon: ICONS.message, keys: ['hd', '评论', '推荐', '分栏', 'tab'], shortcut: 'Alt+T', run: () => { const next = this.hd?.toggleTab(); toast(this.app, next ? (next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐') : '请先开启 HD 分栏布局 (Alt+D)'); } },
       { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
+      { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: 'Alt+Q', run: enqueue },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
       { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
       { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: 'Alt+H', run: () => this.hdr?.toggle() },
@@ -177,7 +187,7 @@ export class WatchSkin {
       filter: this.filter,
       tabs: [
         ...SITE_LINKS,
-        ...(isWatch ? [{ title: '听歌', icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
+        ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: '听歌', icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
         'separator',
         { title: '收藏', icon: ICONS.fav, run: () => this.fav.open() },
         { title: '稍后', icon: ICONS.later, run: () => later.open() },
@@ -190,7 +200,7 @@ export class WatchSkin {
     const quick = kind === 'course' ? null : createFloatingMenu([
       { label: '回到顶部', en: 'Back to Top', run: scrollToTop },
       ...(isWatch ? [
-        { label: '看评论', en: 'Comments', run: () => { if (!this.hd?.showComments()) document.querySelector('#commentapp, bili-comments, .comment-container')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+        { label: '看评论', en: 'Comments', run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
         { label: 'HD 分栏', en: 'HD Split', run: () => { void this.toggleHdLayout(); } },
         { label: '网页全屏', en: 'Web Fullscreen', run: () => click('.bpx-player-ctrl-web') },
         { label: '宽屏模式', en: 'Wide Mode', run: () => click('.bpx-player-ctrl-wide') },
@@ -1143,10 +1153,12 @@ export class WatchSkin {
       if (pinned()) setHidden(false);
       else if (compact) queueMicrotask(() => { if (compact && !pinned()) setHidden(true); });
     });
+    const ac = new AbortController();
+    const listen = { passive: true, signal: ac.signal };
     addEventListener('scroll', () => {
       if (!canAutoHide() || scrollFrame) return;
       scrollFrame = requestAnimationFrame(onScroll);
-    }, { passive: true });
+    }, listen);
     // HD 分栏布局下整页不滚，改由左右独立滚动栏驱动顶栏下滚自动隐藏。
     const panePosition = new WeakMap<Element, { y: number; height: number }>();
     document.addEventListener('scroll', (e) => {
@@ -1168,19 +1180,19 @@ export class WatchSkin {
       travel = Math.sign(dy) === Math.sign(travel) ? travel + dy : dy;
       if (travel > 8 && y > 88) { setHidden(true); travel = 0; }
       else if (travel < -6) { setHidden(false); travel = 0; }
-    }, { capture: true, passive: true });
+    }, { capture: true, passive: true, signal: ac.signal });
     addEventListener('pointermove', (e) => {
       if (!canAutoHide()) return;
-      if (e.clientY <= 14) setHidden(false);
-      else if (compact && !hovering && e.clientY > 84 && !pinned()) setHidden(true);
-    }, { passive: true });
+      if (e.clientY <= 14) { if (hidden) setHidden(false); }
+      else if (compact && !hovering && !hidden && e.clientY > 84 && !pinned()) setHidden(true);
+    }, listen);
     let resizeFrame = 0;
     const scheduleCompact = () => {
       if (resizeFrame) return;
       resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; syncCompact(); });
     };
-    addEventListener('resize', scheduleCompact, { passive: true });
-    pipMedia.addEventListener?.('change', scheduleCompact);
+    addEventListener('resize', scheduleCompact, listen);
+    pipMedia.addEventListener?.('change', scheduleCompact, { signal: ac.signal });
     const playerRo = new ResizeObserver(scheduleCompact);
     let observedPlayer: Element | null = null;
     const observePlayer = () => {
@@ -1191,9 +1203,17 @@ export class WatchSkin {
       if (el) playerRo.observe(el);
       scheduleCompact();
     };
-    new MutationObserver(() => {
+    const playerMo = new MutationObserver(() => {
       if (!observedPlayer || !observedPlayer.isConnected) observePlayer();
-    }).observe(de, { childList: true, subtree: true });
+    });
+    playerMo.observe(de, { childList: true, subtree: true });
+    addEventListener('margin:page-dispose', () => {
+      ac.abort();
+      cancelAnimationFrame(scrollFrame);
+      cancelAnimationFrame(resizeFrame);
+      playerRo.disconnect();
+      playerMo.disconnect();
+    }, { once: true });
     observePlayer();
     syncCompact();
     this.syncHeaderHide = () => {

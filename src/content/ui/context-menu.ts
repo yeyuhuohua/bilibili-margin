@@ -45,8 +45,8 @@ export function createContextMenu(): ContextMenu {
     const stopRightDrag = onRightDrag(() => close(true));
     signal.addEventListener('abort', stopRightDrag, { once: true });
     addEventListener('pointerdown', e => { if (!e.composedPath().includes(el)) close(); }, { capture: true, signal });
-    addEventListener('scroll', () => close(), { capture: true, signal });
-    addEventListener('resize', () => close(), { signal });
+    addEventListener('scroll', () => close(), { capture: true, passive: true, signal });
+    addEventListener('resize', () => close(), { passive: true, signal });
     addEventListener('blur', () => close(), { signal });
     addEventListener('pagehide', () => close(), { signal });
     btns = [];
@@ -67,7 +67,7 @@ export function createContextMenu(): ContextMenu {
     const top = y + H + pad > innerHeight ? Math.max(pad, y - H) : y;
     el.style.left = `${left}px`; el.style.top = `${top}px`;
     el.style.maxHeight = `${innerHeight - pad * 2}px`;
-    el.style.transformOrigin = `${left < x ? 'right' : 'left'} ${top < y ? 'bottom' : 'top'}`;
+    el.style.transformOrigin = `${Math.max(0, Math.min(W, x - left))}px ${Math.max(0, Math.min(H, y - top))}px`;
     el.dataset.state = 'open';
     active = -1;
     el.focus({ preventScroll: true });

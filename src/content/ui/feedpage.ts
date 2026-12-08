@@ -562,7 +562,7 @@ export class FeedApp {
     } finally {
       if (gen === this.gen) this.loading = false;
     }
-    if (gen === this.gen) requestAnimationFrame(() => this.fill());
+    if (gen === this.gen) requestAnimationFrame(() => { if (gen === this.gen) this.fill(); });
   }
 
   private matchesLocalFilter(d: Dyn): boolean {
