@@ -47,6 +47,9 @@ export class ListeningPlayer {
             doc.addEventListener('keydown', event => {
               if (event.key === 'Escape' && !doc.fullscreenElement) { event.preventDefault(); onEscape(); }
             });
+            if (item.t > 0) {
+              try { video.currentTime = Math.min(item.t, Number.isFinite(video.duration) && video.duration > 0 ? Math.max(0, video.duration - 1) : item.t); } catch { /* 原生播放器稍后会从可用位置继续 */ }
+            }
             let timeout = 0;
             try {
               await Promise.race([

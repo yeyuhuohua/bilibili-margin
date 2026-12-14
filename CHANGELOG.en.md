@@ -8,6 +8,15 @@ Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/e
 
 ### Added
 
+- Local revision 0.7.56.1 adds a Basic Mode that preserves saved preferences and visible retry, Basic Mode and native-page recovery after a module failure.
+- Resume unfinished videos, show progress, reorder home sections by dragging, customize the forecast and review filtered recommendations. Creators can be muted temporarily.
+- Browse history by day, compare equivalent periods and export monthly or annual reports as images. Return to your reading position in the feed, filter notifications by keyword and group duplicates.
+- Save timestamped video notes, search across favorites folders, identify duplicates and unavailable videos, and sort Watch Later by remaining time.
+- Manually upload settings, activity and bookmarks to an HTTPS WebDAV server and preview downloads before restoring them.
+- Add a Backup Center with selectable JSON / ZIP contents, wallpaper media, restore previews, rollback and non-destructive merging for existing wallpapers.
+- Common shortcuts can be remapped with duplicate-action and reserved-browser-key detection; the command palette reflects the configured keys.
+- Activity adds weekly/monthly comparisons, hourly and uploader/category statistics, plus an optional daily time reminder.
+- Listening adds named playlists, recent tracks, resume per video/part and JSON export; listening data can be included in full backups.
 - Listening Mode brings the record gallery and player together. Select a 3D record to jump to a chapter or video part. Chapter markers also appear on the video and lyrics timelines.
 - Rename or reorder personal favorites folders by dragging or using the keyboard. Move, copy or remove loaded videos in batches. (#324)
 - Replay up to 200 recent Super Chats from the current live session, filter messages shown for five seconds or less, and remove messages when the site reports a deletion. (#322)

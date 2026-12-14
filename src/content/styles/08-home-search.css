@@ -221,6 +221,29 @@
 .dash { display: grid; grid-template-columns: 1216px minmax(0, 1fr); gap: 16px; margin-top: 24px; align-items: stretch; }
 .dash > .fp-card { margin-top: 0; min-width: 0; }
 .dash[hidden] { display: none; }
+.app.no-weather-hours .wx-hours, .app.no-weather-days .wx-week, .home-resume[hidden] { display: none; }
+.dash:has(.fp-insights:not([hidden])) > .wx { align-self: start; height: 240px; }
+.home-resume { margin-top: 22px; }
+.resume-list { display: grid; grid-auto-flow: column; grid-auto-columns: max(170px, calc((100% - 64px) / 5)); gap: 16px; overflow-x: auto; }
+.resume-list article { position:relative; min-width:0; }
+.resume-list img { width:100%; aspect-ratio:16/9; display:block; object-fit:cover; border-radius:8px; }
+.resume-list strong, .resume-list small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.resume-list strong { margin-top:7px; font:500 14px/1.5 var(--sans); }
+.resume-list small { font-size:12px; color:var(--muted); }
+.resume-list article button { position:absolute; top:6px; right:6px; padding:4px; display:grid; place-items:center; border-radius:50%; background:#111a; color:white; }
+.resume-list progress, .home-grid .cover progress { width:100%; display:block; height:4px; accent-color:var(--accent); }
+.home-grid .cover progress { position:absolute; left:0; bottom:0; z-index:2; }
+.home-grid .watched-dim:not(:hover) .cover img { filter:grayscale(1); opacity:.62; }
+.home-order-row[draggable=true] { cursor:grab; }
+.home.no-home-feed .main > :is(.bar, .home-grid, .status, .sentinel) { display:none; }
+.home[data-module-size=compact] .hs-slot { width:min(540px,100%); margin-top:18px; }
+.home[data-module-size=wide] .hs-slot { width:min(840px,100%); }
+.home .home-order-row[draggable=true]:active { cursor:grabbing; }
+.home .bar-acts .ghost[hidden] { display:none; }
+.home[data-module-size=compact] .resume-list { grid-auto-columns:max(155px, calc((100% - 80px) / 6)); }
+.home[data-module-size=wide] .resume-list { grid-auto-columns:max(200px, calc((100% - 48px) / 4)); }
+.home[data-module-size=compact] .dash > .fp-card { padding-block:14px; }
+.home[data-module-size=wide] .dash > .fp-card { padding-block:32px; }
 .dash:has(> .fp-card:only-child) { grid-template-columns: minmax(0, 1fr); }
 /* 只留天气（足迹关掉）：天气卡保持 480 × 240，靠左 */
 .dash:has(> .wx:only-child) { grid-template-columns: minmax(0, 480px); }
@@ -232,6 +255,10 @@
 @media (max-width: 1279px) {
   .dash { grid-template-columns: minmax(0, 1fr); }
   .dash > .wx { width: min(100%, 480px); height: 240px; }
+}
+.dash.weather-first > .wx { order: -1; }
+@media (min-width: 1280px) {
+  .dash.weather-first:has(> .wx) { grid-template-columns: clamp(380px, 28vw, 480px) minmax(0, 1fr); }
 }
 /* 天气卡：21st Weather Widget 的横版——左点阵天空（下沉的井），右城市/时段/三天；玻璃同足迹卡片 */
 .wx { position: relative; min-width: 0; display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); gap: 16px; padding: 16px; border-radius: 24px;

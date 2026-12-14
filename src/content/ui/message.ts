@@ -204,7 +204,11 @@ export class MessageApp {
     });
   }
 
-  update(s: Settings): void { this.shell.update(s); }
+  update(s: Settings): void {
+    const old = this.shell.settings;
+    this.shell.update(s);
+    if (this.view !== 'whisper' && (old.messageKeywords !== s.messageKeywords || old.mergeNotices !== s.mergeNotices)) this.show();
+  }
 
   private render(): void {
     this.nav = h('nav', { class: 'ms-nav' },
@@ -345,6 +349,8 @@ export class MessageApp {
     let cursor: Page['cursor'] = null;
     let bucket = '';
     const seenReplyIds = new Set<string>();
+    const hiddenWords = this.shell.settings.messageKeywords.toLowerCase().split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
+    const groups = new Map<string, { count: number; button: HTMLButtonElement; entries: HTMLElement }>();
     const fetcher = (c: Page['cursor']) => this.view === 'reply' ? replies(c) : this.view === 'at' ? ats(c) : this.view === 'like' ? likes(c) : system(csrf(), c);
     const load = async () => {
       more.disabled = true;
@@ -355,15 +361,34 @@ export class MessageApp {
         const first = !cursor;
         if (!first) this.feedPage++;
         list.querySelectorAll('.sk').forEach((n) => n.remove());
+        list.querySelector('.ms-empty')?.remove();
         p.list.forEach((n) => {
+          const who = n.kind === 'system' ? '' : n.users.map(u => u.name).join(' ');
+          const text = [who, n.title, n.content, n.kind === 'system' ? '' : n.quote].join(' ').toLowerCase();
+          if (hiddenWords.some(word => text.includes(word))) return;
           const id = n.kind === 'reply' ? decimalId(n.id) : undefined;
           if (id && id !== '0') {
             if (seenReplyIds.has(id)) return;
             seenReplyIds.add(id);
           }
           const b = dayBucket(n.time, true);
+          const key = JSON.stringify([b, n.kind, n.title, n.content, n.url, n.kind === 'system' ? '' : n.quote]);
+          const group = groups.get(key);
+          if (group) {
+            group.entries.append(this.row(n));
+            group.button.textContent = '同类通知 ' + (++group.count) + ' 条';
+            group.button.hidden = false;
+            return;
+          }
           if (b !== bucket) { bucket = b; list.append(h('div', { class: 'ms-day' }, h('span', {}, b))); }
           list.append(this.row(n));
+          if (this.shell.settings.mergeNotices) {
+            const entries = h('div', { hidden: true });
+            const button = h('button', { type: 'button', class: 'ghost small', hidden: true, 'aria-expanded': 'false',
+              onclick: () => { entries.hidden = !entries.hidden; button.setAttribute('aria-expanded', String(!entries.hidden)); } });
+            groups.set(key, { entries, button, count: 1 });
+            list.append(button, entries);
+          }
         });
         if (first && restoreTop > 0) this.shell.app.scrollTop = restoreTop;
         if (!cursor) {

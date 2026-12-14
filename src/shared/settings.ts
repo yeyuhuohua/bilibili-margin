@@ -4,6 +4,7 @@
 import { BATCH_DEFAULT, clampBatchSize } from './batch';
 import { isGlassPreset, type GlassPreset } from './glass';
 import { clampWallpaperBlur, clampWallpaperRate, isWallpaperFit, isWallpaperRotate, type WallpaperFit, type WallpaperRotate } from './wallpaper';
+import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutMap } from './shortcuts';
 
 export type Theme = 'auto' | 'light' | 'dark';
 export type ClassicSource = 'follow' | 'like' | 'coin' | 'fav';
@@ -25,11 +26,13 @@ export type HomeBit = 'search' | 'date' | 'refresh' | 'author' | 'views' | 'danm
 export const HOME_BITS: HomeBit[] = ['search', 'date', 'refresh', 'author', 'views', 'danmaku', 'ago', 'dur', 'reason', 'modalPlay'];
 
 /** 首页可排序的板块（v0.47）：搜索区、足迹+天气、分类栏、视频流、页脚 */
-export type HomeSection = 'hero' | 'dash' | 'toolbar' | 'feed' | 'footer';
-export const HOME_SECTIONS: HomeSection[] = ['hero', 'dash', 'toolbar', 'feed', 'footer'];
+export type HomeSection = 'hero' | 'dash' | 'weather' | 'resume' | 'toolbar' | 'feed' | 'footer';
+export const HOME_SECTIONS: HomeSection[] = ['hero', 'dash', 'weather', 'resume', 'toolbar', 'feed', 'footer'];
 export const HOME_SECTION_NAMES: Record<HomeSection, string> = {
   hero: '搜索区',
-  dash: '足迹与天气',
+  dash: '足迹',
+  weather: '天气',
+  resume: '继续观看',
   toolbar: '分类栏',
   feed: '视频列表',
   footer: '页脚',
@@ -77,6 +80,8 @@ export interface Background {
 
 export interface Settings {
   enabled: boolean;
+  /** 基础模式只覆盖生效值，保留用户保存的外观与布局，关闭后恢复。 */
+  basicMode: boolean;
   theme: Theme;
   accent: 'classic' | 'blue' | 'pink' | 'wallpaper';
   glass: 'soft' | 'liquid' | 'flat';
@@ -92,6 +97,8 @@ export interface Settings {
   /** YouTube 风格首页（可选，默认关）：只借布局结构，配色和主题不变；只影响首页 */
   /** 首页顶部「B 站足迹」热力图（关掉只是不显示，后台照样记录） */
   footprint: boolean;
+  /** 每日停留提醒（分钟）；0 = 关闭，只使用本机计时，不含历史估算。 */
+  dailyLimitMinutes: number;
   /** 首页顶部天气卡（关掉就不请求天气和定位） */
   weather: boolean;
   /** 可选的天气、社区跳过与更新查询需要主动允许。 */
@@ -159,6 +166,8 @@ export interface Settings {
   zoom: 100 | 110 | 120;
   /** Ctrl+K 打开命令面板（v0.47.2，评论区：和浏览器 / 其他扩展的 Ctrl+K 冲突时可以关掉，/ 键仍可用） */
   cmdK: boolean;
+  /** 可自定义的页面快捷键；cmdK 仍单独控制主命令快捷键。 */
+  shortcuts: ShortcutMap;
   /** 视频 CDN 节点（v0.47.2，评论区：想像 bilisail 那样选节点）：'' = B 站默认 */
   cdn: string;
   /** 自定义正文字体（v0.47）：填本机已装的字体名，比如「微软雅黑」「HarmonyOS Sans SC」；空 = 映间默认 */
@@ -202,6 +211,17 @@ export interface Settings {
   dynamicVideoOnly: boolean;
   /** 首页板块顺序（v0.47） */
   homeOrder: HomeSection[];
+  resumeVideos: boolean;
+  showHomeFeed: boolean;
+  watchedStyle: 'off' | 'progress' | 'dim' | 'hide';
+  reduceRepeats: boolean;
+  filterHype: boolean;
+  weatherHours: boolean;
+  weatherDays: boolean;
+  moduleSize: 'compact' | 'normal' | 'wide';
+  mutedCreators: { mid: string; name: string; until: number }[];
+  messageKeywords: string;
+  mergeNotices: boolean;
   /** App 推荐流（v0.48 实验，默认关）：首页「推荐」改走手机 App 的推荐接口，扫码授权后与手机同一套个性化推荐 */
   appFeed: boolean;
   /** X 式重排（v0.48 实验，默认关）：按本机算的偏好给推荐重新排序，混入关注新稿，看过的不再出现 */
@@ -231,12 +251,16 @@ export function normalizeHomeOrder(value: unknown): HomeSection[] {
     if (HOME_SECTIONS.includes(s) && !out.includes(s)) out.push(s);
   };
   if (Array.isArray(value)) value.forEach(add);
+  const oldDash = out.indexOf('dash');
+  if (oldDash >= 0 && !out.includes('weather')) out.splice(oldDash + 1, 0, 'weather');
+  if (out.includes('toolbar') && !out.includes('resume')) out.splice(out.indexOf('toolbar'), 0, 'resume');
   HOME_SECTIONS.forEach(add);
   return out;
 }
 
 export const DEFAULTS: Settings = {
   enabled: true,
+  basicMode: false,
   theme: 'auto',
   accent: 'classic',
   glass: 'soft',
@@ -246,6 +270,7 @@ export const DEFAULTS: Settings = {
   pageOff: [],
   intro: false,
   footprint: true,
+  dailyLimitMinutes: 0,
   weather: true,
   privacyExternal: false,
   updateInterval: UPDATE_INTERVAL_DEFAULT,
@@ -284,6 +309,7 @@ export const DEFAULTS: Settings = {
   feedAutoRefresh: false,
   zoom: 100,
   cmdK: true,
+  shortcuts: { ...DEFAULT_SHORTCUTS },
   cdn: '',
   bodyFont: '',
   idDrag: false,
@@ -306,6 +332,9 @@ export const DEFAULTS: Settings = {
   msgRemind: true,
   dynamicVideoOnly: false,
   homeOrder: [...HOME_SECTIONS],
+  resumeVideos: false, showHomeFeed: true, watchedStyle: 'off', reduceRepeats: false, filterHype: false,
+  weatherHours: true, weatherDays: true, moduleSize: 'normal', mutedCreators: [],
+  messageKeywords: '', mergeNotices: false,
   appFeed: false,
   rerank: false,
   radius: 100,
@@ -340,6 +369,18 @@ function strList(v: unknown): string[] {
 
 /** 设置在 chrome.storage.local 里的键；其他模块一律 import，不要手写字面量 */
 export const SETTINGS_KEY = 'margin:settings';
+function librarySettings(r: Record<string, unknown>) {
+  const options = ['resumeVideos', 'showHomeFeed', 'reduceRepeats', 'filterHype', 'weatherHours', 'weatherDays', 'mergeNotices'] as const;
+  const out: Partial<Settings> = {};
+  for (const key of options) out[key] = typeof r[key] === 'boolean' ? r[key] : DEFAULTS[key];
+  out.watchedStyle = r.watchedStyle === 'progress' || r.watchedStyle === 'dim' || r.watchedStyle === 'hide' ? r.watchedStyle : 'off';
+  out.moduleSize = r.moduleSize === 'compact' || r.moduleSize === 'wide' ? r.moduleSize : 'normal';
+  out.messageKeywords = typeof r.messageKeywords === 'string' ? r.messageKeywords.slice(0, 500) : '';
+  out.mutedCreators = Array.isArray(r.mutedCreators) ? r.mutedCreators.flatMap(item =>
+    item && typeof item.mid === 'string' && /^\d{1,24}$/.test(item.mid) && typeof item.name === 'string' && Number.isFinite(item.until) && item.until > Date.now()
+      ? [{ mid: item.mid, name: item.name.slice(0, 80), until: item.until }] : []).slice(0, 500) : [];
+  return out;
+}
 export const BG_IMAGE_KEY = 'margin:bg-image';
 
 function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unknown }) | undefined): Settings {
@@ -347,6 +388,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
   return {
     ...DEFAULTS,
     ...r,
+    ...librarySettings(r),
     intro: r.intro === true,
     pageOff: Array.isArray(r.pageOff) ? REDESIGN_PAGES.filter(p => r.pageOff!.includes(p)) : [],
     filters: {
@@ -390,9 +432,11 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     batchRefresh: r.batchRefresh !== false,
     batchPrefetch: r.batchPrefetch === true,
     cmdK: r.cmdK !== false,
+    shortcuts: sanitizeShortcuts(r.shortcuts),
     cdn: cleanHost(r.cdn),
     bodyFont: cleanFont(r.bodyFont),
     idDrag: r.idDrag === true,
+    basicMode: r.basicMode === true,
     feedFollowList: r.feedFollowList !== false,
     reduceMotion: r.reduceMotion === true,
     uiEffects: r.uiEffects !== false,
@@ -415,6 +459,7 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
     sponsorSkip: r.sponsorSkip === true,
     privacyExternal: r.privacyExternal === true,
     updateInterval: typeof r.updateInterval === 'number' && (UPDATE_INTERVALS as readonly number[]).includes(r.updateInterval) ? r.updateInterval : UPDATE_INTERVAL_DEFAULT,
+    dailyLimitMinutes: typeof r.dailyLimitMinutes === 'number' && Number.isFinite(r.dailyLimitMinutes) && r.dailyLimitMinutes >= 0 && r.dailyLimitMinutes <= 1440 ? Math.round(r.dailyLimitMinutes) : 0,
     searchHistory: r.searchHistory === true,
     danmakuJump: r.danmakuJump === true,
     danmakuAirborne: r.danmakuAirborne === true,
@@ -432,9 +477,27 @@ function merge(raw: (Partial<Settings> & { autoUpdate?: unknown; palette?: unkno
   };
 }
 
-export async function loadSettings(): Promise<Settings> {
+export async function loadStoredSettings(): Promise<Settings> {
   const r = await chrome.storage.local.get(SETTINGS_KEY);
   return merge(r[SETTINGS_KEY] as Partial<Settings> | undefined);
+}
+
+export function effectiveSettings(s: Settings): Settings {
+  if (!s.basicMode) return s;
+  return {
+    ...s,
+    glass: 'flat',
+    hoverPreview: false,
+    intro: false,
+    reduceMotion: true,
+    uiEffects: false,
+    watchHdLayout: false,
+    bg: { ...s.bg, mode: 'off' },
+  };
+}
+
+export async function loadSettings(): Promise<Settings> {
+  return effectiveSettings(await loadStoredSettings());
 }
 
 export function redesignEnabled(s: Settings, page?: RedesignPage): boolean {
@@ -467,11 +530,11 @@ function membershipPatch(current: Settings, { key, item, included }: Membership)
 let writes: Promise<void> = Promise.resolve();
 export function writeSettings(message: SettingsWrite | SettingsMembershipWrite): Promise<Settings> {
   const write = writes.then(async () => {
-    const current = 'replace' in message && message.replace ? DEFAULTS : await loadSettings();
+    const current = 'replace' in message && message.replace ? DEFAULTS : await loadStoredSettings();
     const patch = 'membership' in message ? membershipPatch(current, message.membership) : message.patch;
     const next = merge({ ...current, ...patch, filters: { ...current.filters, ...patch.filters }, bg: { ...current.bg, ...patch.bg } });
     // 在同一写入队列内读取最新开关，不让其他标签的重置触发历史清理。
-    if ('replace' in message && message.replace === 'defaults') next.searchHistory = (await loadSettings()).searchHistory;
+    if ('replace' in message && message.replace === 'defaults') next.searchHistory = (await loadStoredSettings()).searchHistory;
     await chrome.storage.local.set({ [SETTINGS_KEY]: next });
     return next;
   });
@@ -498,7 +561,7 @@ export function setSettingsMembership(membership: Membership): Promise<Settings>
 export function onSettingsChange(cb: (s: Settings, prev: Settings) => void): () => void {
   const listener: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
     if (area !== 'local' || !changes[SETTINGS_KEY]) return;
-    cb(merge(changes[SETTINGS_KEY].newValue as Partial<Settings>), merge(changes[SETTINGS_KEY].oldValue as Partial<Settings>));
+    cb(effectiveSettings(merge(changes[SETTINGS_KEY].newValue as Partial<Settings>)), effectiveSettings(merge(changes[SETTINGS_KEY].oldValue as Partial<Settings>)));
   };
   chrome.storage.onChanged.addListener(listener);
   return () => chrome.storage.onChanged.removeListener(listener);
@@ -515,6 +578,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (Array.isArray(pageOff)) out.pageOff = REDESIGN_PAGES.filter(p => pageOff.includes(p));
   if (typeof r.privacyExternal === 'boolean') out.privacyExternal = r.privacyExternal;
   if ((UPDATE_INTERVALS as readonly number[]).includes(r.updateInterval as number)) out.updateInterval = r.updateInterval as number;
+  if (typeof r.dailyLimitMinutes === 'number' && Number.isFinite(r.dailyLimitMinutes) && r.dailyLimitMinutes >= 0 && r.dailyLimitMinutes <= 1440) out.dailyLimitMinutes = Math.round(r.dailyLimitMinutes);
   if (typeof r.searchHistory === 'boolean') out.searchHistory = r.searchHistory;
   if (r.accent === 'classic' || r.accent === 'blue' || r.accent === 'pink' || r.accent === 'wallpaper') out.accent = r.accent;
   if (r.glass === 'soft' || r.glass === 'liquid' || r.glass === 'flat') out.glass = r.glass;
@@ -522,7 +586,8 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.uiEffects === 'boolean') out.uiEffects = r.uiEffects;
   if (typeof r.dynamicVideoOnly === 'boolean') out.dynamicVideoOnly = r.dynamicVideoOnly;
   if (r.favColumns === 2 || r.favColumns === 3 || r.favColumns === 4) out.favColumns = r.favColumns;
-  const bool = (k: 'enabled' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'rememberSpeed' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
+  const bool = (k: 'enabled' | 'basicMode' | 'hoverPreview' | 'watch' | 'intro' | 'footprint' | 'weather' | 'favDirect' | 'autoWeb' | 'webScroll' | 'watchHeaderHide' | 'watchHdLayout' | 'headerStatic' | 'speedKeys' | 'rememberSpeed' | 'replyTree' | 'idDrag' | 'monoNum' | 'reduceMotion' | 'wide' | 'hideAds' | 'sponsorSkip' | 'danmakuJump' | 'danmakuAirborne' | 'msgRemind' | 'appFeed' | 'rerank' | 'headHover' | 'tabRefresh') => { if (typeof r[k] === 'boolean') out[k] = r[k] as boolean; };
+  bool('basicMode');
   bool('sponsorSkip'); bool('danmakuJump');
   bool('danmakuAirborne');
   bool('headerStatic');
@@ -546,6 +611,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (r.dynamicSize === 14 || r.dynamicSize === 16 || r.dynamicSize === 18 || r.dynamicSize === 20) out.dynamicSize = r.dynamicSize;
   if (typeof r.feedAutoRefresh === 'boolean') out.feedAutoRefresh = r.feedAutoRefresh;
   if (typeof r.cmdK === 'boolean') out.cmdK = r.cmdK;
+  if (r.shortcuts !== undefined) out.shortcuts = sanitizeShortcuts(r.shortcuts);
   if (typeof r.cdn === 'string') out.cdn = cleanHost(r.cdn);
   if (r.zoom === 100 || r.zoom === 110 || r.zoom === 120) out.zoom = r.zoom;
   if (r.titleFont === 'serif' || r.titleFont === 'sans') out.titleFont = r.titleFont;
@@ -569,6 +635,7 @@ export function sanitizeSettings(raw: unknown): Settings | null {
   if (typeof r.batchSize === 'number') out.batchSize = clampBatchSize(r.batchSize);
   if (Array.isArray(r.homeHide)) out.homeHide = HOME_BITS.filter((b) => (r.homeHide as unknown[]).includes(b));
   if (Array.isArray(r.homeOrder)) out.homeOrder = normalizeHomeOrder(r.homeOrder);
+  Object.assign(out, librarySettings(r));
   if (r.theme === 'auto' || r.theme === 'light' || r.theme === 'dark') out.theme = r.theme;
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length <= 200).slice(0, 500) : undefined);
   const num = (v: unknown, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);

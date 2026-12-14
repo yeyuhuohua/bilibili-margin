@@ -24,6 +24,7 @@ import { shouldPlayIntro, setIntroActive } from '../intro-gate';
 import { createHeroSearch } from './hero-search';
 import { createFootprintCard } from './footprint';
 import { createWeather } from './weather';
+import { HomeLibrary } from './home-library';
 import type { BinaryTheme, SunMoon } from './sun-moon';
 import { attachPreview } from './preview';
 import { attachRecommendationFeedback } from './recommendation-feedback';
@@ -70,6 +71,8 @@ export class MarginApp {
   private cardCache = new Map<Video, HTMLElement>();
   private stopPreview: () => void = () => {};
   private dash!: HTMLElement;
+  private weatherRow = h('div', { class: 'dash', hidden: true });
+  private library!: HomeLibrary;
   private wx: ReturnType<typeof createWeather> | null = null;
   private tab: Tab;
   private classicSources!: HTMLElement;
@@ -146,7 +149,12 @@ export class MarginApp {
       if (this.tab === 'classic') this.reload();
       else resetClassics();
     }
-    if (prev.footprint !== s.footprint || prev.weather !== s.weather) this.syncDash();
+    if (prev.footprint !== s.footprint || prev.weather !== s.weather || prev.homeOrder.join() !== s.homeOrder.join()) this.syncDash();
+    this.syncLibrarySettings();
+    if (s.showHomeFeed && !prev.showHomeFeed && !this.items.length) void this.load();
+    if (prev.resumeVideos !== s.resumeVideos || prev.watchedStyle !== s.watchedStyle || prev.reduceRepeats !== s.reduceRepeats) {
+      this.cardCache.clear(); this.repaint(); void this.library.sync();
+    } else if (prev.filterHype !== s.filterHype || JSON.stringify(prev.mutedCreators) !== JSON.stringify(s.mutedCreators)) this.repaint();
     if (prev.cols !== s.cols) this.app.dataset.cols = String(s.cols || "auto");
     if (prev.homeWidth !== s.homeWidth) this.app.dataset.homeWidth = s.homeWidth;
     if (prev.homeHide.join() !== s.homeHide.join()) { this.cardCache.clear(); this.syncHide(); this.repaint(); }
@@ -208,12 +216,26 @@ export class MarginApp {
           control?.focus({ preventScroll: true });
         });
       });
-      if (!this.wx.el.isConnected) this.dash.append(this.wx.el);
+      const order = normalizeHomeOrder(s.homeOrder);
+      const distance = order.indexOf('weather') - order.indexOf('dash');
+      const row = s.footprint && Math.abs(distance) === 1 ? this.dash : this.weatherRow;
+      row.append(this.wx.el);
+      this.dash.classList.toggle('weather-first', distance === -1);
     } else {
       this.wx?.dispose();
       this.wx = null;
     }
-    this.dash.hidden = !s.footprint && !s.weather;
+    this.dash.hidden = !this.dash.childElementCount;
+    this.weatherRow.hidden = !this.weatherRow.childElementCount;
+  }
+
+  private syncLibrarySettings() {
+    const s = this.settings;
+    this.app.dataset.moduleSize = s.moduleSize;
+    this.app.classList.toggle('no-home-feed', !s.showHomeFeed);
+    this.app.classList.toggle('no-weather-hours', !s.weatherHours);
+    this.app.classList.toggle('no-weather-days', !s.weatherDays);
+    this.library.review.hidden = !(s.reduceRepeats || s.filterHype || s.watchedStyle === 'hide' || s.mutedCreators.length || s.filters.ups.length || s.filters.keywords.length);
   }
 
   private cardOpts() { return { more: true, hide: new Set<string>(this.settings.homeHide), inlineTime: true }; }
@@ -224,7 +246,10 @@ export class MarginApp {
     // 完成后的操作按钮按原来的重画语义恢复，避免在其他页面移除稍后再看后不能重新加入。
     if (card?.querySelector('.card-later[data-state="ok"]')) card = undefined;
     if (card) { this.cardCache.delete(v); refreshCardFollow(card); }
-    else card = videoCard(v, index, this.cardOpts());
+    else {
+      card = videoCard(v, index, this.cardOpts());
+      this.library.decorate(card, v, this.tab === 'rcmd');
+    }
     this.cardCache.set(v, card);
     if (this.cardCache.size > 240) this.cardCache.delete(this.cardCache.keys().next().value!);
     return card;
@@ -306,6 +331,8 @@ export class MarginApp {
     this.panel = createSettingsPanel(() => this.settings, () => this.bg.shader);
     this.fav = createFavorites((g) => attachPreview(g, () => this.settings.hoverPreview), () => this.settings.favDirect, this.filter);
     this.dash = h('div', { class: 'dash' });
+    this.library = new HomeLibrary(() => this.settings, () => this.items, v => this.filter.allows(targetOfVideo(v)),
+      () => { this.cardCache.clear(); if (this.items.length) this.repaint(); });
     this.syncDash();
     // v0.20：足迹卡片改用 21st Glass Calendar 的 CSS 玻璃，不再走 GL 折射透镜
     const later = createLaterDrawer(() => this.app, this.filter);
@@ -388,6 +415,7 @@ export class MarginApp {
     this.headEl = head.el; this.heroEl = hero;
     const bar = h('div', { class: 'bar', 'data-tab': this.tab }, h('div', { class: 'eyebrow' }, h('span', {}, todayLabel()), h('span', { class: 'en' }, 'For You'), h('span', { class: 'no' }, issueNo())), h('div', { class: 'bar-row' }, tabs, h('div', { class: 'bar-acts' }, classicSources, rank, this.backBtn, refresh, this.batchBar)));
     this.barEl = bar;
+    bar.querySelector('.bar-acts')!.prepend(this.library.review);
 
     this.grid = h('section', { class: 'grid home-grid', 'aria-live': 'polite' });
     this.status = h('div', { class: 'status' });
@@ -400,6 +428,8 @@ export class MarginApp {
     this.sectionNodes = new Map<HomeSection, Node[]>([
       ['hero', [heroS.scrim, hero]],
       ['dash', [this.dash]],
+      ['weather', [this.weatherRow]],
+      ['resume', [this.library.el]],
       ['toolbar', [barMark, bar]],
       ['feed', [this.grid, this.status, this.sentinel]],
       ['footer', [footer]],
@@ -447,6 +477,8 @@ export class MarginApp {
     this.root.append(this.app);
     attachTakeoverScrollBridge(this.app);
     this.applyOrder(this.settings.homeOrder);
+    this.syncLibrarySettings();
+    void this.library.sync();
     // 汇流背景的点线汇向首页搜索栏（搜索框隐藏时汇向屏幕中心）
     this.syncHide();
     this.syncBatchBar();
@@ -774,7 +806,7 @@ export class MarginApp {
     const gen = this.gen;
     void this.filter.prepare(this.items.map((v) => v.bvid)).then(() => {
       if (gen !== this.gen) return;
-      const shown = this.items.filter((v) => !this.gone.has(v.bvid) && this.filter.allows(targetOfVideo(v)));
+      const shown = this.items.filter((v) => !this.gone.has(v.bvid) && !this.library.reason(v, this.tab === 'rcmd'));
       const restoreTop = top ?? this.app.scrollTop;
       clearTimeout(this.anchorTimer);
       this.app.style.overflowAnchor = 'none';
@@ -790,6 +822,10 @@ export class MarginApp {
   }
 
   private async blockUp(v: Pick<Video, 'author' | 'mid'> & Partial<Video>): Promise<void> {
+    this.library.chooseMute(v, () => this.blockPermanently(v));
+  }
+
+  private async blockPermanently(v: Pick<Video, 'author' | 'mid'> & Partial<Video>): Promise<void> {
     const before = this.settings.filters.ups;
     if (before.includes(v.author) || before.includes(String(v.mid))) return;
     await saveSettings({ filters: { ups: [...before, v.author] } });
@@ -800,7 +836,7 @@ export class MarginApp {
     toast(this.app, `已屏蔽「${v.author}」`, { label: '撤销', run: () => saveSettings({ filters: { ups: this.settings.filters.ups.filter((u) => u !== v.author) } }) });
   }
 
-  private feedActive(): boolean { return !document.hidden && !this.app.classList.contains('sheeted'); }
+  private feedActive(): boolean { return this.settings.showHomeFeed && !document.hidden && !this.app.classList.contains('sheeted'); }
 
   /** IntersectionObserver 只在「进入 / 离开」时触发：加载完哨兵还停在可视范围里、或被过滤掉一整批时不会再响，
    *  所以加载结束和滚动停下后都按滚动容器的剩余高度再查一次（用户反馈：滚到底有概率不再刷新） */
@@ -876,7 +912,7 @@ export class MarginApp {
     this.syncBatchBar();
     void this.filter.prepare(win.map((v) => v.bvid)).then(() => {
       if (token !== this.batchRender || !this.batchOn()) return;
-      const shown = win.filter((v) => !this.gone.has(v.bvid) && this.filter.allows(targetOfVideo(v)));
+      const shown = win.filter((v) => !this.gone.has(v.bvid) && !this.library.reason(v, true));
       const restoreTop = top ?? this.app.scrollTop;
       // 换批时关掉滚动锚定：旧卡片被整体换掉会让浏览器重新选锚点，把 scrollTop 挪走
       clearTimeout(this.anchorTimer);
@@ -1163,7 +1199,7 @@ export class MarginApp {
       if (ctx.seen.has(v.bvid)) continue;
       ctx.seen.add(v.bvid);
       ctx.items.push(v);
-      if (!this.filter.allows(targetOfVideo(v))) continue;
+      if (this.library.reason(v, this.tab === 'rcmd')) continue;
       into.append(this.cardFor(v, ctx.items.length - 1));
       added++;
     }

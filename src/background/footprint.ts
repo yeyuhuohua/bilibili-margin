@@ -56,9 +56,9 @@ export async function handleFootprint(m: FpMessage): Promise<unknown> {
           slots[k] = list.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n));
       }
     }
-    const added = applyBeat(data, slots, from, to);
+    const added = applyBeat(data, slots, from, to, Array.isArray(m.topics) ? m.topics.filter(topic => typeof topic === 'string') : []);
     if (added) await chrome.storage.local.set({ [ACTIVITY_KEY]: data, [SLOTS_KEY]: slots });
-    return { ok: true, added };
+    return { ok: true, added, today: data[dayKey(new Date(to))]?.s || 0 };
   }
   if (m.op === 'merge') {
     if (!m.days || typeof m.days !== 'object' || Array.isArray(m.days)) return { ok: false };
@@ -78,6 +78,12 @@ export async function handleFootprint(m: FpMessage): Promise<unknown> {
     mergeActivity(data, add);
     await chrome.storage.local.set({ [ACTIVITY_KEY]: data });
     return { ok: true, days: Object.keys(add).length };
+  }
+  if (m.op === 'restore') {
+    const restored = sanitizeActivity(m.days);
+    if (!restored) return { ok: false };
+    await chrome.storage.local.set({ [ACTIVITY_KEY]: restored });
+    return { ok: true, days: Object.keys(restored).length };
   }
   return { ok: false };
 }

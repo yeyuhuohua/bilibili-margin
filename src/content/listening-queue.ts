@@ -1,8 +1,8 @@
 /**
- * MARGIN · Listening queue: a cross-tab shared to-play video queue (localStorage, cap 200, writes serialized via navigator.locks).
- * Read/written by Listening Mode (music-mode) and the watch page; nextTrack supports list / shuffle / single modes.
+ * MARGIN · Listening queue and local library: cross-tab queue, named playlists, recent tracks and resume positions.
  */
 import { parseVideoUrl, readVideoPosition, type VideoPosition } from '../shared/video-modal';
+import { emptyListeningLibrary, LISTENING_LIBRARY_KEY, resumeKey, sanitizeListeningLibrary, type ListeningLibrary, type SavedPlaylist } from '../shared/listening-library';
 
 export const queueKey = 'margin:listen-queue';
 export type QueueMode = 'list' | 'shuffle' | 'single';
@@ -10,14 +10,33 @@ export type QueueMode = 'list' | 'shuffle' | 'single';
 export function readQueue(): VideoPosition[] {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(queueKey) || '[]');
-    if (!Array.isArray(data)) return [];
-    const entries = new Map<string, VideoPosition>();
-    for (const raw of data.slice(0, 200)) {
-      const item = readVideoPosition(raw);
-      if (item && !entries.has(item.bvid)) entries.set(item.bvid, item);
-    }
-    return [...entries.values()];
+    return sanitizeListeningLibrary({ queue: data }).queue;
   } catch { return []; }
+}
+
+export async function readListeningLibrary(): Promise<ListeningLibrary> {
+  try {
+    const stored = await chrome.storage.local.get(LISTENING_LIBRARY_KEY);
+    return sanitizeListeningLibrary(stored[LISTENING_LIBRARY_KEY]);
+  } catch { return emptyListeningLibrary(); }
+}
+
+async function updateListeningLibrary(update: (data: ListeningLibrary) => void): Promise<ListeningLibrary> {
+  return navigator.locks.request(LISTENING_LIBRARY_KEY, async () => {
+    const data = await readListeningLibrary();
+    update(data);
+    const clean = sanitizeListeningLibrary(data);
+    await chrome.storage.local.set({ [LISTENING_LIBRARY_KEY]: clean });
+    return clean;
+  });
+}
+
+function mirrorQueue(queue: VideoPosition[]): void {
+  void updateListeningLibrary(data => { data.queue = queue; }).catch(() => {});
+}
+
+function notifyQueue(): void {
+  window.dispatchEvent(new Event(queueKey));
 }
 
 export async function editQueue(item: VideoPosition, remove = false): Promise<string> {
@@ -30,9 +49,18 @@ export async function editQueue(item: VideoPosition, remove = false): Promise<st
       queue.push(item);
     }
     localStorage.setItem(queueKey, JSON.stringify(queue));
-    window.dispatchEvent(new Event(queueKey));
+    notifyQueue(); mirrorQueue(queue);
     return remove ? '已从列表移除' : '已加入聆听列表';
   });
+}
+
+export async function replaceQueue(items: VideoPosition[]): Promise<number> {
+  const queue = sanitizeListeningLibrary({ queue: items }).queue;
+  await navigator.locks.request(queueKey, () => {
+    localStorage.setItem(queueKey, JSON.stringify(queue));
+  });
+  notifyQueue(); mirrorQueue(queue);
+  return queue.length;
 }
 
 export async function addCurrentTrack(): Promise<string> {
@@ -41,6 +69,58 @@ export async function addCurrentTrack(): Promise<string> {
   item.title = (document.querySelector('.video-title')?.textContent || document.title).trim().slice(0, 200);
   item.t = 0;
   return editQueue(item).catch(() => '保存聆听列表失败');
+}
+
+export async function saveQueueAsPlaylist(name: string): Promise<SavedPlaylist> {
+  const cleanName = name.trim().slice(0, 40);
+  if (!cleanName) throw new Error('请输入歌单名称');
+  const items = readQueue();
+  if (!items.length) throw new Error('当前列表为空');
+  const playlist: SavedPlaylist = {
+    id: `playlist-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    name: cleanName, createdAt: Date.now(), items,
+  };
+  await updateListeningLibrary(data => {
+    data.queue = items;
+    data.playlists = [playlist, ...data.playlists.filter(item => item.name !== cleanName)].slice(0, 50);
+  });
+  return playlist;
+}
+
+export async function deletePlaylist(id: string): Promise<void> {
+  await updateListeningLibrary(data => { data.playlists = data.playlists.filter(item => item.id !== id); });
+}
+
+export async function loadPlaylist(id: string): Promise<number> {
+  const playlist = (await readListeningLibrary()).playlists.find(item => item.id === id);
+  if (!playlist) throw new Error('歌单不存在或已删除');
+  return replaceQueue(playlist.items);
+}
+
+const progressWrites = new Map<string, number>();
+export async function recordListeningProgress(raw: VideoPosition, playing: boolean): Promise<void> {
+  const item = readVideoPosition(raw);
+  if (!item) return;
+  const now = Date.now(), key = resumeKey(item), previous = progressWrites.get(key) ?? 0;
+  if (now - previous < 10_000) return;
+  progressWrites.set(key, now);
+  let updatedQueue: VideoPosition[] | null = null;
+  await navigator.locks.request(queueKey, () => {
+    const queue = readQueue();
+    if (!queue.some(entry => entry.bvid === item.bvid)) return;
+    updatedQueue = queue.map(entry => entry.bvid === item.bvid ? item : entry);
+    localStorage.setItem(queueKey, JSON.stringify(updatedQueue));
+  });
+  if (updatedQueue) mirrorQueue(updatedQueue);
+  await updateListeningLibrary(data => {
+    data.resume[key] = item;
+    if (playing) data.recent = [{ playedAt: now, item }, ...data.recent.filter(entry => resumeKey(entry.item) !== key)].slice(0, 50);
+  });
+}
+
+export async function exportListeningLibrary(): Promise<Blob> {
+  const data = await updateListeningLibrary(library => { library.queue = readQueue(); });
+  return new Blob([JSON.stringify({ app: 'margin', type: 'listening-library', exportedAt: new Date().toISOString(), data }, null, 2)], { type: 'application/json' });
 }
 
 export function nextTrack(queue: VideoPosition[], current: string, mode: QueueMode, heard: Set<string>) {

@@ -4,6 +4,8 @@
  * Also assembles watch-page-specific features: HDR enhancement, HD split view, Listening Mode, the triple animation, Watch Later resume, and more.
  */
 import { addCurrentTrack } from '../listening-queue';
+import { openBookmarks } from './bookmarks';
+import { matchesShortcut } from '../shortcuts';
 import { watchLights } from './watch-lights';
 import { every } from '../sched';
 import type { Settings } from '../../shared/settings';
@@ -130,29 +132,31 @@ export class WatchSkin {
       if (!this.hd?.scrollTop(reducedMotion())) scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
     };
     const enqueue = () => void addCurrentTrack().then(message => toast(this.app, message));
+    const bookmarks = () => void openBookmarks(this.app, () => playerVideo(true));
     if (isWatch) document.addEventListener('keydown', event => {
       const el = event.composedPath()[0];
-      if (event.defaultPrevented || event.repeat || event.isComposing || !event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || event.code !== 'KeyQ') return;
+      if (event.defaultPrevented || event.repeat || event.isComposing || !matchesShortcut(event, 'listenAdd')) return;
       if (el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       event.preventDefault();
       enqueue();
     });
     const watchCmds: Command[] = isWatch ? [
+      { id: 'w-bookmarks', title: '时间点书签', cat: '操作', icon: ICONS.book, keys: ['备注', '标记'], run: bookmarks },
       { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
       { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
-      { id: 'w-hd', title: '切换 HD 分栏布局', cat: '操作', icon: ICONS.zone, keys: ['hd', '分栏', '布局'], shortcut: 'Alt+D', run: () => { void this.toggleHdLayout(); } },
-      { id: 'w-hd-tab', title: '切换 HD 右栏（评论 / 相关推荐）', cat: '操作', icon: ICONS.message, keys: ['hd', '评论', '推荐', '分栏', 'tab'], shortcut: 'Alt+T', run: () => { const next = this.hd?.toggleTab(); toast(this.app, next ? (next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐') : '请先开启 HD 分栏布局 (Alt+D)'); } },
+      { id: 'w-hd', title: '切换 HD 分栏布局', cat: '操作', icon: ICONS.zone, keys: ['hd', '分栏', '布局'], shortcut: settings.shortcuts.hd, run: () => { void this.toggleHdLayout(); } },
+      { id: 'w-hd-tab', title: '切换 HD 右栏（评论 / 相关推荐）', cat: '操作', icon: ICONS.message, keys: ['hd', '评论', '推荐', '分栏', 'tab'], shortcut: settings.shortcuts.hdTab, run: () => { const next = this.hd?.toggleTab(); toast(this.app, next ? (next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐') : `请先开启 HD 分栏布局 (${settings.shortcuts.hd})`); } },
       { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
-      { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: 'Alt+Q', run: enqueue },
+      { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: settings.shortcuts.listenAdd, run: enqueue },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
       { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
-      { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: 'Alt+H', run: () => this.hdr?.toggle() },
+      { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: settings.shortcuts.hdr, run: () => this.hdr?.toggle() },
       { id: 'w-later', title: '把这个视频加入稍后再看', cat: '操作', icon: ICONS.later, keys: ['稍后'], run: async () => { const bv = location.href.match(/BV\w+/)?.[0]; if (!bv) return; const r = await addWatchLater(bv); toast(this.app, r.msg, r.ok ? { label: '查看', run: () => later.open() } : undefined); } },
       { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(buildWatchShareUrl(location.href)).then(() => toast(this.app, '链接已复制'), () => toast(this.app, '复制失败')) },
       { id: 'w-copy-time', title: '复制当前进度链接', cat: '操作', icon: ICONS.history, keys: ['时间', '进度', '空降', '分享'], run: () => { void this.copyCurrentTimeLink(); } },
-      { id: 'w-shot', title: '截取当前视频帧', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: 'Shift+S', run: () => { void this.captureVideoFrame(); } },
+      { id: 'w-shot', title: '截取当前视频帧', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: settings.shortcuts.screenshot, run: () => { void this.captureVideoFrame(); } },
       { id: 'w-cover', title: '查看 / 下载视频封面', cat: '操作', icon: ICONS.image, keys: ['封面', '原图', 'cover'], run: () => { this.viewVideoCover(); } },
-      { id: 'w-pip', title: '切换画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: 'Alt+P', run: () => { void this.togglePip(); } },
+      { id: 'w-pip', title: '切换画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: settings.shortcuts.pip, run: () => { void this.togglePip(); } },
       { id: 'w-ab-a', title: '设置 A-B 循环起点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '起点'], shortcut: 'Alt+[', run: () => { this.setAbPoint('a'); } },
       { id: 'w-ab-b', title: '设置 A-B 循环终点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '终点'], shortcut: 'Alt+]', run: () => { this.setAbPoint('b'); } },
       { id: 'w-ab-clear', title: '清除 A-B 循环', cat: '操作', icon: ICONS.close, keys: ['ab', '循环', '清除'], shortcut: 'Alt+\\', run: () => { this.setAbPoint('clear'); } },
@@ -195,6 +199,7 @@ export class WatchSkin {
       filter: this.filter,
       tabs: [
         ...SITE_LINKS,
+        ...(isWatch ? [{ title: '书签', icon: ICONS.book, run: bookmarks }] : []),
         ...(isWatch ? [{ title: '加入列表', icon: ICONS.later, run: enqueue }, { title: '听歌', icon: LISTEN_ICON, run: () => { void this.openMusic(); } }] : []),
         'separator',
         { title: '收藏', icon: ICONS.fav, run: () => this.fav.open() },
@@ -286,37 +291,36 @@ export class WatchSkin {
     }
     if (isWatch || kind === 'live') {
       document.addEventListener('keydown', (e) => {
-        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.repeat || e.isComposing) return;
+        if (e.defaultPrevented || e.repeat || e.isComposing) return;
         const t = e.composedPath()[0] as HTMLElement | undefined;
         if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
         if (this.app.classList.contains('sheeted')
           || this.app.querySelector('.cp[data-open="true"], .lb, .sh-layer[data-open="true"], .vm-layer[data-state="open"]')
           || document.documentElement.classList.contains('margin-listening-bg')) return;
-        const k = e.key.toLowerCase();
-        if (e.altKey && !e.shiftKey && (e.code === 'KeyP' || k === 'p')) {
+        if (matchesShortcut(e, 'pip')) {
           e.preventDefault();
           void this.togglePip();
-        } else if (e.shiftKey && !e.altKey && (e.code === 'KeyS' || k === 's')) {
+        } else if (matchesShortcut(e, 'screenshot')) {
           e.preventDefault();
           void this.captureVideoFrame();
-        } else if (isWatch && e.altKey && !e.shiftKey && (e.code === 'KeyD' || k === 'd')) {
+        } else if (isWatch && matchesShortcut(e, 'hd')) {
           e.preventDefault();
           void this.toggleHdLayout();
-        } else if (isWatch && e.altKey && !e.shiftKey && (e.code === 'KeyT' || k === 't')) {
+        } else if (isWatch && matchesShortcut(e, 'hdTab')) {
           if (!this.hd?.isActive()) return;
           e.preventDefault();
           const next = this.hd.toggleTab();
           if (next) toast(this.app, next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐');
-        } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'BracketLeft') {
+        } else if (isWatch && !e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === 'BracketLeft') {
           e.preventDefault();
           this.setAbPoint('a');
-        } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'BracketRight') {
+        } else if (isWatch && !e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === 'BracketRight') {
           e.preventDefault();
           this.setAbPoint('b');
-        } else if (isWatch && e.altKey && !e.shiftKey && e.code === 'Backslash') {
+        } else if (isWatch && !e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === 'Backslash') {
           e.preventDefault();
           this.setAbPoint('clear');
-        } else if (isWatch && !e.altKey && !e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) {
+        } else if (isWatch && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) {
           const v = playerVideo(true);
           if (!v || !v.paused || !Number.isFinite(v.duration)) return;
           e.preventDefault();
@@ -1054,9 +1058,9 @@ export class WatchSkin {
       }
     };
     document.addEventListener('keydown', (e) => {
-      if (e.defaultPrevented || !this.settings.speedKeys || e.ctrlKey || e.metaKey || e.altKey || e.repeat && e.key.toLowerCase() === 'z') return;
-      const k = e.key.toLowerCase();
-      if (k !== 'x' && k !== 'c' && k !== 'z') return;
+      if (e.defaultPrevented || !this.settings.speedKeys) return;
+      const action = matchesShortcut(e, 'speedDown') ? 'down' : matchesShortcut(e, 'speedUp') ? 'up' : matchesShortcut(e, 'speedReset') ? 'reset' : '';
+      if (!action || e.repeat && action === 'reset') return;
       const t = e.composedPath()[0] as HTMLElement | undefined;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       const v = playerVideo(true);
@@ -1066,9 +1070,9 @@ export class WatchSkin {
       e.preventDefault(); e.stopPropagation();
       const cur = Math.round(v.playbackRate * 10) / 10;
       let n: number;
-      if (k === 'z') { if (cur === 1) n = lastRate === 1 ? 1 : lastRate; else { lastRate = cur; n = 1; } }
-      else n = Math.min(16, Math.max(0.1, Math.round((cur + (k === 'c' ? 0.1 : -0.1)) * 10) / 10));
-      if (k !== 'z' && n !== 1) lastRate = n;
+      if (action === 'reset') { if (cur === 1) n = lastRate === 1 ? 1 : lastRate; else { lastRate = cur; n = 1; } }
+      else n = Math.min(16, Math.max(0.1, Math.round((cur + (action === 'up' ? 0.1 : -0.1)) * 10) / 10));
+      if (action !== 'reset' && n !== 1) lastRate = n;
       if (this.settings.rememberSpeed) writeSavedSpeed(n);
       shortcut = { video: v, key: videoKey(), nativeDefault: shortcut?.nativeDefault ?? v.defaultPlaybackRate, rate: n };
       appliedRemembered = shortcut.key;

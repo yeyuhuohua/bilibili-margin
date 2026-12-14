@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>映间 MARGIN · 备份中心</title>
+<link rel="stylesheet" href="fonts/margin-sc.css">
+<style>
+:root{font-family:system-ui,"PingFang SC",sans-serif;color:#17181a;background:#f5f4f1;color-scheme:light}body{margin:0;min-height:100vh}main{box-sizing:border-box;width:min(760px,calc(100% - 32px));margin:48px auto;padding:28px;border:1px solid #00000012;border-radius:24px;background:#ffffffcc;box-shadow:0 18px 60px #00000012}h1{margin:0 0 8px;font-size:26px}h2{margin-top:28px;font-size:17px}p,li{line-height:1.65;color:#5f6167}fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border:0;padding:0}label{display:flex;gap:9px;align-items:flex-start;padding:12px;border:1px solid #00000012;border-radius:14px}input[type=checkbox]{margin-top:4px}button{border:0;border-radius:999px;padding:10px 18px;background:#17181a;color:#fff;cursor:pointer}button.secondary{background:#e7e8ea;color:#17181a}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}#preview{padding:16px;border-radius:16px;background:#00000005}#preview[hidden]{display:none}#preview li{margin:6px 0}#status{min-height:24px;white-space:pre-wrap;overflow-wrap:anywhere}small{color:#6c6e73}@media(prefers-color-scheme:dark){:root{color:#ededee;background:#111112;color-scheme:dark}main{background:#1a1a1cee;border-color:#ffffff16}label{background:#ffffff04;border-color:#ffffff16}button{background:#ededee;color:#17181a}button.secondary{background:#303134;color:#ededee}#preview{background:#ffffff06}p,li,small{color:#b0b1b6}}@media(max-width:540px){main{margin:16px auto;padding:20px}fieldset{grid-template-columns:1fr}}
+.dav {display:grid;gap:10px;margin-top:12px}.dav input{font:inherit;min-width:0;padding:10px;border:1px solid #8888;border-radius:6px;background:transparent;color:inherit}details{margin:24px 0}summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>备份中心</h1>
+  <p>本地备份只在本机生成。WebDAV 同步仅在你主动操作时连接指定服务器。</p>
+  <h2>导出</h2>
+  <fieldset>
+    <label><input id="exportSettings" type="checkbox" checked>设置与自定义快照<small>包含基础模式、外观、过滤和快捷键。</small></label>
+    <label><input id="exportActivity" type="checkbox" checked>本机足迹<small>仅导出已保存的每日记录。</small></label>
+    <label><input id="exportBookmarks" type="checkbox" checked>时间点书签<small>包括视频标题、位置和备注。</small></label>
+    <label><input id="exportBackground" type="checkbox" checked>自定义背景<small>包含扩展中保存的图片或图片链接。</small></label>
+    <label><input id="exportListening" type="checkbox" checked>聆听数据<small>包含队列、歌单、最近播放和续播位置。</small></label>
+    <label><input id="exportWallpapers" type="checkbox">壁纸库清单<small>包含名称、来源、轮播选择和媒体索引。</small></label>
+    <label><input id="exportMedia" type="checkbox">同时包含壁纸媒体<small>生成 ZIP；视频和场景较大，导出会占用更多内存。</small></label>
+  </fieldset>
+  <div class="actions"><button id="exportBtn">生成备份</button></div>
+  <details>
+    <summary>WebDAV 手动同步</summary>
+    <p>同步设置（含屏蔽规则）、足迹和时间点书签。远端文件为未加密的 JSON，请使用自己的私有目录。密码不保存。</p>
+    <div class="dav">
+      <input id="davUrl" type="url" aria-label="WebDAV 文件地址" placeholder="https://dav.example.com/backup/margin.json">
+      <input id="davUser" autocomplete="off" aria-label="WebDAV 用户名" placeholder="用户名">
+      <input id="davPass" type="password" autocomplete="off" aria-label="WebDAV 应用密码" placeholder="应用密码">
+    </div>
+    <div class="actions"><button id="davGet">下载并预览</button><button class="secondary" id="davPut">上传到 WebDAV</button></div>
+  </details>
+  <h2>恢复</h2>
+  <p>先预览变更，再决定是否执行。足迹按规则合并；已有壁纸不会被覆盖。执行前自动保存当前设置、足迹、背景和快照，便于回滚。</p>
+  <input id="importFile" type="file" accept=".json,.zip,application/json,application/zip">
+  <section id="preview" hidden aria-live="polite"></section>
+  <div class="actions"><button id="applyBtn" disabled>执行恢复</button><button id="rollbackBtn" class="secondary" disabled>回滚上次恢复</button></div>
+  <p id="status" role="status"></p>
+</main>
+<script src="backup.js"></script>
+</body>
+</html>

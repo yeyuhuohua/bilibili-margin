@@ -98,6 +98,10 @@ jobs:
         run: |
           SMOKE_OUT=smoke-artifacts/music-mode node tests/music-mode.mjs
           SMOKE_OUT=smoke-artifacts/music-cover node tests/music-cover.mjs
+      - name: Basic mode, shortcut editor, activity insights and full backup
+        run: node tests/new-features.mjs
+        env:
+          SMOKE_OUT: smoke-artifacts/new-features
       - name: Application window navigation
         run: pnpm run test:app-window
       - name: Native comment locations and both search styles

@@ -153,9 +153,10 @@ async function handleApp(m: AppMessage): Promise<unknown> {
 }
 
 type OpenVideoTabMessage = { margin: 'open-video-tab'; bvid: string };
+type OpenBackupMessage = { margin: 'open-backup' };
 
-chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | SettingsWrite | SettingsMembershipWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
-  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
+chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | OpenBackupMessage | SettingsWrite | SettingsMembershipWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
+  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager', 'open-backup'].includes(m.margin)) return;
   if (!trustedSender(sender, chrome.runtime.id)) { reply({ ok: false, error: '消息来源无效' }); return; }
   if (m.margin === 'settings') {
     writeSettings(m).then(settings => reply({ settings }), () => reply({ ok: false }));
@@ -183,6 +184,11 @@ chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage
   }
   if (m.margin === 'open-release-check') {
     chrome.tabs.create({ url: chrome.runtime.getURL('popup.html#release-check') })
+      .then(() => reply({ ok: true }), () => reply({ ok: false }));
+    return true;
+  }
+  if (m.margin === 'open-backup') {
+    chrome.tabs.create({ url: chrome.runtime.getURL('backup.html') })
       .then(() => reply({ ok: true }), () => reply({ ok: false }));
     return true;
   }

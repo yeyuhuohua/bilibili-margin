@@ -1138,3 +1138,12 @@ button svg { pointer-events: none; flex-shrink: 0; }
 .fv-app [data-layout-card] > .fv-hud-light {
   position:absolute; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; border-radius:inherit;
 }
+
+.lv-library-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; margin:10px 0; }
+.lv-library-actions input { min-width:0; border:1px solid var(--line); border-radius:10px; padding:7px 9px; color:var(--ink); background:var(--surface); }
+.lv-library-actions button:last-child { grid-column:1 / -1; }
+.lv-library-lists { margin-top:10px; }
+.lv-library-section { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
+.lv-library-section h4 { margin:0 0 6px; font-size:12px; color:var(--muted); }
+.lv-library-section .lv-queue-row button { min-height:30px; }
+.lv-queue .fv-custom-panel { max-height:min(70vh,680px); overflow:auto; }

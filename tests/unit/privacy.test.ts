@@ -86,6 +86,7 @@ describe('消息来源与授权隔离', () => {
   it('仅接受本扩展的指定页面或内容脚本', () => {
     expect(trustedSender({ id: 'fixture', url: 'https://www.bilibili.com/video/BV1abc123456' }, 'fixture')).toBe(true);
     expect(trustedSender({ id: 'fixture', url: 'chrome-extension://fixture/popup.html' }, 'fixture')).toBe(true);
+    expect(trustedSender({ id: 'fixture', url: 'chrome-extension://fixture/backup.html' }, 'fixture')).toBe(true);
     for (const sender of [{ id: 'other', url: 'https://www.bilibili.com/' }, { id: 'fixture', url: 'https://www.bilibili.com.evil.test/' }, { id: 'fixture', url: 'http://www.bilibili.com/' }, { id: 'fixture', url: 'chrome-extension://fixture/arbitrary.html' }, { id: 'fixture' }]) {
       expect(trustedSender(sender, 'fixture')).toBe(false);
     }

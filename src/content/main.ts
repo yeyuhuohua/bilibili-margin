@@ -3,7 +3,7 @@
  * 先藏原版 / 拦原版脚本。各页面的界面代码按路由从 dist/pages/*.js 动态 import（和 flux.js 同一套做法），
  * 不再把整站代码塞进一个 447KB 的 content.js。
  */
-import { loadSettings, onSettingsChange, redesignEnabled, type Settings } from '../shared/settings';
+import { loadSettings, onSettingsChange, redesignEnabled, saveSettings, type Settings } from '../shared/settings';
 import { decimalId } from '../shared/json';
 import { startTracking } from './footprint/beat';
 import { injectFonts } from './fonts';
@@ -20,6 +20,7 @@ import { installAppNavigation } from './navigation';
 import { setSponsorSkip } from './sponsor-skip';
 import { applyAppearance } from './appearance';
 import { guardWatchSearchKeys } from './watch-search-keys';
+import { setShortcutSettings } from './shortcuts';
 import { detailKind, isFeed, isHistory, isHome, isLive, isLiveHome, isMessage, isPage, isSearch, isSpaceAppPath, isWatch, offByUrl, redesignPage, spaceMatch, type SkinKind } from './routes';
 
 // Firefox：内容脚本自带的 fetch 以扩展身份发请求，B 站接口收不到登录 cookie（一直显示未登录）。
@@ -112,6 +113,7 @@ let airborneGeneration = 0;
 /** 设置开关映射到文档级 class；HTML 只负责命中 CSS，具体逻辑在各自组件里 */
 function applyGlobalUi(s: Settings): void {
   const active = s.enabled && !sessionStorage.getItem('margin:off') && !offByUrl();
+  setShortcutSettings(s);
   applyAppearance(s,active && redesignOn(s));
   installAppNavigation(active);
   setSponsorSkip(active && s.sponsorSkip);
@@ -307,13 +309,53 @@ function spaceNative(): void {
   addEventListener('popstate', () => check(location.href));
 }
 
+function showRecovery(name: string): void {
+  const put = () => {
+    if (document.getElementById('margin-recovery')) return;
+    const bar = document.createElement('div');
+    bar.id = 'margin-recovery';
+    bar.setAttribute('role', 'alert');
+    bar.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px);padding:12px 14px;border-radius:16px;background:#17181a;color:#fff;font:13px/1.5 system-ui,"PingFang SC",sans-serif;box-shadow:0 10px 36px rgb(0 0 0/.3)';
+    const text = document.createElement('span');
+    text.textContent = `映间的「${name}」模块未能启动，已恢复 B 站原版。`;
+    text.style.minWidth = '0';
+    const makeButton = (label: string) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = label;
+      button.style.cssText = 'flex:none;border:0;border-radius:99em;padding:7px 11px;background:#fff;color:#17181a;font:inherit;cursor:pointer';
+      return button;
+    };
+    const retry = makeButton('重试映间'), basic = makeButton('使用基础模式'), close = makeButton('继续原版');
+    retry.onclick = () => { sessionStorage.removeItem('margin:off'); sessionStorage.removeItem('margin:error'); location.reload(); };
+    basic.onclick = async () => {
+      basic.disabled = true;
+      try {
+        await saveSettings({ basicMode: true });
+        sessionStorage.removeItem('margin:off'); sessionStorage.removeItem('margin:error');
+        location.reload();
+      } catch {
+        basic.disabled = false;
+        text.textContent = '基础模式保存失败，请稍后重试。';
+      }
+    };
+    close.onclick = () => bar.remove();
+    bar.append(text, retry, basic, close);
+    document.body.append(bar);
+  };
+  if (document.body) put(); else addEventListener('DOMContentLoaded', put, { once: true });
+}
+
 /**
- * 点了「原版」之后这一页是 B 站原版，左下角留一个小按钮可以切回映间（v0.47.2，GitHub #6：回去之后没按钮切回来）。
- * 只在用户手动切回原版时出现；?margin=off 的链接不显示。
+ * 手动切回原版时保留返回入口；模块失败时显示恢复选择。?margin=off 的链接不显示。
  */
 function backPill(): void {
-  const manual = sessionStorage.getItem('margin:off') === '1';
+  const state = sessionStorage.getItem('margin:off');
+  const manual = state === '1';
+  const failed = state === 'err';
+  const failedModule = sessionStorage.getItem('margin:error') || '当前页面';
   sessionStorage.removeItem('margin:off');
+  sessionStorage.removeItem('margin:error');
+  if (failed && window.top === window) { showRecovery(failedModule); return; }
   if (!manual || window.top !== window) return;
   const put = () => {
     if (document.getElementById('margin-back')) return;
@@ -440,7 +482,9 @@ async function guarded<T>(name: string, mount: () => Promise<T>, restore: () => 
     console.error('[MARGIN] 页面模块挂载失败，这一页回到 B 站原版：', name, e);
     document.dispatchEvent(new Event('margin:page-dispose'));
     for (const id of ['margin-root', 'margin-watch-top', 'margin-bg', 'margin-scroll-spacer']) document.getElementById(id)?.remove();
+    try { sessionStorage.setItem('margin:error', name); } catch { /* ignore */ }
     try { restore(); } catch { /* ignore */ }
+    showRecovery(name);
     return null;
   }
 }

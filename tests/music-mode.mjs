@@ -14,7 +14,7 @@ wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.
 for (let i = 0; i < samples; i++) wav.writeInt16LE(Math.round(Math.sin(i * 2 * Math.PI * 330 / sr) * 4000), 44 + i * 2);
 const chunk = readdirSync(join(ext, 'pages')).find(name => name.endsWith('.js') && readFileSync(join(ext, 'pages', name), 'utf8').includes('margin-music'));
 const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'margin-listen-install-')), {
-  channel: 'chromium', headless: true, viewport: { width: 1440, height: 900 },
+  channel: 'chromium', headless: true, acceptDownloads: true, viewport: { width: 1440, height: 900 },
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
 });
 const results = [], errors = [], requests = [], diagnostics = [];
@@ -473,6 +473,21 @@ try {
   await end(); await queueStatus.getByText('列表只有一首，播放完毕',{exact:true}).waitFor();
   await other.keyboard.press('Alt+q'); await choose('BV1queue0003');
   await queueStatus.getByText(/无法播放 BV1queue0003/).waitFor({timeout:22000});
+  await panel.getByLabel('新歌单名称').fill('夜间测试');
+  await panel.getByRole('button', { name: '保存当前列表为歌单', exact: true }).click();
+  await queueStatus.getByText('已保存歌单「夜间测试」', { exact: true }).waitFor();
+  const savedLibrary = await worker.evaluate(async () => (await chrome.storage.local.get('margin:listening-library'))['margin:listening-library']);
+  assert.equal(savedLibrary.playlists[0].name, '夜间测试');
+  assert(savedLibrary.recent.length > 0);
+  await panel.getByText('最近播放 · 自动续播', { exact: true }).waitFor();
+  const queueDownload = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '导出聆听数据', exact: true }).click();
+  await queueStatus.getByText(/已导出|导出失败/).waitFor();
+  const queueFile = await queueDownload;
+  const exportedLibrary = JSON.parse(readFileSync(await queueFile.path(), 'utf8'));
+  assert.equal(exportedLibrary.app, 'margin');
+  assert.equal(exportedLibrary.data.playlists[0].name, '夜间测试');
+  results.push('named playlists, recent tracks, resume metadata and listening-library JSON export use the real listening panel');
   await panel.getByRole('button',{name:'返回普通播放',exact:true}).click();
   assert.equal(await page.locator('iframe[src*="autoplay=0"]').count(),0);
   assert(await page.evaluate(()=>nativeVideo.paused && Math.abs(nativeVideo.currentTime-11)<1 && nativeVideo.muted));

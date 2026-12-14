@@ -54,6 +54,26 @@
 * { box-sizing: border-box; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.lib-dialog { width: min(680px, 94vw); max-height: 86dvh; overflow: auto; overscroll-behavior: contain; padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); box-shadow: var(--sh-md); font: 14px/1.55 var(--sans); }
+.lib-dialog::backdrop { background: rgb(0 0 0 / .46); }
+.lib-head, .lib-tools, .lib-row { display: flex; align-items: center; gap: 10px; }
+.lib-head { font-size: 17px; justify-content: space-between; margin-bottom: 12px; }
+.lib-tools { flex-wrap: wrap; margin-bottom: 12px; }
+.lib-dialog :is(input:not([type=checkbox]),select) { min-width: 0; max-width: 100%; background: var(--canvas); color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.lib-dialog input:not([type=checkbox]) { flex: 1 1 160px; }
+.lib-dialog button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:32px; padding: 4px 8px; color: var(--accent-text); border-radius: 6px; }
+.lib-dialog button:hover { background:var(--chip); }
+.lib-dialog button:disabled { opacity:.5; cursor:default; }
+.lib-status,.lib-row small { font-size:12px; color:var(--muted); }
+.lib-row { padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.lib-row > :first-child { flex:1; min-width:0; }
+.lib-row a:hover { color:var(--accent-text); }
+.lib-row small { display:block; }
+.lib-dialog canvas { width:100%; display:block; }
+.fp-report-link { display: inline-flex; align-items:center; vertical-align:middle; margin-left:8px; color:var(--accent-text); font-size:12px; }
+.fp-cells [role=button] { cursor:pointer; }
+.fd-read-marker { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--accent-text); }
+.fd-read-marker::before,.fd-read-marker::after { content:""; flex:1; height:1px; background:currentColor; opacity:.4; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
 /* v0.31.2 无障碍：输入框自身不画轮廓（它们在胶囊里），键盘导航（按过 Tab）聚焦时由外层胶囊画同样的强调色聚焦环 */
 /* :host([data-kbd]) 由入口脚本在按 Tab 时设置 */

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   loadSettings, saveSettings, resetSettings, onSettingsChange, writeSettings, sanitizeSettings, normalizeHomeOrder, setSettingsMembership, replaceSettings,
-  cleanFont, cleanHost, DEFAULTS, clampPaletteSpeed, redesignEnabled,
+  cleanFont, cleanHost, DEFAULTS, clampPaletteSpeed, redesignEnabled, effectiveSettings, loadStoredSettings,
 } from '../../src/shared/settings';
 
 /** chrome.storage.local 的最小模拟：loadSettings / saveSettings 只用到 get(KEY) / set */
@@ -82,7 +82,7 @@ describe('settings 迁移（merge / loadSettings）', () => {
     await setSettingsMembership({ key: 'pageOff', item: 'watch', included: false });
     expect((await loadSettings()).pageOff).toEqual(['live']);
     await replaceSettings({ ...DEFAULTS, pageOff: ['home'], homeOrder: normalizeHomeOrder(['feed', 'hero']) });
-    expect(await loadSettings()).toMatchObject({ pageOff: ['home'], homeHide: [], headHide: [], homeOrder: ['feed', 'hero', 'dash', 'toolbar', 'footer'] });
+    expect(await loadSettings()).toMatchObject({ pageOff: ['home'], homeHide: [], headHide: [], homeOrder: ['feed', 'hero', 'dash', 'weather', 'resume', 'toolbar', 'footer'] });
   });
 
   it('拒绝队列里的无效成员，后续合法请求仍可写入', async () => {
@@ -179,6 +179,18 @@ describe('settings 迁移（merge / loadSettings）', () => {
   it('空存储 → 全部默认值', async () => {
     const s = await loadSettings();
     expect(s).toEqual(DEFAULTS);
+  });
+
+  it('基础模式只覆盖生效值，保存队列和关闭开关后恢复原设置', async () => {
+    store.set('margin:settings', { glass: 'liquid', hoverPreview: true, intro: true, watchHdLayout: true, bg: { mode: 'fixed', shader: 'silk' } });
+    await saveSettings({ basicMode: true });
+    expect(await loadSettings()).toMatchObject({ basicMode: true, glass: 'flat', hoverPreview: false, intro: false, reduceMotion: true, uiEffects: false, watchHdLayout: false, bg: { mode: 'off', shader: 'silk' } });
+    expect(await loadStoredSettings()).toMatchObject({ glass: 'liquid', hoverPreview: true, intro: true, watchHdLayout: true, bg: { mode: 'fixed', shader: 'silk' } });
+    await saveSettings({ basicMode: false });
+    expect(await loadSettings()).toMatchObject({ basicMode: false, glass: 'liquid', hoverPreview: true, intro: true, watchHdLayout: true, bg: { mode: 'fixed', shader: 'silk' } });
+    expect(sanitizeSettings({ basicMode: true })?.basicMode).toBe(true);
+    expect(sanitizeSettings({ basicMode: 'true' })?.basicMode).toBe(false);
+    expect(effectiveSettings({ ...DEFAULTS, glass: 'liquid' })).toMatchObject({ glass: 'liquid', basicMode: false });
   });
 
   it.each([
@@ -419,17 +431,21 @@ describe('sanitizeSettings（导入备份的校验）', () => {
 });
 
 describe('normalizeHomeOrder（首页板块排序）', () => {
+  it('旧版顺序中天气仍跟随足迹，继续观看放在分类栏之前', () => {
+    expect(normalizeHomeOrder(['dash', 'hero', 'toolbar', 'feed', 'footer']))
+      .toEqual(['dash', 'weather', 'hero', 'resume', 'toolbar', 'feed', 'footer']);
+  });
   it('保留用户顺序，丢弃未知项，缺失板块按默认顺序补尾', () => {
-    expect(normalizeHomeOrder(['feed', 'bogus', 'hero'])).toEqual(['feed', 'hero', 'dash', 'toolbar', 'footer']);
+    expect(normalizeHomeOrder(['feed', 'bogus', 'hero'])).toEqual(['feed', 'hero', 'dash', 'weather', 'resume', 'toolbar', 'footer']);
   });
 
   it('空 / 非数组 → 完全默认顺序', () => {
-    expect(normalizeHomeOrder(undefined)).toEqual(['hero', 'dash', 'toolbar', 'feed', 'footer']);
-    expect(normalizeHomeOrder('nope')).toEqual(['hero', 'dash', 'toolbar', 'feed', 'footer']);
+    expect(normalizeHomeOrder(undefined)).toEqual(['hero', 'dash', 'weather', 'resume', 'toolbar', 'feed', 'footer']);
+    expect(normalizeHomeOrder('nope')).toEqual(['hero', 'dash', 'weather', 'resume', 'toolbar', 'feed', 'footer']);
   });
 
   it('重复项只算一次', () => {
-    expect(normalizeHomeOrder(['feed', 'feed', 'hero'])).toEqual(['feed', 'hero', 'dash', 'toolbar', 'footer']);
+    expect(normalizeHomeOrder(['feed', 'feed', 'hero'])).toEqual(['feed', 'hero', 'dash', 'weather', 'resume', 'toolbar', 'footer']);
   });
 });
 

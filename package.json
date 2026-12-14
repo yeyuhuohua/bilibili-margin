@@ -1,6 +1,7 @@
 {
   "name": "margin",
   "version": "0.70.56",
+  "marginLocalRevision": 1,
   "private": true,
   "description": "映间 MARGIN — 一个重新设计的 B 站首页浏览器扩展",
   "type": "module",
@@ -11,6 +12,7 @@
     "pack": "pnpm run build && cd dist && rm -f ../margin.zip && zip -9qrX ../margin.zip .",
     "pack:firefox": "pnpm run pack && node scripts/firefox.mjs",
     "test:smoke": "node tests/smoke.mjs",
+    "test:new-features": "node tests/new-features.mjs",
     "test:drawers": "node tests/drawers.mjs",
     "test:app-window": "node tests/app-window.mjs",
     "test:sponsor-skip": "node tests/sponsor-skip.mjs",

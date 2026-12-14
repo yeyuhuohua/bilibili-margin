@@ -7,8 +7,9 @@ import deckStyle from './records/binding.css?raw'
 import {icon as localIcon} from './records/icons.js'
 import {appendMarkup} from '../dom'
 import { findPrimaryVideo } from '../modal-media';
-import { addCurrentTrack, editQueue, nextTrack, queueKey, readQueue, type QueueMode } from '../listening-queue';
+import { addCurrentTrack, deletePlaylist, editQueue, exportListeningLibrary, loadPlaylist, nextTrack, queueKey, readListeningLibrary, readQueue, recordListeningProgress, saveQueueAsPlaylist, type QueueMode } from '../listening-queue';
 import { parseVideoUrl, type VideoPosition } from '../../shared/video-modal';
+import { resumeKey } from '../../shared/listening-library';
 import { ListeningPlayer } from './listening-player';
 import { listeningLayout } from './music-layout';
 import { glassChoices, glassChoiceOf, glassPatch, type GlassChoice } from '../../shared/glass-choice';
@@ -174,7 +175,11 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   const nextButton = button('下一首'); nextButton.textContent = '下一首';
   const addButton = button('加入当前页面视频'); addButton.textContent = '加入当前页面视频';
   const queueNotice = h('span', {role:'status',class:'lv-queue-notice'});
-  const queuePanel = h('div',{class:'fv-custom-panel lv-queue-panel'},mode,nextButton,addButton,tracks);
+  const playlistName = h('input', { type: 'text', maxlength: '40', placeholder: '新歌单名称', 'aria-label': '新歌单名称' });
+  const savePlaylist = button('保存当前列表为歌单'); savePlaylist.textContent = '保存为歌单';
+  const exportQueue = button('导出聆听数据'); exportQueue.textContent = '导出数据';
+  const libraryLists = h('div', { class: 'lv-library-lists' });
+  const queuePanel = h('div',{class:'fv-custom-panel lv-queue-panel'},mode,nextButton,addButton,h('div',{class:'lv-library-actions'},playlistName,savePlaylist,exportQueue),tracks,libraryLists);
   const queueMenu = h('details',{class:'fv-custom lv-queue'},queueCount,queuePanel);
   const topLayerQueue = typeof queuePanel.showPopover === 'function';
   if (topLayerQueue) queuePanel.setAttribute('popover', 'manual');
@@ -265,7 +270,33 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
       return h('div', {class:'lv-queue-row'}, select, remove);
     }));
     repeat.hidden = queue.length > 0;
-    studio?.syncTracks()
+    studio?.syncTracks();
+    void renderLibrary();
+  }
+  let libraryRevision = 0;
+  async function renderLibrary() {
+    const own = ++libraryRevision, data = await readListeningLibrary();
+    if (own !== libraryRevision) return;
+    const sections: HTMLElement[] = [];
+    if (data.playlists.length) {
+      const list = h('div', {}, ...data.playlists.map(playlist => {
+        const open = button(`播放歌单 ${playlist.name}`); open.textContent = `${playlist.name} · ${playlist.items.length} 首`;
+        open.onclick = () => void loadPlaylist(playlist.id).then(count => { refreshQueue(); queueNotice.textContent = `已载入歌单，共 ${count} 首`; }).catch(error => { queueNotice.textContent = (error as Error).message; });
+        const remove = button(`删除歌单 ${playlist.name}`); remove.textContent = '删除';
+        remove.onclick = () => void deletePlaylist(playlist.id).then(renderLibrary).catch(() => { queueNotice.textContent = '歌单删除失败'; });
+        return h('div', { class: 'lv-queue-row' }, open, remove);
+      }));
+      sections.push(h('section', { class: 'lv-library-section' }, h('h4', {}, '我的歌单'), list));
+    }
+    if (data.recent.length) {
+      const list = h('div', {}, ...data.recent.slice(0, 10).map(track => {
+        const open = button(`继续播放 ${track.item.title || track.item.bvid}`); open.textContent = track.item.title || track.item.bvid;
+        open.onclick = () => void switchTrack(track.item);
+        return h('div', { class: 'lv-queue-row' }, open);
+      }));
+      sections.push(h('section', { class: 'lv-library-section' }, h('h4', {}, '最近播放 · 自动续播'), list));
+    }
+    libraryLists.replaceChildren(...sections);
   }
   async function switchTrack(item: VideoPosition) {
     const own = ++switchId;
@@ -274,7 +305,10 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     previous?.pause();
     queueNotice.textContent = '正在加载 ' + (item.title || item.bvid);
     try {
-      if (!await queuedPlayer.load(item, previous?.volume ?? 1, previous?.muted ?? false, close) || own !== switchId) return;
+      const saved = (await readListeningLibrary()).resume[resumeKey(item)];
+      if (own !== switchId) return;
+      const target = { ...item, t: item.t > 0 ? item.t : saved?.t ?? 0 };
+      if (!await queuedPlayer.load(target, previous?.volume ?? 1, previous?.muted ?? false, close) || own !== switchId) return;
       bind();
       refreshQueue();
       queueNotice.textContent = '';
@@ -310,6 +344,16 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   mode.onchange = () => heard.clear();
   nextButton.onclick = () => advance(false);
   addButton.onclick = () => void addCurrentTrack().then(message => { queueNotice.textContent = message; });
+  savePlaylist.onclick = () => void saveQueueAsPlaylist(playlistName.value).then(playlist => {
+    playlistName.value = ''; queueNotice.textContent = `已保存歌单「${playlist.name}」`; void renderLibrary();
+  }).catch(error => { queueNotice.textContent = (error as Error).message; });
+  exportQueue.onclick = () => void exportListeningLibrary().then(blob => {
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    link.href = url; link.download = `margin-listening-${new Date().toISOString().slice(0, 10)}.json`; link.hidden = true;
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+    queueNotice.textContent = '已导出队列、歌单、最近播放和续播位置';
+  }).catch(() => { queueNotice.textContent = '导出失败，请重试'; });
   const contentKey=()=>`${mediaDocument().URL.split('?')[0]}:${new URLSearchParams(mediaDocument().location.search).get('p')||'1'}:${mediaDocument().querySelector('.video-title')?.textContent?.trim()||'当前视频'}`;
   let context:AudioContext|null=null,stream:MediaStream|null=null,source:MediaStreamAudioSourceNode|null=null,analyser:AnalyserNode|null=null,bins:Uint8Array<ArrayBuffer>|null=null;
   let spectrumFrame=0,lastPaint=0,starting=false,spectrumWanted=true;
@@ -659,7 +703,13 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     const idx = SLEEP_STEPS.indexOf(sleepMode);
     setSleep(SLEEP_STEPS[(idx + 1) % SLEEP_STEPS.length]);
   });
+  function savePlaybackProgress(){
+    if(!opened||!video)return;
+    const base=queuedPlayer.item||parseVideoUrl(location.href);if(!base)return;
+    void recordListeningProgress({...base,p:currentPage(),t:Math.floor(video.currentTime),title:mediaDocument().querySelector('.video-title')?.textContent?.trim()||base.title},!video.paused&&!video.ended).catch(()=>{});
+  }
   function bind(){
+    savePlaybackProgress();
     const nextFrame=queuedPlayer.frame || findPlayer();
     const frameChanged=nextFrame!==frame;
     if(frameChanged){restoreStyles(viewStyles);restoreStyles();frame=nextFrame;lift();scheduleLayout();}
@@ -676,7 +726,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
     if(!frame)status.textContent='等待原生播放器加载…';
     if(frameChanged||videoChanged||video?.paused)sync();
   }
-  function close(){if(!opened)return;if(picking)finishCrop(false);clearSleep();opened=false;
+  function close(){if(!opened)return;if(picking)finishCrop(false);savePlaybackProgress();clearSleep();opened=false;
     studio?.suspend();onRecord(false);extra='';delete app.dataset.atelier
     if(document.hidden)releaseStudio()
     else releaseTimer=window.setTimeout(releaseStudio,15000)

@@ -58,7 +58,7 @@ export function containModalFocus(layer: HTMLElement, panel: HTMLElement, close:
   scopes.push(scope);
   scope.isolate();
   const keydown = (e: KeyboardEvent) => {
-    if (top() !== scope || e.key !== 'Tab' || e.defaultPrevented) return;
+    if (top() !== scope || e.key !== 'Tab' || e.defaultPrevented || e.composedPath().some(n => n instanceof HTMLDialogElement && n.open)) return;
     const menu = companion('.cm[data-state="open"]');
     if (menu && e.composedPath().includes(menu)) return;
     const docked = companion(dock);
@@ -75,7 +75,7 @@ export function containModalFocus(layer: HTMLElement, panel: HTMLElement, close:
     }
   };
   const refocus = (e: FocusEvent) => {
-    if (top() !== scope || e.composedPath().includes(panel)) return;
+    if (top() !== scope || e.composedPath().includes(panel) || e.composedPath().some(n => n instanceof HTMLDialogElement && n.open)) return;
     const auxiliary = companion('.cm[data-state="open"]') ?? companion('.toast') ?? companion(dock);
     if (!auxiliary || !e.composedPath().includes(auxiliary)) panel.focus({ preventScroll: true });
   };
@@ -85,7 +85,9 @@ export function containModalFocus(layer: HTMLElement, panel: HTMLElement, close:
   if (nested) window.addEventListener('keydown', escape, true);
   else document.addEventListener('keydown', escape);
   document.addEventListener('focusin', refocus, true);
-  const frame = requestAnimationFrame(() => { if (top() === scope) panel.focus({ preventScroll: true }); });
+  const frame = requestAnimationFrame(() => {
+    if (top() === scope && !panel.contains(focused())) panel.focus({ preventScroll: true });
+  });
   const onDispose = () => release(false);
   document.addEventListener('margin:page-dispose', onDispose, { once: true });
   function release(restoreFocus: boolean): void {

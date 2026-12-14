@@ -65,6 +65,7 @@ const entries = [
   { name: 'courses', entry: 'src/content/courses.ts' },
   { name: 'modalFrame', entry: 'src/content/modal-frame.ts' },
   { name: 'popup', entry: 'src/popup/popup.ts' },
+  { name: 'backup', entry: 'src/backup/backup.ts' },
   { name: 'background', entry: 'src/background/sw.ts' },
   { name: 'autoplayExt', entry: 'src/content/autoplay-ext.ts' },
   { name: 'liveScSource', entry: 'src/content/live-sc-source.ts' },

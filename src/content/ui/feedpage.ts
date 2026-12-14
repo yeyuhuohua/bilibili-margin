@@ -69,6 +69,11 @@ export class FeedApp {
   private loading = false;
   private gen = 0;
   private baseline = '';
+  private readKey = '';
+  private lastRead = '';
+  private currentRead = '';
+  private resume = h('button', { type: 'button', class: 'ghost small', hidden: true, onclick: () => void this.seekRead() }, '回到上次阅读');
+  private marker = h('div', { class: 'fd-read-marker' }, '上次看到这里');
   private updateRequest: AbortController | null = null;
   private readonly lifetime = new AbortController();
   private fillFrame = 0;
@@ -229,7 +234,7 @@ export class FeedApp {
       this.strip,
       h('div', { class: 'bar-row fd-bar' }, this.tabs, h('div', { class: 'fd-bar-acts' }, refresh, this.autoButton)),
       filterBar,
-      this.newPill, this.list, this.status, this.sentinel);
+      this.newPill, this.resume, this.list, this.status, this.sentinel);
     s.main.append(h('div', { class: 'fd' }, left, center, this.rightAside));
     attachTabsIndicator(this.tabs);
     attachUserCard(s.main, s.app, { isSelf: (mid) => !!this.meMid && String(this.meMid) === String(mid) });
@@ -240,7 +245,8 @@ export class FeedApp {
     // 动态流同时用 compileDynFilter（含转发内容）和 FilterRuntime，条件变化后重新拉取一次
     const stopFilters = this.shell.filter.onChange(() => this.reload());
     let st = 0;
-    s.app.addEventListener('scroll', () => { clearTimeout(st); st = window.setTimeout(() => this.fill(), 160); }, { passive: true, signal });
+    s.app.addEventListener('scroll', () => { clearTimeout(st); st = window.setTimeout(() => { this.saveRead(); this.fill(); }, 160); }, { passive: true, signal });
+    window.addEventListener('pagehide', () => this.saveRead(), { signal });
     signal.addEventListener('abort', () => { pages.disconnect(); stopFilters(); clearTimeout(st); }, { once: true });
 
     this.syncHot();
@@ -262,7 +268,7 @@ export class FeedApp {
         this.renderUps(p.ups); this.renderLive(left, p.live, p.liveCount); this.applyLayout();
       }).catch(() => { /* 头像条可缺省 */ });
       void this.renderFollowList(left);
-      this.load();
+      this.reload();
     }).catch(() => { if (!signal.aborted) { refresh.disabled = false; void this.load(); } });
   }
 
@@ -546,9 +552,55 @@ export class FeedApp {
     this.reload();
   }
 
+  private saveRead(): void {
+    if (!this.readKey || this.resume.disabled) return;
+    const cards = this.list.querySelectorAll<HTMLElement>('[data-feed-id]:not([data-margin-filtered])');
+    const top = this.shell.app.getBoundingClientRect().top + 100;
+    for (const card of cards) {
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom < top || rect.top >= innerHeight) continue;
+      const id = card.dataset.feedId!;
+      if (id !== this.currentRead) {
+        this.currentRead = id;
+        void chrome.storage.local.set({ [this.readKey]: id }).catch(() => {});
+      }
+      break;
+    }
+  }
+
+  private markRead() {
+    if (!this.lastRead || this.marker.isConnected) return;
+    const card = this.list.querySelector('[data-feed-id="' + CSS.escape(this.lastRead) + '"]:not([data-margin-filtered])');
+    card?.before(this.marker);
+  }
+
+  private async seekRead() {
+    const gen = this.gen;
+    this.resume.disabled = true;
+    try {
+      for (let i = 0; i < 6 && !this.done && !this.marker.isConnected && gen === this.gen; i++) {
+        if (this.loading || this.status.firstElementChild) break;
+        await this.load();
+      }
+      if (gen !== this.gen) return;
+      if (this.marker.isConnected) this.marker.scrollIntoView({ block: 'center' });
+      else toast(this.shell.app, this.done ? '上次的动态已不可见' : '尚未找到，可继续查找');
+    } finally { this.resume.disabled = false; }
+  }
+
   private reload(): void {
     if (this.lifetime.signal.aborted) return;
+    this.saveRead();
     this.gen++;
+    const gen = this.gen;
+    this.lastRead = this.currentRead = '';
+    this.resume.hidden = true;
+    this.readKey = this.meMid && !this.host ? 'margin:feed-read:' + this.meMid + ':' + this.type : '';
+    if (this.readKey) void chrome.storage.local.get(this.readKey).then(data => {
+      const id = data[this.readKey];
+      if (gen !== this.gen || typeof id !== 'string' || !id) return;
+      this.lastRead = id; this.resume.hidden = false; this.markRead();
+    }).catch(() => {});
     this.updateRequest?.abort();
     this.updateRequest = null;
     this.baseline = '';
@@ -584,9 +636,11 @@ export class FeedApp {
           this.syncFilterMeta();
         });
         card.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
+        card.dataset.feedId = d.id;
         this.list.append(card);
       });
       this.syncFilterMeta();
+      this.markRead();
       this.done = !r.more || !r.offset || r.offset === this.offset;
       this.offset = r.offset;
       if (clientFilter && !shown.length && !this.done) {
@@ -636,12 +690,14 @@ export class FeedApp {
   }
 
   private applyLocalFilters(): void {
+    this.marker.remove();
     const keep = compileDynFilter(this.shell.settings.filters, cachedTags);
     this.list.querySelectorAll<HTMLElement>(':scope > .dy').forEach((card) => {
       const d = dynData.get(card);
       if (!d) return;
       card.toggleAttribute('data-margin-filtered', !keep(d) || !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
     });
+    this.markRead();
     this.syncFilterMeta();
   }
 

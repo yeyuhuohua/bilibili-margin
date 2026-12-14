@@ -7,6 +7,8 @@ import { parseSyncState, syncHistory, syncNote, SYNC_KEY } from '../footprint/sy
 import { ACTIVITY_KEY, LEGACY_ACTIVITY_KEY } from '../../shared/activity';
 import { h, icon, ICONS } from '../dom';
 import { every } from '../sched';
+import { createFootprintInsights } from './footprint-insights';
+import { openDay, openReport } from './footprint-report';
 
 /** 时长来源：本机后台计时 / B 站观看历史估算 */
 const SRC = { local: '本机记录', history: '历史估算' } as const;
@@ -158,6 +160,25 @@ export function createFootprintCard(): HTMLElement {
   let activity: Activity = {};
   let renderedKey = '', renderedCells: HTMLElement[] = [];
   let thr: [number, number, number] = [900, 2700, 5400];
+  let insightsOpen = false;
+  const insights = h('section', { id: 'margin-footprint-insights', class: 'fp-insights', 'aria-label': '足迹统计', hidden: true });
+  const statsBtn = h('button', {
+    type: 'button', class: 'fp-stats-toggle', 'aria-expanded': 'false', 'aria-controls': insights.id,
+    onclick: () => {
+      insightsOpen = !insightsOpen;
+      statsBtn.setAttribute('aria-expanded', String(insightsOpen));
+      updateInsights();
+    },
+  }, h('span', {}, '统计'), icon(ICONS.chevronDown));
+  const updateInsights = () => {
+    insights.hidden = !insightsOpen;
+    if (insightsOpen) {
+      const body = createFootprintInsights(activity);
+      body.querySelector('.fp-insight-note')!.append(h('button', { type: 'button', class: 'fp-report-link',
+        onclick: () => openReport(el, activity) }, '观看报告', icon(ICONS.chevronRight)));
+      insights.replaceChildren(body);
+    }
+  };
   function paintDay(cell: HTMLElement, seconds: number) {
     const level = String(levelOf(seconds, thr));
     if (cell.dataset.l !== level) cell.dataset.l = level;
@@ -201,6 +222,7 @@ export function createFootprintCard(): HTMLElement {
 
   function paint(data: Activity) {
     activity = data;
+    updateInsights();
     status();
     tip.hidden = true;
     const selectionChanged = picked !== renderedPicked;
@@ -231,7 +253,11 @@ export function createFootprintCard(): HTMLElement {
         const c = (sameView && renderedCells[i]) || h('i', { class: `fp-cell${future ? ' future' : ''}${+d === +today ? ' today' : ''}` });
         if (c.dataset.k !== k) c.dataset.k = k;
         paintDay(c, future ? 0 : s);
-        if (!sameView && !future) c.tabIndex = +d === +today ? 0 : -1;
+        if (!sameView && !future) {
+          c.tabIndex = +d === +today ? 0 : -1;
+          c.setAttribute('role', 'button');
+          c.setAttribute('aria-label', k + ' 观看历史');
+        }
         cells.push(c);
       }
     }
@@ -295,7 +321,7 @@ export function createFootprintCard(): HTMLElement {
       h('div', { class: 'fp-side' },
         h('div', { class: 'fp-top' },
           h('div', { class: 'eyebrow' }, h('span', { class: 'en' }, 'Footprint'), h('span', {}, view === 'year' ? '近一年' : '按月')),
-          seg),
+          h('div', { class: 'fp-view-actions' }, seg, statsBtn)),
         h('h3', { class: 'fp-head' }, `${active} 天打开过 B 站`),
         h('div', { class: 'fp-stats' },
         stat(firstOf(t) ?? '—', `${pLabel}首次打开`),
@@ -303,6 +329,7 @@ export function createFootprintCard(): HTMLElement {
         stat(fmt(total), '近一年累计'),
         stat(`${streak} 天`, `当前连续 · 最长 ${best} 天`))),
       h('div', { class: 'fp-main' }, view === 'year' ? graph : monthView(data, today), h('div', { class: 'fp-foot', style: 'flex-wrap:wrap;gap:8px' }, h('span', { class: 'fp-status', role: 'status', 'aria-live': 'polite', style: 'flex:1 1 180px;min-width:0;white-space:normal;overflow-wrap:anywhere' }, note), retry, legend, disclosure)),
+      insights,
       tip,
     );
     const fit = () => {
@@ -340,9 +367,16 @@ export function createFootprintCard(): HTMLElement {
       tip.style.top = `${Math.round(top)}px`;
     };
     graph.onpointerover = e => showDay(e.target);
+    graph.onclick = e => {
+      const cell = e.target instanceof HTMLElement && e.target.closest<HTMLElement>('.fp-cell:not(.future)');
+      if (cell && cell.dataset.k) { tip.hidden = true; openDay(el, cell.dataset.k); }
+    };
     graph.addEventListener('focusin', e => showDay(e.target));
     graph.addEventListener('focusout', () => { tip.hidden = true; });
     graph.onkeydown = e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement && e.target.matches('.fp-cell')) {
+        e.preventDefault(); e.target.click(); return;
+      }
       if (e.key === 'Escape') { tip.hidden = true; return; }
       const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[e.key];
       if (!step || !(e.target instanceof HTMLElement) || !e.target.matches('.fp-cell')) return;
@@ -382,6 +416,7 @@ export function createFootprintCard(): HTMLElement {
       h('div', { class: 'fp-mhead' },
         h('p', { class: 'fp-mname' }, h('span', { class: 'en' }, MONTH_EN[m]), h('small', {}, `${y} 年 ${m + 1} 月`)),
         h('div', { class: 'fp-mnav' },
+          h('button', { type: 'button', class: 'fp-day-history', onclick: () => openDay(el, picked ?? dayKey(today)) }, '当天记录'),
           h('button', { type: 'button', 'aria-label': '上个月', disabled: prevOff, onclick: () => go(-1) }, icon(ICONS.back)),
           h('button', { type: 'button', 'aria-label': '下个月', disabled: nextOff, onclick: () => go(1) }, icon(ICONS.chevronRight)))),
       strip);

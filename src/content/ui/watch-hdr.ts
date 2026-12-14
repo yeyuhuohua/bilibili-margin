@@ -4,6 +4,7 @@
  * activation and strength selection, and the renderer handles recovery after device loss.
  */
 import { loadSettings, saveSettings, type Settings } from '../../shared/settings';
+import { matchesShortcut } from '../shortcuts';
 
 type Strength = Settings['hdrStrength'];
 const peaks: Record<Strength, number> = { soft: 1.45, standard: 1.85, vivid: 2.30 };
@@ -217,8 +218,7 @@ export class WatchHdrController {
     this.strength = settings.hdrStrength;
     const { signal } = this.lifetime;
     document.addEventListener('keydown', event => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing
-        || (event.code !== 'KeyH' && event.key.toLowerCase() !== 'h')) return;
+      if (event.repeat || event.isComposing || !matchesShortcut(event, 'hdr')) return;
       const target = event.composedPath()[0];
       if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return;
       if (document.documentElement.classList.contains('margin-listening-bg')) return;

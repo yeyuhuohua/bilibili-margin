@@ -1,6 +1,8 @@
 import { h, icon, ICONS } from '../dom';
 import { uiReducedMotion } from '../motion';
 import { containModalFocus } from './modal-focus';
+import { matchesShortcut } from '../shortcuts';
+import { loadSettings, type Settings } from '../../shared/settings';
 
 interface ShortcutItem {
   keys: string[];
@@ -55,6 +57,17 @@ const GROUPS: ShortcutGroup[] = [
   },
 ];
 
+const CUSTOM_ROWS: Record<string, (settings: Settings) => string[]> = {
+  '打开命令面板与站内直达': settings => [settings.shortcuts.command, settings.shortcuts.commandSecondary],
+  '打开或关闭快捷键速查': settings => [settings.shortcuts.help],
+  '倍速 −0.1× / +0.1× / 重置 1×': settings => [settings.shortcuts.speedDown, settings.shortcuts.speedUp, settings.shortcuts.speedReset],
+  '切换播放页 HD 分栏布局': settings => [settings.shortcuts.hd],
+  '切换 HD 右栏「评论 / 相关推荐」': settings => [settings.shortcuts.hdTab],
+  '切换 SDR → HDR 画面增强': settings => [settings.shortcuts.hdr],
+  '切换原生画中画（播放页 / 直播）': settings => [settings.shortcuts.pip],
+  '截取当前视频画面（播放页 / 直播）': settings => [settings.shortcuts.screenshot],
+};
+
 export interface ShortcutsHelp {
   el: HTMLElement;
   open(): void;
@@ -87,6 +100,14 @@ export function createShortcutsHelp(): ShortcutsHelp {
     )),
   );
 
+  const refreshKeys = (settings: Settings) => {
+    for (const row of grid.querySelectorAll<HTMLElement>('.sh-row')) {
+      const desc = row.querySelector('.sh-desc')?.textContent ?? '';
+      const keys = CUSTOM_ROWS[desc]?.(settings);
+      if (keys) row.querySelector('.sh-keys')!.replaceChildren(...keys.map(key => h('kbd', {}, key)));
+    }
+  };
+
   const panel = h('div', {
     class: 'sh-panel',
     role: 'dialog',
@@ -102,7 +123,7 @@ export function createShortcutsHelp(): ShortcutsHelp {
       closeBtn,
     ),
     grid,
-    h('footer', { class: 'sh-foot' }, '输入框内不会触发页面快捷键 · 按 ', h('kbd', {}, '?'), ' 或 ', h('kbd', {}, 'Esc'), ' 关闭'),
+    h('footer', { class: 'sh-foot' }, '输入框内不会触发页面快捷键 · 按速查键或 Esc 关闭'),
   );
 
   const scrim = h('div', { class: 'sh-scrim', onclick: () => close() });
@@ -111,6 +132,7 @@ export function createShortcutsHelp(): ShortcutsHelp {
   function open(): void {
     if (openState) return;
     openState = true;
+    void loadSettings().then(refreshKeys).catch(() => {});
     clearTimeout(hideTimer);
     el.hidden = false;
     el.inert = false;
@@ -142,8 +164,7 @@ export function createShortcutsHelp(): ShortcutsHelp {
 
 export function bindShortcutsHelpKey(help: ShortcutsHelp, app: HTMLElement, signal?: AbortSignal): void {
   window.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.repeat) return;
-    if (e.key !== '?' && e.key !== '？' && !(e.shiftKey && e.code === 'Slash')) return;
+    if (e.defaultPrevented || e.isComposing || e.repeat || !matchesShortcut(e, 'help')) return;
     const t = e.composedPath()[0];
     if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (help.isOpen()) {

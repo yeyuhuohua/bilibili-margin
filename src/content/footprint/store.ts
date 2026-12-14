@@ -67,6 +67,10 @@ export async function exportActivity(): Promise<unknown> {
   return data;
 }
 
+export async function restoreActivity(days: Activity): Promise<void> {
+  await send({ margin: 'fp', op: 'restore', days });
+}
+
 interface HistoryItem {
   view_at: number; duration?: number; progress?: number;
   history?: { business?: string; oid?: number | string; bvid?: string; epid?: number | string; cid?: number | string; page?: number };

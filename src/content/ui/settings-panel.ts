@@ -7,6 +7,7 @@ import type { BgMode, ClassicSource, HomeBit, HomeSection, Settings, ShaderId, T
 import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_BITS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, resetSettings, sanitizeSettings, saveSettings, setSettingsMembership } from '../../shared/settings';
 import { applyCustomPreset, BUILTIN_PRESETS, deleteCustomPreset, loadCustomPresets, MAX_CUSTOM_PRESETS, saveCustomPreset, type CustomPreset } from '../../shared/presets';
 import { pullSyncSettings, pushSyncSettings, readSyncMeta } from '../../shared/sync';
+import { bindingFromEvent, DEFAULT_SHORTCUTS, SHORTCUT_ACTIONS, SHORTCUT_LABELS, shortcutConflict, type ShortcutAction } from '../../shared/shortcuts';
 import { BG_WALLPAPER_SUMMARY_KEY, clampWallpaperBlur, clampWallpaperRate, WALLPAPER_RATES, type WallpaperFit, type WallpaperRotate, type WallpaperSummary } from '../../shared/wallpaper';
 import { sanitizeActivity } from '../../shared/activity';
 import { exportActivity, importActivity } from '../footprint/store';
@@ -53,6 +54,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const s0 = get();
   const version = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
   const enabledT = toggle(s0.enabled, '启用 MARGIN', (value) => save({ enabled: value }));
+  const basicT = toggle(s0.basicMode, '基础模式', (value) => { save({ basicMode: value }); paintDeps(); });
   const pages = pillToggles(REDESIGN_PAGES.map(p => [p, REDESIGN_LABELS[p]]), REDESIGN_PAGES.filter(p => !s0.pageOff.includes(p)),
     (_on, item, enabled) => setSettingsMembership({ key: 'pageOff', item, included: !enabled }));
   const externalT = toggle(s0.privacyExternal, '允许外部辅助服务', (value) => { save({ privacyExternal: value }); paintDeps(); });
@@ -94,7 +96,23 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     palSpeedIn.blur();
   });
   const foot = toggle(s0.footprint, '足迹热力图', (v) => save({ footprint: v }));
+  const dailyLimit = segmented<string>([['0', '关闭'], ['30', '30 分钟'], ['60', '1 小时'], ['120', '2 小时'], ['180', '3 小时'], ['240', '4 小时']], String(s0.dailyLimitMinutes), value => save({ dailyLimitMinutes: Number(value) }));
   const wxT = toggle(s0.weather, '天气', (v) => save({ weather: v }));
+  const extras = [
+    ['resumeVideos', '继续观看'], ['weatherHours', '逐小时天气'], ['weatherDays', '三日预报'],
+    ['reduceRepeats', '隐藏近期重复推荐'], ['filterHype', '过滤疑似标题党和营销视频'], ['mergeNotices', '合并重复通知'],
+    ['showHomeFeed', '首页视频流'],
+  ] as const;
+  const switches = Object.fromEntries(extras.map(([key, label]) => [key, toggle(s0[key], label, value => save({ [key]: value }))]));
+  const watched = h('select', { 'aria-label': '看过的视频' }, ...['不处理','显示进度','进度并置灰','隐藏'].map((s,i) =>
+    h('option', { value: ['off','progress','dim','hide'][i] }, s)));
+  watched.value = s0.watchedStyle;
+  watched.onchange = () => save({ watchedStyle: watched.value as Settings['watchedStyle'] });
+  const size = h('select', { 'aria-label': '模块尺寸' }, h('option', { value: 'compact' }, '紧凑'), h('option', { value: 'normal' }, '标准'), h('option', { value: 'wide' }, '宽松'));
+  size.value = s0.moduleSize;
+  size.onchange = () => save({ moduleSize: size.value as Settings['moduleSize'] });
+  const words = h('input', { type: 'text', maxlength: 500, value: s0.messageKeywords, placeholder: '多个词用逗号分隔', 'aria-label': '通知屏蔽词' });
+  words.onchange = () => save({ messageKeywords: words.value.trim() });
   // v0.43 首页组件开关：存的是「隐藏了哪些」，界面上是「显示哪些」
   const hideSet = (item: HomeBit, show: boolean) => setSettingsMembership({ key: 'homeHide', item, included: !show });
   const partT = (k: HomeBit, label: string) => toggle(!s0.homeHide.includes(k), label, (v) => hideSet(k, v));
@@ -108,6 +126,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const orderBox = h('div', { class: 'home-order' });
   let order = normalizeHomeOrder(s0.homeOrder);
   let paintedOrder = '';
+  let dragged: HomeSection | undefined;
   function paintOrder() {
     const key = order.join('|');
     if (key === paintedOrder) return;
@@ -126,9 +145,21 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       }, icon(ICONS.arrowDown));
       up.addEventListener('click', () => move(id, -1));
       down.addEventListener('click', () => move(id, 1));
-      return h('div', { class: 'home-order-row', 'data-section': id },
+      const item = h('div', { class: 'home-order-row', 'data-section': id, draggable: 'true' },
         h('span', { class: 'home-order-name' }, name),
         h('span', { class: 'home-order-btns' }, up, down));
+      item.ondragstart = e => { dragged = id; e.dataTransfer?.setData('text/plain', name); };
+      item.ondragover = e => { if (dragged) e.preventDefault(); };
+      item.ondragend = () => { dragged = undefined; };
+      item.ondrop = e => {
+        if (!dragged || dragged === id) return;
+        e.preventDefault();
+        const next = order.filter(part => part !== dragged);
+        next.splice(i, 0, dragged);
+        dragged = undefined;
+        order = next; paintOrder(); void save({ homeOrder: next });
+      };
+      return item;
     }));
     if (focusKey) orderBox.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`)?.focus();
   }
@@ -233,6 +264,38 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const cmdKT = toggle(s0.cmdK, 'Ctrl+K 打开命令面板', (v) => save({ cmdK: v }));
   const searchCmdBtnT = toggle(!s0.headHide.includes(SEARCH_COMMAND_ENTRY), '显示搜索页命令按钮', (v) =>
     setSettingsMembership({ key: 'headHide', item: SEARCH_COMMAND_ENTRY, included: !v }).then(paintHead));
+  const shortcutNote = h('p', { class: 'sd-note' }, '点击键位后按下新组合；Esc 取消。输入框、输入法和其他扩展已处理的按键不会被接管。');
+  const shortcutRows = h('div', { class: 'shortcut-editor' });
+  let captureAction: ShortcutAction | null = null;
+  const paintShortcutEditor = () => {
+    const bindings = get().shortcuts;
+    shortcutRows.replaceChildren(...SHORTCUT_ACTIONS.map(action => {
+      const button = h('button', { type: 'button', class: 'ghost small', 'aria-pressed': String(captureAction === action), onclick: () => {
+        captureAction = captureAction === action ? null : action;
+        shortcutNote.textContent = captureAction ? `正在设置「${SHORTCUT_LABELS[captureAction]}」，请按新键位；Esc 取消。` : '已停止录入。';
+        paintShortcutEditor();
+      } }, captureAction === action ? '请按键…' : bindings[action]);
+      return h('div', { class: 'row' }, h('div', { class: 'row-label' }, h('span', {}, SHORTCUT_LABELS[action])), button);
+    }));
+  };
+  document.addEventListener('keydown', event => {
+    if (!captureAction || !sheet.isOpen()) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (event.key === 'Escape') { captureAction = null; shortcutNote.textContent = '已取消，原键位未改变。'; paintShortcutEditor(); return; }
+    if (event.isComposing || event.repeat) return;
+    const action = captureAction, binding = bindingFromEvent(event);
+    if (!binding) return;
+    const conflict = shortcutConflict(get().shortcuts, action, binding);
+    if (conflict) { shortcutNote.textContent = conflict; return; }
+    void save({ shortcuts: { ...get().shortcuts, [action]: binding } }).then(() => {
+      captureAction = null; shortcutNote.textContent = `已保存：${SHORTCUT_LABELS[action]} = ${binding}`; paintShortcutEditor();
+    }).catch(() => { shortcutNote.textContent = '保存失败，请重试'; });
+  }, true);
+  const shortcutEditor = h('div', {}, shortcutNote, shortcutRows,
+    h('button', { type: 'button', class: 'ghost small', onclick: () => {
+      void save({ shortcuts: { ...DEFAULT_SHORTCUTS } }).then(() => { captureAction = null; paintShortcutEditor(); say('快捷键已恢复默认'); });
+    } }, '恢复全部默认键位'));
+  paintShortcutEditor();
   // 视频 CDN 节点（v0.47.2）：列表 + 延迟测速；确认设置后新请求生效
   const CDNS: [string, string][] = [
     ['', 'B 站默认'],
@@ -608,6 +671,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   });
   const exportBtn = h('button', { type: 'button', class: 'ghost small', onclick: exportData }, h('span', {}, '导出'));
   const importBtn = h('button', { type: 'button', class: 'ghost small', onclick: () => json.click() }, h('span', {}, '导入'));
+  const backupCenterBtn = h('button', { type: 'button', class: 'ghost small', onclick: () => {
+    void chrome.runtime.sendMessage({ margin: 'open-backup' }).then(result => { if (!result?.ok) say('备份中心打开失败'); }).catch(() => say('备份中心打开失败'));
+  } }, '完整备份与恢复');
 
   // ── 跨设备同步（chrome.storage.sync，仅同步轻量设置与屏蔽词） ──
   const syncT = toggle(s0.syncSettings, '浏览器账号同步', (v) => save({ syncSettings: v }));
@@ -876,6 +942,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const updateInterval = segmented<string>(intervalOptions, String(s0.updateInterval), (v) => save({ updateInterval: Number(v) }));
   sheet.section('overview', '总览', '常用的开关都在这里；可按类别切换查看全部设置。',
     row('启用 MARGIN', '关闭后本页立即恢复 B 站原版；也可以在扩展弹窗里重新打开', enabledT),
+    row('基础模式', '临时停用动态背景、玻璃折射、悬停预览、过场和 HD 分栏，减少动画；关闭后恢复原设置', basicT),
     row('其他页面重设计', '首页以外的总开关。搜索、空间、消息、历史、专栏等页面由此控制', watch),
     block('按页面重设计', '首页控制站点首页。动态包括动态列表、单条动态和图文，直播包括直播首页和直播间，播放页包括视频、播放列表和番剧。取消选中可恢复原站，也可在扩展弹窗重新开启', pages),
     block('明暗', '跟随系统时随浏览器的深浅色自动切换', theme),
@@ -946,25 +1013,36 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('搜索框', '关掉后用顶栏的小搜索框', searchT),
     row('日期栏', '推荐上方的日期和「For You」', dateT),
     row('换一批按钮', null, refreshT),
+    row('首页视频流', '推荐、热门、关注和老片回顾', switches.showHomeFeed),
+    row('继续观看', '最近记录中未看完的 5 个视频', switches.resumeVideos),
+    row('看过的视频', '根据最近的观看历史标记首页视频', watched),
+    row('隐藏近期重复推荐', '本机最近展示过的推荐', switches.reduceRepeats),
+    row('过滤疑似标题党和营销视频', '按标题和推广标记判断', switches.filterHype),
+    row('模块尺寸', null, size),
     row('足迹热力图', '关掉只是不显示，足迹照样在本机记录', foot),
+    row('每日时长提醒', '默认关闭。达到所选本机停留时长时提示一次；不使用历史估算，不发送通知到其他设备', dailyLimit),
     row('天气', '显示首页天气卡片；关闭后隐藏卡片且不再请求天气和城市定位', wxT),
     drawer('天气城市与卡片信息', () => { const l = savedLoc(); return l?.manual ? l.name : '自动定位'; },
       block('天气城市', '选中候选固定城市；点击「自动」恢复 IP 定位', cityBox),
+      row('逐小时天气', null, switches.weatherHours), row('三日预报', null, switches.weatherDays),
       block('卡片信息', '选择首页视频卡片显示的信息和播放按钮', cardBits)),
     block('每行视频', '自动按窗口宽度排 6–8 个；也可以固定 4 / 5 / 6 个，卡片更大', cols),
     block('首页默认分区', '下次打开首页时显示', homeDefaultTab),
     block('老片回顾来源', '随机回顾里包含的视频来源，至少保留一项', classicSources),
     block('内容宽度', '当前保持 2024px 上限；收窄到 1600px 居中；自适应利用大屏宽度。小窗口沿用原布局', homeWidth),
-    block('版块顺序', '上移 / 下移调整首页版块；修改后立即生效', orderBox),
+    block('版块顺序', '拖动或用箭头调整顺序，足迹和天气相邻时并排显示', orderBox),
     row('批次导航', '每次「换一批」只加载一页，底部左右箭头切换批次；开启后推荐页不再随滚动自动补页', batchNavT),
     batchOpts,
     row('点击分类标签刷新列表', null, tabRefreshT));
 
   sheet.section('bar', '搜索与顶栏', '顶栏搜索框、快捷键和入口。',
+    row('合并重复通知', null, switches.mergeNotices),
+    row('通知屏蔽词', '仅影响消息中心通知列表', words),
     block('搜索栏样式', '旧版保留原顶栏搜索框，新版原位展开搜索面板并轮播热搜', searchStyle),
     palSpeedRow,
     row('隐藏热搜', '关闭搜索框热搜轮播、搜索面板热搜词与动态页右侧热搜榜', hideHotT),
-    row('Ctrl+K 打开命令面板', '关闭后仍可按 / 打开', cmdKT),
+    row('Ctrl+K 打开命令面板', '关闭后仍可使用备用键；主键和备用键都可在下方修改', cmdKT),
+    drawer('自定义快捷键', () => `${SHORTCUT_ACTIONS.length} 项可修改`, shortcutEditor),
     row('搜索页「命令」按钮', '在搜索页顶栏显示「命令 Ctrl K」按钮；隐藏后仍可用快捷键打开，也可右键该按钮快速隐藏', searchCmdBtnT),
     row('悬停指示', '指示条跟随鼠标移到的顶栏图标；关闭后跟随点击', hoverT),
     row('顶栏显示文字', '在快捷入口图标旁显示名称，默认关闭', labelsT),
@@ -1019,8 +1097,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     h('div', { class: 'row' },
       h('div', { class: 'row-label' },
         h('span', {}, '备份与迁移'),
-        h('small', {}, '设置和足迹导出成 JSON 文件；不含自定义背景图片')),
-      h('div', { class: 'data-acts' }, exportBtn, importBtn), json),
+        h('small', {}, '轻量 JSON 保留原导出方式；完整备份可选背景、聆听数据、壁纸清单及媒体')),
+      h('div', { class: 'data-acts' }, exportBtn, importBtn, backupCenterBtn), json),
     row('浏览器账号同步', '默认关闭。开启后将界面偏好与屏蔽词自动同步到浏览器账号（不含自定义背景图、足迹、搜索记录与 App 授权）', syncT),
     row('手动同步', syncStatus, h('div', { class: 'data-acts' }, syncPushBtn, syncPullBtn)));
 
@@ -1063,7 +1141,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     }
   };
   const bindings: [HTMLElement, ...Preference[]][] = [
-    [enabledT, 'enabled'], [watch, 'watch'], [pages, 'pageOff'], [theme, 'theme'], [msgT, 'msgRemind'],
+    [enabledT, 'enabled'], [basicT, 'basicMode'], [watch, 'watch'], [pages, 'pageOff'], [theme, 'theme'], [msgT, 'msgRemind'],
     [accent, 'accent'], [glass, 'glass', 'glassPreset'], [preview, 'hoverPreview'], [effects, 'uiEffects'], [reduceM, 'reduceMotion'], [intro, 'intro'],
     [fontS, 'titleFont'], [fontIn, 'bodyFont'], [monoT, 'monoNum'], [zoomS, 'zoom'], [radS, 'radius'],
     [favD, 'favDirect'], [favCols, 'favColumns'], [idD, 'idDrag'], [followListT, 'feedFollowList'], [feedLayout, 'feedLayout'],
@@ -1071,11 +1149,11 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [poolBox, { bg: 'pool' }], [intensity, { bg: 'intensity' }],
     [wpBlur, { bg: 'blur' }], [wpFit, { bg: 'fit' }], [wpRate, { bg: 'rate' }], [wpRotate, { bg: 'rotate' }],
     [searchT, { homeHide: ['search'] }], [dateT, { homeHide: ['date'] }], [refreshT, { homeHide: ['refresh'] }],
-    [foot, 'footprint'], [wxT, 'weather'], [cardBits, { homeHide: CARD_BITS.map(([bit]) => bit) }],
+    [foot, 'footprint'], [dailyLimit, 'dailyLimitMinutes'], [wxT, 'weather'], [cardBits, { homeHide: CARD_BITS.map(([bit]) => bit) }],
     [cols, 'cols'], [homeDefaultTab, 'homeDefaultTab'], [classicSources, 'classicSources'], [homeWidth, 'homeWidth'],
     [orderBox, 'homeOrder'], [batchNavT, 'batchNav'], [batchAutoSizeT, 'batchAutoSize'], [batchSizeIn, 'batchSize'],
     [batchPrefetchT, 'batchPrefetch'], [batchRefreshT, 'batchRefresh'], [tabRefreshT, 'tabRefresh'],
-    [searchStyle, 'searchStyle'], [palSpeedIn, 'paletteSpeed'], [hideHotT, 'hideHotSearch'], [cmdKT, 'cmdK'],
+    [searchStyle, 'searchStyle'], [palSpeedIn, 'paletteSpeed'], [hideHotT, 'hideHotSearch'], [cmdKT, 'cmdK'], [shortcutEditor, 'shortcuts'],
     [searchCmdBtnT, { headHide: [SEARCH_COMMAND_ENTRY] }],
     [hoverT, 'headHover'], [labelsT, 'headLabels'], [headerStaticT, 'headerStatic'], [headList, 'headHide', 'headOrder', 'courseEnabled'],
     [watchHeaderHideT, 'watchHeaderHide'], [watchHdLayoutT, 'watchHdLayout'], [watchHdWidthS, 'watchHdWidth'], [watchHdTabS, 'watchHdTab'], [cornersT, 'playerCorners'], [rtxCompatT, 'rtxCompat'], [hdrEnhanceT, 'hdrEnhance'],
@@ -1126,6 +1204,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const panel: SettingsPanel = {
     sheet, sync(s) {
       enabledT.setAttribute('aria-checked', String(s.enabled));
+      basicT.setAttribute('aria-checked', String(s.basicMode));
+      paintShortcutEditor();
       externalT.setAttribute('aria-checked', String(s.privacyExternal));
       updateInterval.set(String(s.updateInterval));
       historyT.setAttribute('aria-checked', String(s.searchHistory));
@@ -1149,7 +1229,11 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       watch.setAttribute('aria-checked', String(s.watch));
       pages.set(REDESIGN_PAGES.filter(p => !s.pageOff.includes(p)));
       foot.setAttribute('aria-checked', String(s.footprint));
+      dailyLimit.set(String(s.dailyLimitMinutes));
       wxT.setAttribute('aria-checked', String(s.weather));
+      extras.forEach(([key]) => switches[key].setAttribute('aria-checked', String(s[key])));
+      watched.value = s.watchedStyle; size.value = s.moduleSize;
+      if (!words.matches(':focus')) words.value = s.messageKeywords;
       searchT.setAttribute('aria-checked', String(!s.homeHide.includes('search')));
       dateT.setAttribute('aria-checked', String(!s.homeHide.includes('date')));
       refreshT.setAttribute('aria-checked', String(!s.homeHide.includes('refresh')));

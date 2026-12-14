@@ -14,6 +14,7 @@ import { openVideoModal } from './video-modal';
 import { PLAY_HERE } from './card-play';
 
 const isLaterDone = (it: LaterItem): boolean => it.progress === -1 || (it.duration > 0 && it.progress >= it.duration - 3);
+const remaining = (it: LaterItem) => isLaterDone(it) ? 0 : Math.max(0, it.duration - Math.max(0, it.progress));
 
 /**
  * 侧边抽屉：21st「Drawer」（ddoemonn）的原生移植。
@@ -38,13 +39,16 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   const searchBox = h('label', { class: 'dw-search' }, icon(ICONS.search), searchInput);
   const creator = h('select', { 'aria-label': '按 UP 主筛选' }) as HTMLSelectElement;
   const grouped = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const sort = h('select', { 'aria-label': '按剩余时长排序' },
+    h('option', { value: '' }, '添加顺序'), h('option', { value: 'asc' }, '剩余最短'), h('option', { value: 'desc' }, '剩余最长'));
+  sort.onchange = () => { body.scrollTop = 0; if (raw) renderNow(raw); };
   const unfinishedOnly = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const tools = h('div', { class: 'dw-tools', hidden: true },
     searchBox,
     h('div', { class: 'dw-tools-row' },
       creator,
-      h('label', {}, unfinishedOnly, '仅看未看完'),
-      h('label', {}, grouped, '按 UP 主分组')));
+      h('label', {}, grouped, '按 UP 主分组'),
+      h('label', {}, unfinishedOnly, '仅看未看完'), sort));
   let searchQuery = '';
   let visibleItems: LaterItem[] = [];
   let lastRandomBvid = '';
@@ -187,14 +191,16 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
     creator.value = groups.has(selected) ? selected : '';
     const byCreator = groups.get(creator.value)?.items ?? shown;
     const byStatus = unfinishedOnly.checked ? byCreator.filter(it => !isLaterDone(it)) : byCreator;
-    const visible = searchQuery
+    let visible = searchQuery
       ? byStatus.filter(it => it.title.toLowerCase().includes(searchQuery) || it.author.toLowerCase().includes(searchQuery) || it.bvid.toLowerCase().includes(searchQuery))
       : byStatus;
+    if (sort.value) visible = [...visible].sort((a,b) => (remaining(a) - remaining(b)) * (sort.value === 'asc' ? 1 : -1));
     visibleItems = visible;
     tools.hidden = !shown.length;
     randomBtn.hidden = !visible.length;
     count.textContent = String(visible.length);
-    sub.textContent = shown.length ? '右键视频卡片也能加进来' : '右键视频卡片 →「稍后再看」';
+    const total = (items: LaterItem[]) => fmtDuration(items.reduce((sum, item) => sum + remaining(item), 0));
+    sub.textContent = '全部剩余 ' + total(list) + (visible.length === list.length ? '' : ' · 筛选后 ' + total(visible));
     if (!shown.length) { body.replaceChildren(h('div', { class: 'dw-empty' }, icon(ICONS.later), h('p', {}, list.length ? '都被屏蔽词藏起来了' : '列表是空的'))); return; }
     if (!visible.length) {
       const msg = searchQuery ? `没有匹配「${searchInput.value.trim()}」的视频` : '当前筛选下没有未看完的视频';

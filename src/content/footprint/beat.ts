@@ -4,25 +4,63 @@
  * 活跃 = 正在播放视频（标签页在后台也算，比如只听声音），或页面可见且 90 秒内有操作。
  * 后台标签页的计时器会被浏览器节流到约 1 分钟一次，所以每次报的是「上次心跳 → 现在」整段（最长 70 秒）。
  */
-import type { FpMessage } from '../../shared/activity';
+import { dayKey, type FpMessage } from '../../shared/activity';
+import { loadSettings, onSettingsChange } from '../../shared/settings';
 import { every } from '../sched';
 
 const BEAT = 15_000;
 
-const send = (m: FpMessage) => {
-  try { chrome.runtime.sendMessage(m).catch(() => {}); } catch { /* 扩展更新后旧页面的 chrome.* 会失效，忽略 */ }
-};
+function watchTopics(): string[] {
+  if (typeof location === 'undefined' || typeof document === 'undefined') return [];
+  if (location.hostname !== 'www.bilibili.com' || !/^\/(?:video|bangumi\/play)\//.test(location.pathname)) return [];
+  const text = (selectors: string) => {
+    for (const selector of selectors.split(',')) {
+      const node = document.querySelector<HTMLElement>(selector);
+      const value = node?.textContent?.trim().replace(/\s+/g, ' ').slice(0, 80);
+      if (value) return value;
+    }
+    return '';
+  };
+  const author = text('.up-name, .up-detail .up-name, .up-info .up-name, .author-name, [class*="up-name"]');
+  const category = text('.video-info-detail .category, .video-breadcrumb .item.current, .breadcrumb-item.current, .bpx-player-breadcrumb .current');
+  return [...(author ? [`UP:${author}`] : []), ...(category ? [`分区:${category}`] : [])];
+}
+
+function timeNotice(seconds: number, limit: number): void {
+  const key = `${dayKey(new Date())}:${limit}`;
+  try { if (localStorage.getItem('margin:time-notice') === key) return; localStorage.setItem('margin:time-notice', key); } catch { /* 当前标签仍可提示 */ }
+  const note = document.createElement('div');
+  note.dataset.marginExt = ''; note.setAttribute('role', 'status');
+  note.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;padding:12px 16px;border-radius:14px;background:#17181a;color:#fff;font:13px/1.5 system-ui,"PingFang SC",sans-serif;box-shadow:0 8px 30px rgb(0 0 0/.25)';
+  note.textContent = `今日 B 站停留已达 ${limit} 分钟。休息一下，或稍后再继续。`;
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = '知道了';
+  close.style.cssText = 'margin-left:12px;border:0;border-radius:99em;padding:5px 10px;cursor:pointer';
+  close.onclick = () => note.remove();
+  note.append(close); document.body.append(note);
+  setTimeout(() => note.remove(), 12_000);
+}
 
 export function startTracking(): void {
-  let lastInput = Date.now();
-  for (const t of ['pointermove', 'keydown', 'wheel', 'pointerdown', 'scroll'])
-    addEventListener(t, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+  let lastInput = Date.now(), dailyLimit = 0;
+  void loadSettings().then(settings => { dailyLimit = settings.enabled ? settings.dailyLimitMinutes : 0; }).catch(() => {});
+  if (chrome.storage?.onChanged) onSettingsChange(settings => { dailyLimit = settings.enabled ? settings.dailyLimitMinutes : 0; });
+  const send = (m: FpMessage) => {
+    try {
+      chrome.runtime.sendMessage(m).then(reply => {
+        if (!reply?.ok || m.op !== 'beat' || !dailyLimit || reply.today < dailyLimit * 60) return;
+        timeNotice(reply.today, dailyLimit);
+      }).catch(() => {});
+    } catch { /* 扩展更新后旧页面的 chrome.* 会失效，忽略 */ }
+  };
+
   // B 站播放器在部分浏览器上用 <bwp-video>（自定义元素，接口和 HTMLMediaElement 一致）
   const playing = (audible: boolean) => [...document.querySelectorAll<HTMLMediaElement>('video, bwp-video')]
     .some((v) => !v.paused && !v.ended && v.readyState > 2 && (!audible || (!v.muted && v.volume > 0)));
   const active = () => document.visibilityState === 'visible'
     ? Date.now() - lastInput < 90_000 || playing(false)
-    : playing(true); // 后台：有声音地在播才算（静音的预览不算）
+    : playing(true);
+  for (const t of ['pointermove', 'keydown', 'wheel', 'pointerdown', 'scroll'])
+    addEventListener(t, () => { lastInput = Date.now(); }, { passive: true, capture: true });
 
   let last = active() ? Date.now() : 0;
   const beat = () => {
@@ -30,14 +68,13 @@ export function startTracking(): void {
     if (!active()) { last = 0; return; }
     const from = last && now - last <= 70_000 ? last : now - BEAT;
     last = now;
-    send({ margin: 'fp', op: 'beat', from, to: now });
+    send({ margin: 'fp', op: 'beat', from, to: now, ...(watchTopics().length ? { topics: watchTopics() } : {}) });
   };
   const open = () => { if (document.visibilityState === 'visible') send({ margin: 'fp', op: 'open', at: Date.now() }); };
-  // 页面离开前补上不足 15 秒的尾段；继续使用后台时间片去重，多个事件或标签页不会重复累计。
   const flush = () => {
     const now = Date.now();
     if (last && now > last && now - last <= 70_000 && (now - lastInput < 90_000 || playing(false)))
-      send({ margin: 'fp', op: 'beat', from: last, to: now });
+      send({ margin: 'fp', op: 'beat', from: last, to: now, ...(watchTopics().length ? { topics: watchTopics() } : {}) });
     last = 0;
   };
   open();
@@ -49,5 +86,5 @@ export function startTracking(): void {
   addEventListener('pageshow', (event: PageTransitionEvent) => {
     if (event.persisted) { last = active() ? Date.now() : 0; open(); }
   });
-  every(BEAT, beat, { hidden: true }); // 后台播放也要计时，所以隐藏时不暂停
+  every(BEAT, beat, { hidden: true });
 }

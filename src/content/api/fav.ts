@@ -113,12 +113,12 @@ export async function seasonVideos(id: BiliId): Promise<Video[]> {
   return (data.medias ?? []).filter((m) => m.bvid && (m.attr == null || m.attr === 0)).map((m) => mediaVideo(m, m.upper ?? data.info?.upper));
 }
 
-export async function folderVideos(
+export async function folderEntries(
   id: BiliId,
   page: number,
   keyword?: string,
   scope: 'folder' | 'all' = 'folder',
-): Promise<{ list: Video[]; more: boolean }> {
+): Promise<{ list: Video[]; invalid: { aid: BiliId; title: string }[]; more: boolean }> {
   if (!positiveId(id)) throw new Error('收藏夹标识无效');
   const q = keyword?.trim();
   const data = await getJSON<{ medias: any[] | null; has_more: boolean }>(
@@ -129,7 +129,17 @@ export async function folderVideos(
   const list = (data.medias ?? [])
     .filter((m) => m.type === 2 && m.bvid && m.attr === 0)
     .map((m) => mediaVideo(m));
-  return { list, more: !!data.has_more };
+  const invalid = (data.medias ?? []).flatMap(m => {
+    const aid = positiveId(m.id);
+    return aid && m.type === 2 && (m.attr === 9 || m.attr === 1 && m.title === '已失效视频')
+      ? [{ aid, title: String(m.title || '已失效视频') }] : [];
+  });
+  return { list, invalid, more: !!data.has_more };
+}
+
+export async function folderVideos(...args: Parameters<typeof folderEntries>): Promise<{ list: Video[]; more: boolean }> {
+  const { list, more } = await folderEntries(...args);
+  return { list, more };
 }
 
 /** 新建收藏夹（B 站限制标题 20 字、简介 200 字） */

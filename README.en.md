@@ -86,17 +86,19 @@ Include the build link when reporting a preview issue so maintainers can identif
 | Listening mode | Open the headphones shortcut on video pages to switch between video/danmaku and cover/lyrics views, display a live spectrum or waveform, use captions or local lyrics, and share the home background settings. |
 | Danmaku airborne | Optional, off by default: danmaku that mention a time (such as "03:20" or "jump to 2:15") get an underline. Click to seek, with undo available. Parsed entirely on your device, with no network requests. |
 | Favorites and watch later | Glass folder cards, watch-later lists, viewing progress and video context menus. |
-| Activity | Year and month heatmaps, first opening time and daily usage, viewing-history backfill and data-source labels. |
+| Activity | Year and month heatmaps, weekly/monthly comparisons, hourly and uploader/category statistics, viewing-history backfill, and optional daily time reminders. |
 | Reading and account pages | Reading layouts for posts, opus articles and columns, plus matching interfaces for spaces, history, feeds and messages; private chats support image preview/sending and native Bilibili emoji selection. |
-| Appearance | Light, dark and system themes; 13 animated backgrounds, custom images and intensity controls, including Gateway flow and click shockwaves. |
-| Shortcuts | Search suggestions, command palette, hover previews, a flippable profile card and an editable-city weather widget. |
-| Local data | Settings and activity records stored locally, with JSON import and export. |
+| Appearance | Light, dark and system themes; 13 animated backgrounds and custom images. Basic Mode temporarily disables complex visuals and HD split view without overwriting saved preferences. |
+| Shortcuts | Search suggestions, command palette, hover previews and a flippable profile card. Common shortcuts are editable, with duplicate and reserved-key detection. |
+| Local data | Settings and activity records stored locally. The Backup Center supports JSON, ZIP archives with wallpaper media, restore previews and rollback. |
 
 Some account features require a Bilibili login. Availability also depends on Bilibili's APIs, permissions and regional restrictions.
 
 Right-click a conversation in Messages to remove it after confirmation. In the HD video sidebar, Reply opens the native editor for that comment.
 
 On a video page, use the queue button or press Alt+Q. Up to 200 videos can be added across tabs, with one entry per BV ID. Open the list inside listening mode to play or remove a track and select list repeat, shuffle, or repeat one. Shuffle plays each track once per round. A one-item list stops unless repeat one is selected. Track changes keep the page URL and use the native player for video and danmaku. Exiting restores the original video.
+
+Save the current queue as a named playlist, reload playlists, browse recent tracks, resume per video and part, or export the listening library. Playlists, history and resume positions stay on the device and can be migrated through the Backup Center.
 
 Listening mode loads on first use and starts audio analysis during playback. Lyrics can come from loaded player captions, imported LRC/text files, or the original video image. Select the return-to-playback control or press Esc to exit.
 

@@ -4,6 +4,7 @@
  */
 import { loadSettings, onSettingsChange, saveSettings } from '../../shared/settings';
 import { openBili } from '../navigation';
+import { matchesShortcut } from '../shortcuts';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import { forgetSearch, hotSearch, peekHotSearch, rememberSearch, searchHistory, searchUrl, suggest } from '../api/search';
 import { isSearchHistoryEnabled } from '../api/search-history';
@@ -38,8 +39,8 @@ export function createCommandPalette(commands: Command[], available = () => true
   const list = h('div', { class: 'cp-list', id: 'cp-list', role: 'listbox', 'aria-label': '搜索' });
   const side = h('div', { class: 'cp-side', role: 'listbox', 'aria-label': '命令' });
   const keyHint = h('span', { class: 'cp-hint' });
-  const syncKeyHint = (enabled: boolean) => {
-    keyHint.replaceChildren(...commandKeys(enabled).flatMap((key, i) => i ? [h('i', {}, '+'), h('kbd', {}, key)] : [h('kbd', {}, key)]), h('span', {}, '随时唤出'));
+  const syncKeyHint = (enabled: boolean, binding?: string, secondary?: string) => {
+    keyHint.replaceChildren(...commandKeys(enabled, navigator.platform, binding, secondary).flatMap((key, i) => i ? [h('i', {}, '+'), h('kbd', {}, key)] : [h('kbd', {}, key)]), h('span', {}, '随时唤出'));
   };
   syncKeyHint(true);
   const panel = h('div', { class: 'cp-panel', id: 'margin-command-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': '搜索与命令' },
@@ -256,7 +257,7 @@ export function createCommandPalette(commands: Command[], available = () => true
     ctrl?.abort();
     ctrl = null;
   }
-  const isCommandShortcut = (e: KeyboardEvent) => cmdK && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
+  const isCommandShortcut = (e: KeyboardEvent) => cmdK && matchesShortcut(e, 'command');
   const handleInputKey = (e: KeyboardEvent) => {
     if (e.isComposing) return;
     if (isCommandShortcut(e)) { e.preventDefault(); close(); return; }
@@ -562,7 +563,8 @@ export function createCommandPalette(commands: Command[], available = () => true
   addEventListener('pageshow', (e) => { if (e.persisted) close(true); }, { signal });
   document.addEventListener('visibilitychange', () => { if (document.hidden) close(true); }, { signal });
 
-  let cmdK = true;
+  let cmdK = true, commandBinding = 'Ctrl+K', secondaryBinding = '/';
+  const paintShortcut = () => syncKeyHint(cmdK);
   searchHistory();
   const applyHideHot = (hide: boolean) => {
     hotPrefsReady = true;
@@ -575,7 +577,8 @@ export function createCommandPalette(commands: Command[], available = () => true
     } else if (el.dataset.open === 'true') fetchHot();
   };
   loadSettings().then((st) => {
-    cmdK = st.cmdK; syncKeyHint(cmdK); animK = 100 / st.paletteSpeed; applyHideHot(st.hideHotSearch);
+    cmdK = st.cmdK; commandBinding = st.shortcuts.command; secondaryBinding = st.shortcuts.commandSecondary;
+    paintShortcut(); animK = 100 / st.paletteSpeed; applyHideHot(st.hideHotSearch);
     // 空闲期预构建隐藏态命令 DOM（零布局零网络），缩短首次点击的建节点开销
     const warm = () => { if (!signal.aborted && el.hidden && !side.childElementCount) { seedCachedHot(); render(); } };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 1500 });
@@ -583,8 +586,9 @@ export function createCommandPalette(commands: Command[], available = () => true
   }).catch(() => {});
   const unsubscribe = onSettingsChange((n, p) => {
     if (n.searchStyle !== p.searchStyle) close();
-    if (n.cmdK !== p.cmdK) syncKeyHint(n.cmdK);
-    cmdK = n.cmdK; animK = 100 / n.paletteSpeed;
+    cmdK = n.cmdK; commandBinding = n.shortcuts.command; secondaryBinding = n.shortcuts.commandSecondary;
+    if (n.cmdK !== p.cmdK || n.shortcuts !== p.shortcuts) paintShortcut();
+    animK = 100 / n.paletteSpeed;
     if (!hotPrefsReady || n.hideHotSearch !== p.hideHotSearch) applyHideHot(n.hideHotSearch);
   });
   addEventListener('keydown', (e) => {
@@ -592,9 +596,9 @@ export function createCommandPalette(commands: Command[], available = () => true
     if (e.key === 'Escape' && el.dataset.open === 'true') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (isCommandShortcut(e)) { e.preventDefault(); el.dataset.open === 'true' ? close() : open(); return; }
   }, { capture: true, signal });
-  // 单键 `/` 放冒泡阶段并尊重 defaultPrevented，避免抢在 Vimium 等键盘扩展的捕获监听前劫持查找键。
+  // 备用键放冒泡阶段并尊重 defaultPrevented，避免抢在 Vimium 等键盘扩展的捕获监听前劫持按键。
   addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || !available() || e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || el.dataset.open === 'true') return;
+    if (e.defaultPrevented || !available() || !matchesShortcut(e, 'commandSecondary') || el.dataset.open === 'true') return;
     const typing = e.composedPath().some((n) => n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement || (n instanceof HTMLElement && n.isContentEditable));
     if (typing) return;
     e.preventDefault(); open();
