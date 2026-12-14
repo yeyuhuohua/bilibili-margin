@@ -1,3 +1,7 @@
+/**
+ * Command palette (Ctrl/⌘+K): Raycast-style two-column overlay — the left column handles search only
+ * (suggestions / recent / trending), the right column holds MARGIN commands; springs open from the trigger element, command history sorted by usage count.
+ */
 import { loadSettings, onSettingsChange, saveSettings } from '../../shared/settings';
 import { openBili } from '../navigation';
 import { uiReducedMotion as reducedMotion } from '../motion';
@@ -25,7 +29,6 @@ interface Row { id: string; title: string; titleHtml?: string; desc?: string; ca
 const USE_KEY = 'margin:cmd-usage';
 const usage = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(USE_KEY) || '{}'); } catch { return {}; } };
 const bump = (id: string) => { const u = usage(); u[id] = (u[id] ?? 0) + 1; localStorage.setItem(USE_KEY, JSON.stringify(u)); };
-const strip = (s: string) => s.replace(/<[^>]+>/g, '');
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 export interface Palette { el: HTMLElement; open: (q?: string, origin?: HTMLElement) => void; close: () => void; isOpen: () => boolean }
@@ -236,18 +239,23 @@ export function createCommandPalette(commands: Command[], available = () => true
 
   input.addEventListener('input', () => {
     sel = 0; csel = 0; pane = 'l'; sugg = []; render();
-    clearTimeout(timer); ctrl?.abort();
+    cancelSuggestions();
     const q = input.value.trim();
     if (!q) return;
     timer = window.setTimeout(async () => {
-      ctrl = new AbortController();
+      const request = ctrl = new AbortController();
       try {
-        const s = await suggest(q, ctrl.signal);
-        if (input.value.trim() !== q) return;
+        const s = await suggest(q, request.signal);
+        if (ctrl !== request || el.dataset.open !== 'true' || input.value.trim() !== q) return;
         sugg = s.map((x) => searchRow(x.term, 'sugg', x.html)); render();
       } catch { /* 联想失败不影响搜索 */ }
     }, 120);
   });
+  function cancelSuggestions(): void {
+    clearTimeout(timer);
+    ctrl?.abort();
+    ctrl = null;
+  }
   const isCommandShortcut = (e: KeyboardEvent) => cmdK && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k';
   const handleInputKey = (e: KeyboardEvent) => {
     if (e.isComposing) return;
@@ -485,8 +493,7 @@ export function createCommandPalette(commands: Command[], available = () => true
     if (immediate) {
       el.dataset.open = 'false';
       el.hidden = true;
-      ctrl?.abort();
-      clearTimeout(timer);
+      cancelSuggestions();
       cleanupMorph();
       input.blur();
       return;
@@ -504,7 +511,7 @@ export function createCommandPalette(commands: Command[], available = () => true
     const to = morphOrigin?.isConnected ? rect(morphOrigin) : null;
     el.dataset.open = 'false';
     input.blur();
-    ctrl?.abort();
+    cancelSuggestions();
     clearMorphListener();
     window.clearTimeout(morphTimer);
     window.clearTimeout(hideTimer);
@@ -602,4 +609,3 @@ export function createCommandPalette(commands: Command[], available = () => true
 
   return { el, open, close, isOpen: () => el.dataset.open === 'true' };
 }
-void strip;

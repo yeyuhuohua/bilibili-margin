@@ -1,3 +1,7 @@
+/**
+ * Fetches and normalizes Bilibili web recommendations and popular videos into Video cards. Also
+ * submits recommendation exposure, click, and negative feedback through the web API.
+ */
 import { positiveId, type BiliId } from '../../shared/json';
 import { getJSON, getWbi, postForm, https } from './http';
 

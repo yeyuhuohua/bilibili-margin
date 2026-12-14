@@ -1,3 +1,7 @@
+/**
+ * Shared shell for takeover pages (PageShell): Shadow DOM, MARGIN top bar, background layer, theme switching, and common assembly for settings / favorites / Watch Later.
+ * Takeover pages such as the personal space and message center start here, ensuring the top bar, colors, and day-night animations match the home page exactly.
+ */
 import type { Settings } from '../../shared/settings';
 import { mountUpdateNotice } from './update-notice';
 import { mountUpdateReminder } from './update-reminder';
@@ -12,15 +16,16 @@ import { createLaterDrawer } from './drawer';
 import { createHistoryDrawer } from './history-drawer';
 import { createFavorites } from './favorites';
 import { attachPreview } from './preview';
-import type { SunMoon } from './sun-moon';
+import type { BinaryTheme, SunMoon } from './sun-moon';
 import { FilterRuntime } from '../filter-runtime';
-import { uiReducedMotion as reducedMotion } from '../motion';
+import { sessionEvents } from '../api/account';
 import { toast } from './controls';
 import { createFloatingMenu } from './floating-menu';
 import { createCommandPalette } from './command-palette';
 import { bindShortcutsHelpKey, createShortcutsHelp } from './shortcuts-help';
 import { openBili } from '../navigation';
-import { ThemeWriter } from './theme-writer';
+import { uiReducedMotion as reducedMotion } from '../motion';
+import { fadeTheme, ThemeWriter } from './theme-writer';
 import { createContextMenu } from './context-menu';
 import { bindCardMenu } from './card-menu';
 import { mountCardPlayback } from './card-play';
@@ -43,7 +48,6 @@ export class PageShell {
   private bg = new BackgroundLayer();
   private panel: SettingsPanel;
   private readonly panelMap: Record<'fav' | 'hist' | 'later', { open(): void }>;
-  private fadeTimer = 0;
   private media = matchMedia('(prefers-color-scheme: dark)');
   private themeWriter = new ThemeWriter();
 
@@ -64,7 +68,7 @@ export class PageShell {
     const palette = createCommandPalette([
       { id: 'shell-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: () => this.app.scrollTo({ top: 0, behavior: reducedMotion() ? 'instant' : 'smooth' }) },
       { id: 'shell-fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => fav.open() },
-      { id: 'shell-theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.toggleTheme() },
+      { id: 'shell-theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.sunMoon.toggle() },
       { id: 'wallpaper-studio', title: '打开动态壁纸库', desc: '管理本地视频与 Steam 431960 动态壁纸', cat: '操作', icon: ICONS.play, keys: ['壁纸', '动态壁纸', '背景', 'wallpaper', 'steam', '431960'], run: () => { void chrome.runtime.sendMessage({ margin: 'open-wallpaper-manager' }); } },
       { id: 'shell-settings', title: '打开设置', cat: '操作', icon: ICONS.gear, run: () => this.panel.sheet.open() },
       { id: 'shell-shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
@@ -78,7 +82,11 @@ export class PageShell {
     panels.hist = hist;
     this.panelMap = { fav, later, hist };
     this.head = createHeader({
-      onTheme: () => this.toggleTheme(),
+      onTheme: t => this.selectTheme(t),
+      onThemeReveal: fade => {
+        fadeTheme(this.app, fade);
+        this.applyTheme(fade);
+      },
       onSearch: (q, origin) => palette.open(q, origin),
       onSettings: () => this.panel.sheet.open(),
       msgRemind: () => this.settings.msgRemind,
@@ -122,6 +130,14 @@ export class PageShell {
         }, () => toast(this.app, '屏蔽失败，请重试'));
       },
     });
+    if (['msg', 'feed', 'hist'].includes(kind)) {
+      sessionEvents.addEventListener('end', () => {
+        cm.close();
+        this.main.replaceChildren(h('div', { class: 'empty', role: 'status' },
+          h('p', {}, '登录状态已变化，请刷新页面后继续。'),
+          h('button', { class: 'ghost', type: 'button', onclick: () => location.reload() }, '刷新页面')));
+      }, { once: true });
+    }
     this.root.append(this.app);
     attachTakeoverScrollBridge(this.app);
     mountUpdateNotice(this.app);
@@ -142,8 +158,8 @@ export class PageShell {
 
   update(s: Settings): void {
     s = this.themeWriter.sync(s);
-    this.app.dataset.glass = s.glass;
-    this.app.dataset.glassPreset = s.glassPreset;
+    if (this.app.dataset.glass !== s.glass) this.app.dataset.glass = s.glass;
+    if (this.app.dataset.glassPreset !== s.glassPreset) this.app.dataset.glassPreset = s.glassPreset;
     this.app.classList.toggle('margin-ui-still', !s.uiEffects);
     this.app.toggleAttribute('data-hide-comment-sailing', !s.commentSailing);
     document.documentElement.classList.toggle('margin-hide-comment-sailing', !s.commentSailing);
@@ -161,30 +177,23 @@ export class PageShell {
     return t === 'auto' ? (this.media.matches ? 'dark' : 'light') : t;
   }
 
-  private applyTheme(): void {
-    const t = this.resolved();
+  private applyTheme(fade?: number): void {
+    const t = this.sunMoon.set(this.resolved());
     this.app.dataset.theme = t;
     this.app.dataset.bg = this.settings.bg.mode;
     this.app.classList.toggle('margin-reduce', this.settings.reduceMotion);
     this.app.classList.toggle('margin-ui-still', !this.settings.uiEffects);
     this.app.classList.toggle('header-static', this.settings.headerStatic);
     document.documentElement.style.background = t === 'dark' ? '#111' : '#f5f4f1';
-    this.sunMoon.set(t, !reducedMotion());
-    this.bg.apply(this.settings.bg, t)
+    this.bg.apply(this.settings.bg, t, fade)
       .catch(() => console.warn('[MARGIN] 背景暂时不可用'))
       .then(() => this.panel.sync(this.settings));
   }
 
-  private async toggleTheme(): Promise<void> {
-    const next = this.resolved() === 'dark' ? 'light' : 'dark';
-    if (!reducedMotion()) {
-      this.app.classList.add('theme-fading');
-      this.app.style.setProperty('--fade', `${this.sunMoon.duration}ms`);
-      clearTimeout(this.fadeTimer);
-      this.fadeTimer = window.setTimeout(() => this.app.classList.remove('theme-fading'), this.sunMoon.duration + 100);
-    }
+  private async selectTheme(next: BinaryTheme): Promise<void> {
     this.settings = { ...this.settings, theme: next };
-    this.applyTheme();
+    // The eclipse reveals the new theme at totality. Avoid repainting the old theme at click time.
+    if (!this.sunMoon.el.classList.contains('moving')) this.applyTheme(0);
     try { await this.themeWriter.save(next); }
     catch {
       this.update(await loadSettings().catch(() => this.settings));

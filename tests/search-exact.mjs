@@ -112,6 +112,10 @@ try {
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': { enabled: true, watch: true } }));
   await page.locator('#margin-search-exact-results').waitFor();
   check('re-enabling redesign mounts one control and restores opt-in', await toggle.isChecked() && await page.locator('#margin-search-exact').count() === 1);
+  await page.evaluate(() => document.dispatchEvent(new Event('margin:page-dispose')));
+  check('permanent page disposal restores the original search and removes the projection',
+    await page.locator('.video-list').isVisible() && await page.locator('#margin-search-exact').count() === 0
+      && await page.locator('[data-margin-search-source], #margin-search-exact-style').count() === 0);
   check('no uncaught extension/page errors', errors.length === 0);
 } finally {
   writeFileSync(join(out, 'report.json'), JSON.stringify({ passed: results.length, results, errors, scope: 'Loaded full extension in isolated Chromium; native-shaped fixtures. Live native-page validation is recorded separately.' }, null, 2));

@@ -47,6 +47,7 @@ type Pages = {
   'danmaku-airborne': typeof import('./pages/danmaku-airborne');
   'channel-carousel': typeof import('./pages/channel-carousel');
   'search-exact': typeof import('./pages/search-exact');
+  'live-sc': typeof import('./pages/live-sc');
 };
 async function retryStartup<T>(
   run: (attempt: number) => Promise<T>,
@@ -241,17 +242,29 @@ async function startWatch(kind: SkinKind = 'watch'): Promise<void> {
   if (!on) { unskin(kind); return; }
   if (kind === 'search') {
     const controller = new AbortController();
-    const unsubscribe = onSettingsChange(next => {
-      if (!redesignOn(next)) { controller.abort(); unsubscribe(); }
-    });
+    const stop = () => controller.abort();
+    const unsubscribe = onSettingsChange(next => { if (!redesignOn(next)) stop(); });
+    controller.signal.addEventListener('abort', unsubscribe, { once: true });
+    document.addEventListener('margin:page-dispose', stop, { once: true, signal: controller.signal });
     load('search-exact').then(m => m.mountSearchExact(controller.signal)).catch(e => console.error('[MARGIN] 搜索试用加载失败', e));
   }
   skinStyle(kind, settings.theme);
+  if (kind === 'live') {
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    document.addEventListener('margin:page-dispose', () => lifetime.abort(), { once: true, signal });
+    load('live-sc').then(m => { if (!settingsReload && !signal.aborted) m.mountLiveSc(signal); })
+      .catch(error => console.error('[MARGIN] 本场 SC 回看加载失败', error));
+  }
   if (kind === 'watch') {
     rememberHd(settings);
     previewHd(settings.watchHdLayout ? settings.watchHdWidth : 0, settings.watchHdTab);
   }
-  const skin = await guarded('watch', () => load('watch').then((m) => settingsReload ? null : new m.WatchSkin(settings, kind)), () => unskin(kind));
+  const skin = await guarded('watch', async () => {
+    const m = await load('watch');
+    const current = await startupSettings();
+    return settingsReload || !redesignOn(current) ? null : new m.WatchSkin(current, kind);
+  }, () => unskin(kind));
   if (!skin) return;
   // 详情页：右侧作者栏 / 目录 / 操作区按需加载；出错只影响侧栏，换皮照常
   const dk = kind === 'page' ? detailKind() : null;
@@ -466,8 +479,6 @@ function applyFont(s: Settings): void {
   set('--margin-sans', custom ? sans : null);
   set('--margin-title', on && s.titleFont === 'sans' ? sans : null);
   set('--margin-mono', on && !s.monoNum ? sans : null);
-  // 视频 CDN 节点：页面主环境的 cdn.js 同步读 localStorage（v0.47.2）
-  try { if (s.enabled && s.cdn) localStorage.setItem('margin:cdn', s.cdn); else localStorage.removeItem('margin:cdn'); } catch { /* 隐私模式 */ }
   // 连播方式扩展：页面主环境的连播脚本只读这个开关，官方配置一次都不写（v0.61）
   try {
     const ext = s.enabled && s.autoplayExt === true ? '1' : '0';
@@ -489,10 +500,45 @@ function applyFont(s: Settings): void {
   de.classList.toggle('margin-player-square', on && !s.playerCorners);
   de.classList.toggle('margin-rtx-compat', on && s.rtxCompat);
 }
+// Hand off only a confirmed node. Either world may run first at document_start.
+function connectCdn(): (settings: Settings) => void {
+  if (location.hostname !== 'www.bilibili.com' || !/^\/(?:video|bangumi\/play|list|festival|cheese\/play)\//.test(location.pathname)) return () => {};
+  let channel: EventTarget | null = null;
+  let host = '', frozen = false, revision = 0;
+  const send = () => channel?.dispatchEvent(new CustomEvent('margin:cdn', { detail: host }));
+  document.addEventListener('margin:cdn-connect', event => {
+    channel = (event as MouseEvent).relatedTarget;
+    event.preventDefault();
+    send();
+  }, { once: true });
+  document.dispatchEvent(new Event('margin:cdn-ready'));
+  const update = (s: Settings) => {
+    if (frozen) return;
+    revision++;
+    host = redesignOn(s) ? s.cdn : '';
+    send();
+  };
+  const suspend = () => { frozen = true; revision++; host = ''; send(); };
+  addEventListener('pagehide', suspend);
+  document.addEventListener('margin:page-dispose', suspend, { once: true });
+  addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    frozen = false;
+    const current = ++revision;
+    loadSettings().then(s => { if (revision === current) update(s); }).catch(() => {});
+  });
+  return update;
+}
 if (!offByUrl() && !sessionStorage.getItem('margin:off')) {
-  startupSettings().then((s) => { applyFont(s); applyGlobalUi(s); }).catch(() => {});
+  const mirrorCdn = connectCdn();
+  const initial = startupSettings();
+  initial.then((s) => {
+    if (bootSettings !== initial) return;
+    mirrorCdn(s); applyFont(s); applyGlobalUi(s);
+  }).catch(() => {});
   onSettingsChange((n, p) => {
     bootSettings = Promise.resolve(n);
+    mirrorCdn(n);
     if (redesignOn(n) !== redesignOn(p)) {
       setSkinMirror(redesignOn(n) ? n.theme : '0'); setGuard(redesignOn(n));
       if (!settingsReload) {

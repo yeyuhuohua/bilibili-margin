@@ -117,6 +117,22 @@ describe('消息未读处理',() => {
     await api.systemRead(page.top!,'csrf');
     expect(new URL(calls.at(-1)!.url).searchParams.get('cursor')).toBe('9007199254740995');
   });
+  it('保留第一页时间范围之前的公告，直到翻到对应位置', async () => {
+    const early = { id: '9007199254740993', cursor: '9007199254740994', time_at: '2026-11-01 10:00:00', title: '较早公告' };
+    route = url => ({
+      code: 0,
+      data: { system_notify_list: url.pathname.includes('query_unified') ? [early]
+        : url.searchParams.has('cursor') ? [{ id: 1, time_at: '2026-10-30 10:00:00' }]
+        : Array.from({ length: 20 }, (_, index) => ({ id: 21 - index, time_at: '2026-11-02 10:00:00' })) },
+    });
+    const first = await api.system('csrf', null);
+    expect(first.list).toHaveLength(20);
+    expect(first.top).toBe(early.cursor);
+    const second = await api.system('csrf', first.cursor);
+    expect(second.list.map(item => item.id)).toEqual([early.id, 1]);
+    expect(second.cursor).toBeNull();
+    expect(calls.filter(call => call.url.includes('query_unified'))).toHaveLength(1);
+  });
   it('不拿系统通知ID充当已读游标',async () => {
     route = () => ({code:0,data:{system_notify_list:[{id:999,time_at:'2026-11-01 10:00:00'}]}});
     const page = await api.system('csrf',null);

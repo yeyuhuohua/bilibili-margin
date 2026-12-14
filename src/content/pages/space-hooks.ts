@@ -1,3 +1,9 @@
+/**
+ * Space-page "native mode" interception hooks: event delegation intercepts the native
+ * favorites/history/Watch Later entry <a> elements and opens MARGIN's own drawers in a separate
+ * shadow root instead (drawers inject the full app CSS to get theme variables); installed by the
+ * spaceNative path in content/main.ts, and also re-exported by tests/drawers-entry.ts.
+ */
 import css from '../styles/index';
 import { createFavorites } from '../ui/favorites';
 import { createLaterDrawer } from '../ui/drawer';
@@ -42,8 +48,10 @@ function ensure() {
 export function installSpaceHooks(): void {
   if (installed) return;
   installed = true;
-  loadSettings().then((s) => { favDirect = s.favDirect; }).catch(() => {});
-  onSettingsChange((s) => { favDirect = s.favDirect; });
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  loadSettings().then((s) => { if (!signal.aborted) favDirect = s.favDirect; }).catch(() => {});
+  const stopSettings = onSettingsChange((s) => { favDirect = s.favDirect; });
   document.addEventListener('click', (ev) => {
     const t = ev.target as HTMLElement | null;
     const a = t?.closest?.('a[href]') as HTMLAnchorElement | null;
@@ -63,5 +71,12 @@ export function installSpaceHooks(): void {
       console.warn('[映间] 原生空间入口打开抽屉失败，放行原链接', e);
       location.href = href;
     }
-  }, true);
+  }, { capture: true, signal });
+  document.addEventListener('margin:page-dispose', () => {
+    lifetime.abort();
+    stopSettings();
+    document.getElementById('margin-space-hooks')?.remove();
+    built = null;
+    installed = false;
+  }, { once: true, signal });
 }

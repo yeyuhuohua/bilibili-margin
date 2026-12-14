@@ -1,3 +1,8 @@
+/**
+ * Owns App login credentials in the service worker. Remembered credentials live in extension-origin
+ * IndexedDB and are capped at 30 days. Session-only credentials live in chrome.storage.session.
+ * Operations are serialized, and revocation checks the credential key before clearing it.
+ */
 import { APP_AUTH_KEY, type AppAuth } from '../shared/app-feed';
 
 const MAX_AGE = 30 * 86400;

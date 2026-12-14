@@ -1,3 +1,8 @@
+/**
+ * Local wallpaper scanning engine: walks a FileSystemDirectoryHandle or FileList, recognizes Wallpaper Engine project.json
+ * and classifies projects as video / scene / web / image, parses official presets and project dependencies, and skips Steam-client noise directories;
+ * preview images and primary files are always read lazily (loadPreview / loadPrimary) to avoid loading large files all at once, for the manager page's scan/import flows.
+ */
 import type { WallpaperAccent, WallpaperSource, WallpaperWebPackage } from '../shared/wallpaper';
 import { AUDIO_VISUALIZER_ID, inspectVisualizer, visualizerPackage, visualizerPresetAssets, type ReadProjectFile } from './we-audio-visualizer';
 import { accentFromWeSchemeColor } from './accent';
@@ -436,7 +441,9 @@ export async function scanDirectoryHandle(
 
     // 1. 优先判定当前目录是否为 Wallpaper Engine 项目（含 project.json 则不再向下钻取内部贴图/脚本）
     const projRes = await inspectProjectHandle(dir, dirName, relDir, inSteamTree, skipped);
+    if (signal?.aborted) { stats.aborted = true; return; }
     if (projRes.status === 'item') {
+      if (items.length >= maxItems) { stats.hitLimit = true; return; }
       items.push(projRes.item);
       stats.found = items.length;
       emitProgress();
@@ -478,7 +485,9 @@ export async function scanDirectoryHandle(
       const ext = extOf(name);
       const kind: ScannedKind = VIDEO_EXTS.has(ext) ? 'video' : 'image';
       const file = await handle.getFile().catch(() => null);
+      if (signal?.aborted) { stats.aborted = true; return; }
       if (!file) continue;
+      if (items.length >= maxItems) { stats.hitLimit = true; return; }
       const itemRel = relDir ? `${relDir}/${name}` : name;
       items.push({
         key: `file-${itemRel}-${file.size}`,

@@ -1,47 +1,55 @@
-import { optionalFetch } from './privacy';
-
+/**
+ * Shares the release-check result types, permission scope, release URLs, and version comparison.
+ * The background release checker owns requests, cache, and rate-limit handling for its callers.
+ */
 export interface ReleaseInfo { at: number; tag: string; name?: string; url: string }
-export class ReleaseRateLimited extends Error {}
+export type ReleaseCheckMode = 'popup' | 'manual' | 'page';
+export type ReleaseCheckResult =
+  | { status: 'current' | 'cached'; info: ReleaseInfo }
+  | { status: 'limited' | 'unavailable'; info?: ReleaseInfo; retryAt?: number }
+  | { status: 'disabled' | 'permission' };
+
 export const RELEASE_PERMISSION = { origins: ['https://github.com/*'] };
-const KEY = 'margin:update-check';
-function valid(value: unknown): value is ReleaseInfo {
-  if (!value || typeof value !== 'object') return false;
-  const r = value as ReleaseInfo;
-  return Number.isFinite(r.at) && typeof r.tag === 'string' && typeof r.url === 'string' && /^\d+(?:\.\d+){1,3}$/.test(r.tag) &&
-    /^https:\/\/github\.com\/jiuyang5354\/bilibili-margin\/releases\/tag\/v?\d+(?:\.\d+){1,3}$/.test(r.url);
+export const RELEASE_LATEST = 'https://github.com/jiuyang5354/bilibili-margin/releases/latest';
+export const RELEASE_MIRROR = 'https://gitee.com/jiuyang5354/bilibili-margin/releases';
+const RELEASE_TAG = /^https:\/\/github\.com\/jiuyang5354\/bilibili-margin\/releases\/tag\/v?(\d+(?:\.\d+){1,3})$/;
+
+export function releaseTag(url: unknown): string | undefined {
+  return typeof url === 'string' ? RELEASE_TAG.exec(url)?.[1] : undefined;
 }
+
 export function newerRelease(tag: string, current: string): boolean {
   const a = tag.split('.').map(Number), b = current.split('.').map(Number);
   for (let i = 0; i < 4; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
   return false;
 }
-/** 弹窗自动检查复用六小时缓存；设置中的明确检查绕过缓存，仍遵守外部服务选择。 */
-export async function checkRelease(force = false): Promise<ReleaseInfo> {
-  const cached: unknown = (await chrome.storage.local.get(KEY))[KEY];
-  if (!force && valid(cached) && Date.now() >= cached.at && Date.now() - cached.at < 6 * 3600e3) return cached;
-  const response = await optionalFetch('update', 'https://api.github.com/repos/jiuyang5354/bilibili-margin/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
-  if (force && (response.status === 403 || response.status === 429)) {
-    const limited = response.status === 429 || response.headers.get('x-ratelimit-remaining') === '0'
-      || response.headers.has('retry-after') || /rate limit/i.test(await response.text());
-    if (limited) throw new ReleaseRateLimited('GitHub 更新接口已限流');
-  }
-  if (!response.ok) throw new Error(`更新查询失败（HTTP ${response.status}）`);
-  const data = await response.json();
-  const info: ReleaseInfo = { at: Date.now(), tag: String(data.tag_name || '').replace(/^v/, ''), name: typeof data.name === 'string' ? data.name : undefined, url: data.html_url };
-  if (!valid(info) || data.draft || data.prerelease) throw new Error('正式版信息暂不可用');
-  await chrome.storage.local.set({ [KEY]: info });
-  return info;
+
+export async function requestReleaseCheck(mode: ReleaseCheckMode): Promise<ReleaseCheckResult> {
+  return await chrome.runtime.sendMessage({ margin: 'check-release', mode }).catch(() => undefined)
+    ?? { status: 'unavailable' };
 }
 
-/** 走发布页跳转：不需要 API，版本号从最终地址里取 */
-export async function checkViaReleasePage(): Promise<ReleaseInfo> {
-  if (!await chrome.permissions.contains(RELEASE_PERMISSION)) throw new Error('未授权读取发布页');
-  const response = await optionalFetch('release-page', 'https://github.com/jiuyang5354/bilibili-margin/releases/latest', { method: 'HEAD' });
-  if (!response.ok) throw new Error('发布页暂时无法访问');
-  const match = /^https:\/\/github\.com\/jiuyang5354\/bilibili-margin\/releases\/tag\/v(\d+(?:\.\d+){1,3})$/.exec(response.url);
-  if (!match) throw new Error('正式版信息暂不可用');
-  const tag = match[1];
-  const info: ReleaseInfo = { at: Date.now(), tag, url: response.url };
-  await chrome.storage.local.set({ [KEY]: info });
-  return info;
+export function releaseCheckMessage(result: ReleaseCheckResult, installed: string): string {
+  if (result.status === 'disabled') return '外部服务已关闭，可在隐私分类开启。';
+  if (result.status === 'permission') return '未授权，可直接查看官方发布页。';
+  if (!('info' in result) || !result.info) {
+    return releaseCheckProblem(result) + '没有缓存的正式版信息。';
+  }
+  const { info } = result;
+  const label = info.name || `v${info.tag}`;
+  if (result.status === 'limited' || result.status === 'unavailable') {
+    return `${releaseCheckProblem(result)}上次确认的正式版为 ${label}（${new Date(info.at).toLocaleString()}）。`;
+  }
+  // An unpacked local build can append a fourth segment to the installed manifest.
+  // Three-part stable tags describe the same release regardless of that build revision.
+  const stableInstalled = info.tag.split('.').length === 3 ? installed.split('.').slice(0, 3).join('.') : installed;
+  const version = newerRelease(info.tag, stableInstalled) ? `有新版本 ${label}`
+    : newerRelease(stableInstalled, info.tag) ? '当前版本高于最新正式版' : '当前已是最新正式版';
+  return result.status === 'cached' ? `最近一次检查：${version}。` : `${version}。`;
+}
+
+function releaseCheckProblem(result: ReleaseCheckResult): string {
+  if (!('retryAt' in result) || !result.retryAt) return '暂时无法检查更新。';
+  const reason = result.status === 'limited' ? 'GitHub 更新查询已限流' : '暂时无法检查更新';
+  return `${reason}，可在 ${new Date(result.retryAt).toLocaleString()} 后重试。`;
 }

@@ -22,8 +22,9 @@ export async function appQr(): Promise<{ ok: boolean; url?: string; code?: strin
   const d = await passport(APP.qr, {});
   return d.code === 0 ? { ok: true, url: String(d.data.url), code: String(d.data.auth_code) } : { ok: false, error: d.message || `code ${d.code}` };
 }
-export async function appPoll(code: string): Promise<{ ok: boolean; state?: 'wait' | 'scanned' | 'expired' | 'done' | 'error'; error?: string; mid?: BiliId }> {
+export async function appPoll(code: string, isCurrent = () => true): Promise<{ ok: boolean; state?: 'wait' | 'scanned' | 'expired' | 'done' | 'error' | 'cancelled'; error?: string; mid?: BiliId }> {
   const d = await passport(APP.poll, { auth_code: code.replace(/[^0-9a-f]/gi, '') });
+  if (!isCurrent()) return { ok: false, state: 'cancelled' };
   // 86039 还没扫，86090 已扫码等确认，86038 二维码过期
   if (d.code !== 0) return { ok: true, state: d.code === 86038 ? 'expired' : d.code === 86090 ? 'scanned' : d.code === 86039 ? 'wait' : 'error', error: d.message };
   const mid = positiveId(d.data?.mid);

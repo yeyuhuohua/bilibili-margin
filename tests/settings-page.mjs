@@ -53,7 +53,18 @@ try {
     const button = document.querySelector('#margin-root')?.shadowRoot?.querySelector('[aria-label="播放器圆角"]');
     return button?.getAttribute('aria-checked') === 'false';
   });
-  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get('margin:settings'))['margin:settings'].playerCorners), false);
+  // The switch updates optimistically. Keep the storage assertion and wait for
+  // the worker's actual write before seeding other settings from this fixture.
+  assert.equal(await worker.evaluate(async () => {
+    const deadline = Date.now() + 4000;
+    let saved;
+    do {
+      saved = (await chrome.storage.local.get('margin:settings'))['margin:settings'].playerCorners;
+      if (saved === false) return saved;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    } while (Date.now() < deadline);
+    return saved;
+  }), false);
   await search.focus(); await page.keyboard.press('Escape');
   assert.equal(await search.inputValue(), ''); assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
   results.push('cross-category search retains player-corner setting and restores original category');
@@ -172,6 +183,25 @@ try {
   assert.equal(await search.inputValue(), '');
   assert.equal(await imageDrawer.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(errors, []); results.push('saved preference survives close and reopen');
+
+  await dialog.getByRole('tab', { name: '隐私与数据', exact: true }).click();
+  await dialog.getByRole('switch', { name: '保存最近搜索', exact: true }).click();
+  await pref('searchHistory').locator('.stg-mod-label').waitFor();
+  assert.equal(await pref('searchHistory').locator('.stg-row-reset').count(), 0);
+  assert.equal(await dialog.getByRole('button', { name: '重置本页', exact: true }).count(), 0);
+  const entry = { text: 'private fixture', at: Date.now() };
+  await worker.evaluate(value => chrome.storage.local.set({ 'margin:private-search-history': [value] }), entry);
+  await dialog.getByRole('tab', { name: '总览', exact: true }).click();
+  const accept = page.waitForEvent('dialog').then(d => d.accept());
+  await dialog.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await accept;
+  await page.getByText('已恢复默认设置', { exact: true }).waitFor();
+  const resetState = await worker.evaluate(() => chrome.storage.local.get(['margin:settings', 'margin:private-search-history']));
+  assert.equal(resetState['margin:settings'].searchHistory, true);
+  assert.equal(resetState['margin:settings'].playerCorners, true);
+  assert.deepEqual(resetState['margin:private-search-history'], [entry]);
+  assert.deepEqual(errors, []);
+  results.push('reset preserves recording and existing private history');
   results.forEach(result => console.log('PASS ' + result));
 } finally {
   writeFileSync(join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2));

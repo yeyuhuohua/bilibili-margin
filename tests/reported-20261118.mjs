@@ -202,35 +202,62 @@ for (const app of [true, false]) {
     }
     if (!app && (!selected || selected === '204')) {
       const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
-      const parts = manifest.version.split('.').map(Number); parts[2]++;
+      const parts = manifest.version.split('.').slice(0, 3).map(Number); parts[2]++;
       const next = parts.join('.');
+      assert.match(next, /^\d+\.\d+\.\d+$/, '正式版标签不带本地修订号');
+      const releaseUrl = `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${next}`;
       await context.route('https://api.github.com/repos/jiuyang5354/bilibili-margin/releases/latest', async route => {
         releaseReads++;
         await new Promise(resolve => setTimeout(resolve, 150));
-        await route.fulfill({ status: releaseStatus, json: { tag_name: `v${next}`, name: '下一正式版', html_url: `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${next}` }, headers: { 'access-control-allow-origin': 'https://www.bilibili.com' } });
+        await route.fulfill({ status: releaseStatus, json: { tag_name: `v${next}`, name: '下一正式版', html_url: releaseUrl, draft: false, prerelease: false }, headers: {
+          'access-control-allow-origin': '*',
+          'access-control-expose-headers': 'Retry-After',
+          'retry-after': '120',
+        } });
       });
       await page.goto('https://www.bilibili.com/');
       await page.getByRole('button', { name: '设置', exact: true }).click();
       const settings = page.getByRole('dialog', { name: '设置', exact: true });
       const check = settings.getByRole('button', { name: '检查更新', exact: true });
       await check.click();
-      await settings.getByText('外部服务已关闭，可在隐私分类开启，或通过更新日志查看。', { exact: true }).waitFor();
+      await settings.getByText('外部服务已关闭，可在隐私分类开启。').waitFor();
       assert.equal(releaseReads, 0);
       await worker.evaluate(async () => {
         const key = 'margin:settings', current = (await chrome.storage.local.get(key))[key];
-        await chrome.storage.local.set({ [key]: { ...current, privacyExternal: true }, 'margin:update-check': { at: Date.now(), tag: '0.52.0', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.52.0' } });
+        await chrome.storage.local.set({ [key]: { ...current, privacyExternal: true }, 'margin:update-check': { at: Date.now() - 7 * 3600_000, tag: '0.52.0', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.52.0' } });
       });
-      await check.evaluate(button => { button.click(); button.click(); });
-      await settings.getByRole('link', { name: '下一正式版 · 查看新版', exact: true }).waitFor();
-      assert.equal(releaseReads, 1, 'manual check bypasses cached older result and blocks duplicate requests');
-      const saved = await worker.evaluate(async () => (await chrome.storage.local.get('margin:update-check'))['margin:update-check']);
+      const popup = await context.newPage();
+      const popupUrl = `chrome-extension://${new URL(worker.url()).hostname}/popup.html`;
+      await Promise.all([popup.goto(popupUrl), check.evaluate(button => { button.click(); button.click(); })]);
+      await popup.locator('#upd.on').waitFor();
+      const link = settings.getByRole('link', { name: '查看新版', exact: true });
+      await link.waitFor();
+      assert.equal(await link.getAttribute('href'), releaseUrl);
+      await check.click();
+      await settings.getByText('最近一次检查：有新版本').waitFor();
+      assert.equal(releaseReads, 1, 'popup, manual and repeated check share one network request');
+      const saved = await worker.evaluate(async () => {
+        const key = 'margin:update-check';
+        const data = (await chrome.storage.local.get(key))[key];
+        data.at -= 6 * 60_000;
+        await chrome.storage.local.set({ [key]: data });
+        return data;
+      });
       releaseStatus = 503; await check.click();
-      await settings.getByText('检查失败，请稍后重试或查看更新日志。', { exact: true }).waitFor();
-      assert(await settings.getByText('检查失败，请稍后重试或查看更新日志。', { exact: true }).evaluate(el => el.getBoundingClientRect().bottom <= el.closest('.stg-body').getBoundingClientRect().bottom + 1), 'update feedback must be visible inside the settings scroll area');
+      const failed = settings.getByText(/暂时无法检查更新.*上次确认的正式版/);
+      await failed.waitFor();
+      assert(await failed.evaluate(el => el.getBoundingClientRect().bottom <= el.closest('.stg-body').getBoundingClientRect().bottom + 1), 'update feedback must be visible inside the settings scroll area');
+      assert.equal(await settings.getByRole('link', { name: '上次确认的发布页' }).getAttribute('href'), releaseUrl);
+      assert.equal(await settings.getByRole('link', { name: 'GitHub 最新正式版' }).getAttribute('href'), 'https://github.com/jiuyang5354/bilibili-margin/releases/latest');
+      assert.equal(await settings.getByRole('link', { name: 'Gitee 镜像' }).getAttribute('href'), 'https://gitee.com/jiuyang5354/bilibili-margin/releases');
       assert.equal(releaseReads, 2);
       assert.deepEqual(await worker.evaluate(async () => (await chrome.storage.local.get('margin:update-check'))['margin:update-check']), saved);
       await settings.screenshot({ path: join(out, 'update-check.png') });
       releaseStatus = 429;
+      await worker.evaluate(async () => {
+        const key = 'margin:update-check:retry:api', data = (await chrome.storage.local.get(key))[key];
+        await chrome.storage.local.set({ [key]: { ...data, at: Date.now() - 121_000, until: Date.now() - 1000 } });
+      });
       await check.click();
       const permissionPage = context.waitForEvent('page');
       await settings.getByRole('button', { name: '通过官方发布页检查' }).click();
@@ -241,11 +268,35 @@ for (const app of [true, false]) {
       await consent.evaluate(() => { chrome.permissions.request = async () => false; });
       await consent.getByRole('button', { name: '授权并检查' }).click();
       await consent.getByText('未授权，可直接查看官方发布页。', { exact:true }).waitFor();
+      await popup.reload();
+      await popup.locator('#upd-status').getByText(/GitHub 更新查询已限流.*上次确认的正式版/).waitFor();
       assert.equal(releaseReads, 3);
       assert.deepEqual(await worker.evaluate(async () => (await chrome.storage.local.get('margin:update-check'))['margin:update-check']), saved);
+
+      // Model an already granted optional host permission and a GitHub latest-release redirect.
+      await worker.evaluate(url => {
+        const originalFetch = globalThis.fetch;
+        chrome.permissions.contains = async () => true;
+        globalThis.releasePageRequests = [];
+        globalThis.fetch = async (input, init) => {
+          if (input !== 'https://github.com/jiuyang5354/bilibili-margin/releases/latest') return originalFetch(input, init);
+          globalThis.releasePageRequests.push([init.method, init.credentials, init.referrerPolicy]);
+          const response = new Response();
+          Object.defineProperty(response, 'url', { value: url });
+          return response;
+        };
+      }, releaseUrl);
+      await consent.evaluate(() => { chrome.permissions.request = async () => true; });
+      await consent.getByRole('button', { name: '授权并检查' }).click();
+      await consent.getByText('有新版本').waitFor();
+      assert.equal(await consent.getByRole('link', { name: '直接查看官方发布页' }).getAttribute('href'), releaseUrl);
+      await consent.getByRole('button', { name: '授权并检查' }).click();
+      await consent.getByText('最近一次检查：有新版本').waitFor();
+      assert.deepEqual(await worker.evaluate(() => globalThis.releasePageRequests), [['HEAD', 'omit', 'no-referrer']]);
+      assert.equal(releaseReads, 3);
       await consent.close();
-      checks.push('234 manual rate limit opens an extension page; denial preserves cache');
-      checks.push('204 settings check respects privacy, bypasses cache, prevents duplicate requests and keeps cached results on failure');
+      checks.push('234 release page denial preserves the cache, and a simulated grant uses one credential-free HEAD during API cooldown');
+      checks.push('204 popup and settings share one request, show cached results and fixed fallback links, and respect retry and privacy settings');
     }
   } finally { await context.close(); }
 }

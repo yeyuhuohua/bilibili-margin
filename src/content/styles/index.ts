@@ -16,5 +16,6 @@ import appearance from './09-appearance.css?inline';
 import batch from './10-batch.css?inline';
 import settings from './11-settings.css?inline';
 import materials from './12-materials.css?inline';
+import eclipseSwitch from './eclipse-switch.css?inline';
 
-export default [base, header, mediaCards, cards, glass_folder, footprint, watch, overlays, home_search, appearance, batch, settings, materials].join('');
+export default [base, header, mediaCards, cards, glass_folder, footprint, watch, overlays, home_search, appearance, batch, settings, materials, eclipseSwitch].join('');

@@ -4,7 +4,7 @@ import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {installMocks} from './mocks.mjs';
-const ext=resolve(process.env.SMOKE_EXT||'dist'),out=resolve('delivery/favorites-loading');mkdirSync(out,{recursive:true});
+const ext=resolve(process.env.SMOKE_EXT||'dist'),out=resolve(process.env.SMOKE_OUT || 'delivery/favorites-loading');mkdirSync(out,{recursive:true});
 const results=[],errors=[],requests=[];let active=0,peak=0;
 const ctx=await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(),'margin-fav-load-')),{channel:'chromium',headless:true,viewport:{width:1440,height:1000},args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
 const check=async(name,fn)=>{try{await fn();results.push({name,passed:true});}catch(e){results.push({name,passed:false,error:e.message});}console.log(JSON.stringify(results.at(-1)));};

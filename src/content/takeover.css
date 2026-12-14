@@ -693,13 +693,13 @@ button.fd-auto-btn { border-color: var(--line); }
   .sp-q { flex: 1 1 160px; width: auto; max-width: 100%; }
   .sp-q:focus-within { width: auto; max-width: 100%; }
   .dy-video, .dy-article { grid-template-columns: 1fr; }
-  .wh { grid-template-columns: 1fr; }
 }
 /* #2：侧栏 sticky 但比视口高时，下半截（更多正在直播）永远看不到；限高到视口内、自身可滚动 */
 .fd-side { align-self: start; max-height: calc(100vh - 112px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 2px; margin: -2px; }
 
 /* #2 私信：对方头像、卡片消息、对话区更宽 */
 .wh { grid-template-columns: 248px minmax(0, 1fr); }
+@media (max-width: 640px) { .wh { grid-template-columns: 1fr; } }
 .wh-m { max-width: 72%; }
 .wh-m.them { flex-direction: row; align-items: flex-start; gap: 10px; }
 .wh-mface { flex: none; width: 32px; height: 32px; border-radius: 50%; overflow: hidden; background: var(--chip); }

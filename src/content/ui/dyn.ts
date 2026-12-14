@@ -1,3 +1,7 @@
+/**
+ * Renders dynamic cards and their like, repost, and comment actions for the feed and personal space.
+ * The author avatar and name share the destination resolved by the dynamic API adapter.
+ */
 import { positiveId, type BiliId } from '../../shared/json';
 import { castVote, dynCommentTarget, dynLike, dynPreview, dynReplies, dynReply, dynReplyLike, dynRepost, dynReserve, dynSubReplies, voteInfo, type Dyn, type DynText, type Reply, type VoteInfo } from '../api/dyn';
 import { nav } from '../api/http';
@@ -47,14 +51,15 @@ function authorHeader(d: Dyn, nested: boolean, openEl: HTMLElement | null, badge
   const hasFace = !!d.face;
   const hasName = !!d.author;
   if (nested && !hasFace && !hasName) return null;
-  const href = positiveId(d.mid) ? `https://space.bilibili.com/${d.mid}` : (d.authorUrl || '');
+  const href = d.authorUrl || (positiveId(d.mid) ? `https://space.bilibili.com/${d.mid}` : '');
   const hasLink = !!href && safeUrl(href);
+  const isSpace = /^https:\/\/space\.bilibili\.com\/\d+(?:[/?#]|$)/.test(href);
   const avatarImg = hasFace || !nested
     ? h('img', { src: faceUrl(d.face), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' })
     : null;
   const face = avatarImg
     ? (hasLink
-      ? h('a', { class: 'dy-by-face', href, 'aria-label': `${d.author || '作者'} 的个人空间`, ...ext }, avatarImg)
+      ? h('a', { class: 'dy-by-face', href, 'aria-label': isSpace ? `${d.author || '作者'} 的个人空间` : `${d.author || '作者'} 的主页`, ...ext }, avatarImg)
       : h('span', { class: 'dy-by-face' }, avatarImg))
     : null;
   const name = hasName
@@ -615,7 +620,10 @@ function actions(d: Dyn): HTMLElement {
       const target = replyTo;
       posting = true; tools.el.disabled = true; send.disabled = true; send.setAttribute('aria-busy', 'true'); send.dataset.marginSending = '';
       try {
-        const reply = await dynReply(d.cmtType!, d.cmtOid!, msg, target ? { root: target.root, parent: target.target.rpid } : undefined, await tools.fields(msg));
+        const fields = await tools.fields(msg);
+        if (!fields || gen !== commentGen || !cmtBox?.isConnected) return;
+        const reply = await dynReply(d.cmtType!, d.cmtOid!, msg, target ? { root: target.root, parent: target.target.rpid } : undefined, fields);
+        if (gen !== commentGen || !cmtBox.isConnected) return;
         tools.clear();
         if (ta.value.trim() === msg && replyTo === target) { ta.value = ''; clearReply(); }
         d.stat.comment++; cmt.textContent = `评论 ${fmtCount(d.stat.comment)}`;

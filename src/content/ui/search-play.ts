@@ -1,3 +1,6 @@
+/**
+ * Search page "play in this window": attaches a play button to search-result video cards and registers a context-menu item that plays in the video modal (video-modal).
+ */
 import { parseVideoUrl } from '../../shared/video-modal';
 import { PLAY_HERE } from './card-play';
 import { buildVideoMenuEntries, type CardMenuActions, type CardMenuMeta } from './card-menu';

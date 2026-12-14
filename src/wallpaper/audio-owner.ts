@@ -1,3 +1,7 @@
+/**
+ * Owns the wallpaper audio-capture window and starts the user-selected display audio capture via
+ * audio-input.ts. Replies to query and stop messages and releases the session on pagehide.
+ */
 import { wireAudioCapture } from './audio-input';
 import { CONTROL_CHANNEL, type CaptureMessage } from './audio-control';
 

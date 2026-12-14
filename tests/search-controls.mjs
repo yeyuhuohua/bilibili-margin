@@ -18,6 +18,68 @@ try{
  check('lens creates three-channel edge optics',await page.evaluate(()=>{const el=document.querySelector('.search-input-wrap');const id=el.style.backdropFilter.match(/#([^\s)"']+)/)[1];return document.getElementById(id).querySelectorAll('feDisplacementMap').length===3;}));
  const oldLens=await page.locator('.search-input-wrap').evaluate(el=>el.style.backdropFilter.match(/#([\w-]+)/)[1]);
  await page.getByRole('textbox',{name:'搜索视频'}).fill('新的关键词');await page.keyboard.press('Enter');check('original input and Enter submission preserved',await page.evaluate(()=>window.submits===1));
+ const field=page.getByRole('textbox',{name:'搜索视频'});
+ await field.evaluate(input=>{
+   const panel=document.createElement('div');
+   panel.className='search-panel search-panel-popover';
+   const suggestions=document.createElement('div');
+   suggestions.className='suggestions';
+   const rows=['第一条建议','第二条建议'].map(text=>{
+     const row=document.createElement('div');row.className='suggest-item';row.textContent=text;suggestions.append(row);return row;
+   });
+   panel.append(suggestions);input.form.append(panel);
+   let selected=-1;
+   input.form.addEventListener('keydown',event=>{
+     if(event.key==='Enter'){
+       event.preventDefault();
+       if(selected>=0)input.value=rows[selected].textContent;
+       input.form.requestSubmit();
+       return;
+     }
+     if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
+     event.preventDefault();
+     selected=Math.max(0,Math.min(rows.length-1,selected+(event.key==='ArrowDown'?1:-1)));
+     rows.forEach((row,index)=>row.classList.toggle('active',index===selected));
+   });
+   let hovering=false;
+   input.form.addEventListener('mouseover',()=>{hovering=document.activeElement===input;});
+   input.addEventListener('blur',()=>{if(!hovering)panel.hidden=true;});
+   input.form.addEventListener('mouseleave',()=>{hovering=false;if(document.activeElement!==input)panel.hidden=true;});
+ });
+ await page.locator('.search-input-wrap[data-ms-panel-open="true"]').waitFor();
+ const highlight=page.locator('.ms-row-hl');
+ await field.press('ArrowDown');
+ check('the native key handler selects the first suggestion',await page.locator('.suggest-item.active').textContent()==='第一条建议');
+ await page.locator('.ms-row-hl[data-on="true"]').waitFor({state:'attached',timeout:2000});
+ const firstHighlight=await highlight.evaluate(el=>el.style.transform);
+ await field.press('ArrowDown');
+ await page.waitForFunction(before=>document.querySelector('.ms-row-hl').style.transform!==before,firstHighlight);
+ check('the highlight follows native ArrowDown selection',await page.locator('.suggest-item.active').textContent()==='第二条建议');
+ await field.press('ArrowUp');
+ await page.waitForFunction(before=>document.querySelector('.ms-row-hl').style.transform===before,firstHighlight);
+ check('the highlight follows native ArrowUp selection',await page.locator('.suggest-item.active').textContent()==='第一条建议');
+ await page.locator('.suggest-item').nth(1).hover();
+ await page.waitForFunction(before=>document.querySelector('.ms-row-hl').style.transform!==before,firstHighlight);
+ await field.press('ArrowDown');
+ await field.press('ArrowUp');
+ await page.waitForFunction(before=>document.querySelector('.ms-row-hl').style.transform===before,firstHighlight);
+ await field.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true})));
+ for(const key of ['ArrowDown','Enter','Escape'])await field.dispatchEvent('keydown',{key,isComposing:key==='Escape',bubbles:true,cancelable:true});
+ check('composition keeps the query, selection and open panel without submitting',await field.inputValue()==='新的关键词'&&await page.locator('.search-panel').isVisible()&&await page.locator('.suggest-item.active').textContent()==='第一条建议'&&await page.evaluate(()=>window.submits===1));
+ await field.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+ await field.press('Enter');
+ check('Enter submits the active native suggestion after composition',await field.inputValue()==='第一条建议'&&await page.evaluate(()=>window.submits===2));
+ await field.evaluate(input=>{const next=document.createElement('button');next.id='after-search';input.form.after(next);});
+ await field.press('Tab');
+ check('Tab follows native focus order',await page.locator('#after-search').evaluate(el=>el===document.activeElement));
+ await page.keyboard.press('Shift+Tab');
+ check('Shift+Tab returns to the search input',await field.evaluate(el=>el===document.activeElement));
+ await field.evaluate(input=>{input.form.querySelector('.search-panel').hidden=false;});
+ await page.locator('.search-input-wrap[data-ms-panel-open="true"]').waitFor();
+ await page.locator('.suggest-item').first().hover();
+ await field.press('Escape');
+ await page.locator('.search-panel').waitFor({state:'hidden',timeout:2000});
+ check('Escape closes suggestions without changing the query',await field.inputValue()==='第一条建议');
  await page.screenshot({path:join(out,'liquid.png')});
  await page.evaluate(()=>document.documentElement.dataset.marginGlass='soft');await page.waitForFunction(()=>!document.querySelector('.search-input-wrap').style.backdropFilter.includes('url('));check('frosted mode remains selectable',await page.locator('.search-input-wrap').evaluate(el=>getComputedStyle(el).backdropFilter.includes('blur(')));
  await page.evaluate(()=>document.documentElement.dataset.marginGlass='flat');await page.waitForFunction(()=>document.querySelector('.search-input-wrap').style.backdropFilter==='none');check('flat mode removes refraction',true);

@@ -1,3 +1,8 @@
+/**
+ * Local storage layer for live wallpapers: a Promise wrapper over IndexedDB (margin-wallpapers v2, three stores: meta/media/dirs),
+ * providing wallpaper CRUD plus scene/web missing-item repair (check and write share one transaction, honoring AbortSignal for concurrent cancellation),
+ * and syncing the library summary to chrome.storage.local + BroadcastChannel so the settings panel in the Bilibili content script reads it instantly.
+ */
 import {
   BG_WALLPAPER_ACCENT_KEY,
   BG_WALLPAPER_REV_KEY,
@@ -185,9 +190,12 @@ export async function deleteWallpaper(id: string): Promise<void> {
   await txDone(tx);
 }
 
+export function wallpaperBytes(records: readonly WallpaperMeta[]): number {
+  return records.reduce((sum, item) => sum + (Number.isFinite(item.size) ? item.size : 0), 0);
+}
+
 export async function totalWallpaperBytes(): Promise<number> {
-  const all = await listWallpapers();
-  return all.reduce((sum, item) => sum + (Number.isFinite(item.size) ? item.size : 0), 0);
+  return wallpaperBytes(await listWallpapers());
 }
 
 /** 将壁纸库精简摘要同步到 chrome.storage.local，让 B 站内容脚本里的设置面板立即可读。 */

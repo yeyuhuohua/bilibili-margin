@@ -1,3 +1,4 @@
+/** Bilibili API request base: getJSON (deduplicates identical signal-less requests), getWbi (WBI signing, retrying once with a fresh mixin key on -403), nav login-info cache, postForm/postJSON with bili_jct, and https URL normalization; on HTTP 412 / code -352 (risk control), native-guard is disabled so a refresh returns to the stock page */
 import { readJson, type BiliId } from '../../shared/json';
 import { md5 } from '../../shared/md5';
 import { setGuard } from '../native-guard';
@@ -46,7 +47,6 @@ const NAV_TTL = 60_000;
 const MIXIN_TTL = 30 * 60_000;
 let mixinKey: Promise<string> | null = null;
 let mixinAt = 0;
-let lastResolvedMixin = '';
 
 export interface NavInfo {
   isLogin: boolean;
@@ -72,7 +72,7 @@ export function nav(refresh = false): Promise<NavInfo> {
     const pending = fetch(`${API}/x/web-interface/nav`, { credentials: 'include' })
       .then((r) => readResponse<NavInfo>(r))
       .then((b) => {
-        if (!b.data) throw new Error(b.message || 'B 站登录信息暂时不可用，请重试');
+        if (!b.data || (b.code !== 0 && b.code !== -101)) throw new Error(b.message || 'B 站登录信息暂时不可用，请重试');
         return b.data;
       })
       .catch((error) => {
@@ -87,13 +87,8 @@ export function nav(refresh = false): Promise<NavInfo> {
 function resetWbiCache(): void {
   mixinKey = null;
   mixinAt = 0;
-  lastResolvedMixin = '';
   navCache = null;
   navAt = 0;
-}
-
-function invalidateWbiKey(failedKey: string): void {
-  if (!failedKey || lastResolvedMixin === failedKey) resetWbiCache();
 }
 
 function getMixinKey(): Promise<string> {
@@ -104,14 +99,11 @@ function getMixinKey(): Promise<string> {
       if (!wbi_img?.img_url || !wbi_img?.sub_url) throw new Error('B 站签名信息暂时不可用，请重试');
       const name = (u: string) => u.slice(u.lastIndexOf('/') + 1).split('.')[0];
       const raw = name(wbi_img.img_url) + name(wbi_img.sub_url);
-      const resolved = MIXIN.map((i) => raw[i]).join('').slice(0, 32);
-      lastResolvedMixin = resolved;
-      return resolved;
+      return MIXIN.map((i) => raw[i]).join('').slice(0, 32);
     }).catch((error) => {
       if (mixinKey === pending) {
         mixinKey = null;
         mixinAt = 0;
-        lastResolvedMixin = '';
         navCache = null;
         navAt = 0;
       }
@@ -125,7 +117,8 @@ function getMixinKey(): Promise<string> {
 export async function getWbi<T>(path: string, params: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     signal?.throwIfAborted();
-    const key = await getMixinKey();
+    const keyRequest = getMixinKey();
+    const key = await keyRequest;
     signal?.throwIfAborted();
     const all: Record<string, string> = { ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), wts: String(Math.round(Date.now() / 1000)) };
     const query = Object.keys(all).sort()
@@ -134,7 +127,8 @@ export async function getWbi<T>(path: string, params: Record<string, string | nu
     const res = await fetch(`${API}${path}?${query}&w_rid=${md5(query + key)}`, { credentials: 'include', signal });
     const body = await readResponse<T>(res);
     if (body.code === -403 && attempt === 0) {
-      invalidateWbiKey(key);
+      // An earlier response may have refreshed the cache with the same key text.
+      if (mixinKey === keyRequest) resetWbiCache();
       continue;
     }
     if (body.code !== 0) throw new Error(body.message || `code ${body.code}`);
@@ -156,19 +150,19 @@ export const https = (u: unknown): string => {
   return raw;
 };
 /** 带 bili_jct CSRF 的表单 POST */
-export async function postForm<T>(path: string, form: Record<string, string | number>): Promise<T> {
+export async function postForm<T>(path: string, form: Record<string, string | number>, signal?: AbortSignal): Promise<T> {
   const body = new URLSearchParams(Object.entries({ ...form, csrf: csrf() }).map(([k, v]) => [k, String(v)]));
-  const r = await fetch(`${API}${path}`, { method: 'POST', credentials: 'include', body });
-  const j = await readJson(r);
+  const r = await fetch(`${API}${path}`, { method: 'POST', credentials: 'include', body, signal });
+  const j = await readResponse<T>(r);
   if (j.code !== 0) throw new Error(j.message || `code ${j.code}`);
-  return j.data as T;
+  return j.data;
 }
 
 /** JSON 体 POST，csrf 走查询串（动态点赞 / 转发这类新接口） */
 export async function postJSON<T>(path: string, body: unknown, query: Record<string, string> = {}): Promise<T> {
   const q = new URLSearchParams({ ...query, csrf: csrf() });
   const r = await fetch(`${API}${path}?${q}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const j = await readJson(r);
+  const j = await readResponse<T>(r);
   if (j.code !== 0) throw new Error(j.message || `code ${j.code}`);
-  return j.data as T;
+  return j.data;
 }

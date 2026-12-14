@@ -1,3 +1,7 @@
+/**
+ * Applies configured filtering to native Bilibili cards by marking matching nodes with
+ * data-margin-filtered="native". CSS handles visibility so the native framework retains the nodes.
+ */
 import { onSettingsChange, type Settings } from '../shared/settings';
 import { FilterRuntime } from './filter-runtime';
 import type { FilterTarget } from './filter';

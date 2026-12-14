@@ -77,7 +77,7 @@ export function createVisualizer(canvas: HTMLCanvasElement) {
   function paint(bins: Uint8Array<ArrayBuffer> | null, active: boolean) {
     current = bins;
     live = active;
-    if (!ctx || width <= 0 || height <= 0) return 0;
+    if (document.hidden || !ctx || width <= 0 || height <= 0) return 0;
 
     const now = performance.now();
     const dt = last ? Math.min(.05, (now - last) / 1000) : 1 / 30;

@@ -1,3 +1,7 @@
+/**
+ * Floating menu base: port of 21st "Floating Menu" where a small capsule expands into a panel (framer-motion → CSS transitions),
+ * with per-character roll on hover; used only by watch.ts (player page skin), color and motion lock details in the comment below.
+ */
 import { h } from '../dom';
 
 /**
@@ -63,6 +67,6 @@ export function createFloatingMenu(items: MenuItem[], label = '快捷'): Floatin
       e.preventDefault(); e.stopPropagation(); close(); bar.focus({ preventScroll: true });
     }
   }, { signal: ac.signal });
-  addEventListener('margin:page-dispose', () => { ac.abort(); mo.disconnect(); }, { once: true, signal: ac.signal });
+  document.addEventListener('margin:page-dispose', () => { ac.abort(); mo.disconnect(); }, { once: true, signal: ac.signal });
   return { el, close };
 }

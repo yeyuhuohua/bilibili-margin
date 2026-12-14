@@ -1,3 +1,6 @@
+/* MARGIN · Shared styles for taken-over pages (concatenated into the global style by main.ts, injected at document_start)
+   Defines the site-wide shared shadow and hairline-ring variables (html.margin-skin, incl. dark and 2x screens), the shader-background host (#margin-bg),
+   and the clearance rules once the native header is swapped for the MARGIN header; per-page layouts are distinguished by classes such as margin-search / margin-page. */
 html.margin-skin {
   /* movements.dev「Smooth Shadows」：size+intensity 合成的 6 层软阴影 + 0.5px 发丝环；「Perfect Corner Radius」：内圆角 = 外圆角 − 间距 */
   --shadow-rgb: 24 22 20; --hair: 1px; --ring: 0 0 0 var(--hair) rgb(0 0 0 / .06);
@@ -68,9 +71,12 @@ html.margin-search[data-margin-glass="liquid"][data-margin-glass-preset="prism"]
 }
 html.margin-search[data-margin-glass="soft"] { --ms-alpha: .54; --ms-spec: .80; }
 html.margin-search[data-margin-glass="soft"][data-margin-theme="dark"] { --ms-alpha: .50; }
+html.margin-search.margin-custom-wallpaper :is(.vui_tabs--nav, .search-condition-row, .i_button_more) {
+  --ms-filter: var(--m-search-surface);
+}
 html.margin-search :is(.search-input-wrap, .vui_tabs--nav, .search-condition-row, .i_button_more, .date-trigger) {
   position: relative; box-sizing: border-box; border-radius: 999px !important;
-  border: 1px solid transparent !important; background: var(--ms-solid, rgb(var(--ms-tint) / var(--ms-fill, var(--ms-alpha)))) !important;
+  border: 1px solid transparent !important; background: var(--ms-solid, var(--ms-filter, rgb(var(--ms-tint) / var(--ms-fill, var(--ms-alpha))))) !important;
   --ms-edge: inset 1px 1px 0 -.25px rgb(255 255 255 / calc(var(--ms-hi) * var(--ms-spec))),
     inset -1px -1px 0 -.25px rgb(255 255 255 / calc(var(--ms-lo) * var(--ms-spec))),
     inset 0 -1.5px 2px -.5px var(--ms-meniscus), var(--ms-shadow);
@@ -290,6 +296,7 @@ html.margin-search[data-margin-glass="flat"] .lg-ripples { display: none; }
 html.margin-search .bili-video-card__image, html.margin-search .bili-video-card__cover,
 html.margin-search .bili-video-card__image--wrap, html.margin-search .bili-video-card__image img,
 html.margin-search .media-card-image, html.margin-search .media-card img { border-radius: 12px !important; }
+html.margin-search .bili-video-card .v-inline-player { corner-shape: inherit; }
 html.margin-search .bili-video-card__stats { border-radius: 0 0 12px 12px !important; }
 html.margin-search .bili-video-card__wrap { transition: transform .35s cubic-bezier(.22, 1, .36, 1); }
 html.margin-search .bili-video-card:hover .bili-video-card__wrap { transform: translateY(-3px); }
@@ -608,10 +615,10 @@ html.margin-search .search-panel .suggest-item::after {
   color: var(--m-muted); font: 500 11px/1 var(--m-mono, monospace);
   transition: opacity .15s ease-out, transform .18s cubic-bezier(.22, 1, .36, 1);
 }
-html.margin-search .search-panel .suggest-item:is(:hover, .is-focus, :focus)::before { background-color: var(--m-ink); }
-html.margin-search .search-panel .suggest-item:is(:hover, .is-focus, :focus)::after { opacity: .62; transform: translate3d(0, -50%, 0); }
-html.margin-search .search-input-wrap:not([data-ms-panel-open="true"]) .search-panel .suggest-item:is(:hover, .is-focus) { background: var(--m-chip) !important; }
-html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .suggest-item:is(:hover, .is-focus, :focus) { background: transparent !important; }
+html.margin-search .search-panel .suggest-item:is(:hover, .active, .is-focus, :focus)::before { background-color: var(--m-ink); }
+html.margin-search .search-panel .suggest-item:is(:hover, .active, .is-focus, :focus)::after { opacity: .62; transform: translate3d(0, -50%, 0); }
+html.margin-search .search-input-wrap:not([data-ms-panel-open="true"]) .search-panel .suggest-item:is(:hover, .active, .is-focus) { background: var(--m-chip) !important; }
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .suggest-item:is(:hover, .active, .is-focus, :focus) { background: transparent !important; }
 html.margin-search .search-panel .suggest_high_light, html.margin-search .search-panel em {
   color: color-mix(in srgb, var(--margin-primary, var(--m-accent)) 88%, #000 12%) !important;
   font-style: normal !important; font-weight: 600 !important;
@@ -622,6 +629,8 @@ html.margin-search[data-margin-theme="dark"] .search-panel em {
 }
 
 /* 搜索历史与热搜双栏（空输入展开态） */
+html.margin-search :is(.search-panel, .search-panel-popover):has(> .ms-recent) .history,
+html.margin-search .ms-recent[hidden] { display: none !important; }
 html.margin-search .search-panel :is(.history, .trending) { padding: 4px 6px 6px !important; background: transparent !important; }
 html.margin-search .search-panel :is(.history, .trending) .header {
   display: flex !important; align-items: center !important; justify-content: space-between !important;
@@ -670,7 +679,7 @@ html.margin-search .search-panel .trending-item {
   height: 36px !important; padding: 0 10px !important; border-radius: var(--ms-p-trend-r) !important;
   background: transparent !important; color: var(--m-ink) !important; cursor: pointer;
 }
-html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .trending-item:is(:hover, .is-focus, :focus) { background: transparent !important; }
+html.margin-search .search-input-wrap[data-ms-panel-open="true"] .search-panel .trending-item:is(:hover, .active, .is-focus, :focus) { background: transparent !important; }
 html.margin-search .search-panel .trendings-rank {
   flex: none; width: 18px !important; text-align: center;
   font: 600 12px/1 var(--m-mono, monospace) !important; font-variant-numeric: tabular-nums;
@@ -702,8 +711,6 @@ html.margin-search .search-panel .trending-mark { flex: none; height: 14px !impo
 html.margin-search :is(.search-panel, .search-panel-popover) .history-fold-wrap { width: fit-content !important; min-width: 64px; white-space: nowrap !important; gap: 4px; }
 html.margin-search :is(.search-panel, .search-panel-popover) .history-fold-wrap .fold-text { width: auto !important; height: auto !important; flex: none; white-space: nowrap !important; }
 html.margin-search :is(.search-panel, .search-panel-popover) .history-fold-wrap .fold-icon { flex: none; margin-left: 0 !important; }
-html.margin-search[data-margin-search-history="on"] :is(.search-panel, .search-panel-popover) .history:not(.margin-search-history) { display: none !important; }
-html.margin-search :is(.search-panel, .search-panel-popover) .margin-search-history[hidden] { display: none !important; }
 /* B 站滚动后冒出的吸顶搜索条会和映间顶栏叠在一起：隐藏它，顶栏里的搜索（/ 或 Ctrl+K）代替 */
 html.margin-search .search-fixed-header, html.margin-search .search-sticky-header { display: none !important; }
 

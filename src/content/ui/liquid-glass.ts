@@ -1,3 +1,8 @@
+/**
+ * Liquid glass filter engine: DOM + SVG displacement-map implementation of Kora Apple Liquid Glass (zero resident WebGL/rAF);
+ * attachGlass / filtersIn are wired by shell, watch, top bar, search box, video modal, music mode, etc.,
+ * optical presets and dispersion channel details in the block comment below.
+ */
 import barMap from '../assets/glass-bar.webp?inline';
 import thumbMap from '../assets/glass-thumb.webp?inline';
 import { setMarkup } from '../dom';
@@ -17,7 +22,7 @@ let seq = 0;
 
 let transparencyQuery: MediaQueryList | undefined;
 
-export interface GlassOpts { blur?: number; strength?: number; sat?: string; profile?: 'lens' | 'panel' | 'gradient' }
+export interface GlassOpts { blur?: number; strength?: number; sat?: string; profile?: 'lens' | 'panel' | 'gradient'; interactive?: boolean }
 
 const rootObservers = new WeakMap<Element, { mo: MutationObserver; subs: Set<() => void> }>();
 
@@ -75,7 +80,7 @@ export function attachGlass(el: HTMLElement, filters: SVGSVGElement, o: GlassOpt
   const previous = el.style.backdropFilter;
   const previousMaterial = el.getAttribute('data-material');
   if (o.profile) el.dataset.material = o.profile;
-  const disposeInteract = (o.profile === 'lens' || o.profile === 'panel' || el.classList.contains('upload')) && !el.classList.contains('ts-c')
+  const disposeInteract = o.interactive !== false && (o.profile === 'lens' || o.profile === 'panel' || el.classList.contains('upload'))
     ? attachGlassInteraction(el, { ripple: o.profile !== 'panel' && !el.classList.contains('search') })
     : null;
   const id = `lg-${++seq}`;

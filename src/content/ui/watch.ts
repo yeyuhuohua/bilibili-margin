@@ -1,8 +1,13 @@
+/**
+ * Watch-page rearrangement core (WatchSkin): does not replace Bilibili's native player / danmaku / comments, only swaps in a Shadow DOM top bar identical to the home page,
+ * and rewrites Bilibili's theme variables and layout with global styles (CSS variables pierce the comment area's Shadow DOM).
+ * Also assembles watch-page-specific features: HDR enhancement, HD split view, Listening Mode, the triple animation, Watch Later resume, and more.
+ */
 import { addCurrentTrack } from '../listening-queue';
 import { watchLights } from './watch-lights';
 import { every } from '../sched';
 import type { Settings } from '../../shared/settings';
-import { loadSettings, saveSettings } from '../../shared/settings';
+import { loadSettings, saveSettings, setSettingsMembership } from '../../shared/settings';
 import { buildWatchShareUrl } from '../../shared/video-modal';
 import type { BiliId } from '../../shared/json';
 import { fmtDuration, h, icon, ICONS, guardTyping, scrollWindowToElement } from '../dom';
@@ -14,7 +19,7 @@ import { COURSE_ENTRY, createHeader, type Header, SEARCH_COMMAND_ENTRY, SITE_LIN
 import { attachPreview } from './preview';
 import { createSettingsPanel, type SettingsPanel } from './settings-panel';
 import type { Sheet } from './sheet';
-import { attachGlass, filtersIn } from './liquid-glass';
+import { filtersIn } from './liquid-glass';
 import { createFloatingMenu } from './floating-menu';
 import { createCommandPalette, type Command } from './command-palette';
 import { createContextMenu } from './context-menu';
@@ -25,7 +30,6 @@ import { skinComments } from './comment-skin';
 import css from '../styles/index';
 import { mountUpdateNotice } from './update-notice';
 import { mountSearchControls } from './search-controls';
-import { mountSearchHistorySync } from './search-history-sync';
 import { mountSearchPlayButtons } from './search-play';
 import { mountCardPlayback } from './card-play';
 import { attachNavigationGlass } from './navigation-glass';
@@ -35,7 +39,8 @@ import { startWatchCard } from './watch-card';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import { FilterRuntime } from '../filter-runtime';
 import { openBili } from '../navigation';
-import { ThemeWriter } from './theme-writer';
+import { fadeTheme, ThemeWriter } from './theme-writer';
+import type { BinaryTheme, SunMoon } from './sun-moon';
 import { WatchHdrController } from './watch-hdr';
 import { isCompactWatchViewport } from './watch-compact';
 import { HD_MIN_VIEWPORT_WIDTH, WatchHdController } from './watch-hd';
@@ -89,6 +94,8 @@ export class WatchSkin {
     onDuration?: () => void;
   } = { start: null, end: null, key: '', video: null };
   private music: Promise<{ open: () => void }> | null = null;
+  private musicTheme?: SunMoon;
+  private activeTheme?: SunMoon;
   private closeCoursePanels?: () => void;
 
   constructor(private settings: Settings, private kind: SkinKind | 'course' = 'watch') {
@@ -161,7 +168,7 @@ export class WatchSkin {
     const palette = createCommandPalette([
       ...watchCmds,
       { id: 'fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => this.fav.open() },
-      { id: 'theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.toggleTheme() },
+      { id: 'theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间'], run: () => this.head.sunMoon.toggle() },
       { id: 'wallpaper-studio', title: '打开动态壁纸库', desc: '管理本地视频与 Steam 431960 动态壁纸', cat: '操作', icon: ICONS.play, keys: ['壁纸', '动态壁纸', '背景', 'wallpaper', 'steam', '431960'], run: () => { void chrome.runtime.sendMessage({ margin: 'open-wallpaper-manager' }); } },
       { id: 'settings', title: '打开设置', cat: '操作', icon: ICONS.gear, run: () => this.panel.sheet.open() },
       { id: 'shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
@@ -179,7 +186,8 @@ export class WatchSkin {
     };
     const cm = createContextMenu();
     this.head = createHeader({
-      onTheme: () => this.toggleTheme(),
+      onTheme: t => this.selectTheme(t, this.head.sunMoon),
+      onThemeReveal: fade => this.revealTheme(fade, this.head.sunMoon),
       commandOnly: kind === 'search',
       onSettings: () => this.panel.sheet.open(),
       onSearch: (q, origin) => palette.open(q, origin),
@@ -195,7 +203,14 @@ export class WatchSkin {
         { title: '原版', icon: ICONS.exit, run: () => { sessionStorage.setItem('margin:off', '1'); location.reload(); } },
       ],
     });
-    this.head.el.querySelector('[aria-label="听歌"]')?.setAttribute('data-tip', '听歌模式');
+    const listen = this.head.el.querySelector('[aria-label="听歌"]');
+    if (listen) {
+      listen.setAttribute('data-tip', '听歌模式');
+      // Only prefetch the small UI on intent. The 3D engine stays out of normal video sessions.
+      const warm = () => { void import('./music-mode').catch(() => {}); };
+      listen.addEventListener('pointerenter', warm, { once: true, passive: true });
+      listen.addEventListener('focus', warm, { once: true });
+    }
     const click = (sel: string) => (document.querySelector(sel) as HTMLElement | null)?.click();
     const quick = kind === 'course' ? null : createFloatingMenu([
       { label: '回到顶部', en: 'Back to Top', run: scrollToTop },
@@ -218,8 +233,19 @@ export class WatchSkin {
     root.append(this.app);
     mountUpdateNotice(this.app);
     if (kind === 'search') {
+      // Follow the effective layer, including late image loads and an empty wallpaper library.
+      const syncFilter = () => {
+        const mode = this.bg.el.dataset.mode;
+        de.classList.toggle('margin-custom-wallpaper', mode === 'image' || mode === 'wallpaper');
+      };
+      const layer = new MutationObserver(syncFilter);
+      layer.observe(this.bg.el, { attributes: true, attributeFilter: ['data-mode'] });
+      syncFilter();
+      playback.addEventListener('abort', () => {
+        layer.disconnect();
+        de.classList.remove('margin-custom-wallpaper');
+      }, { once: true });
       playback.addEventListener('abort', mountSearchControls(), { once: true });
-      mountSearchHistorySync();
       mountSearchPlayButtons(cm, playback, {
         toastRoot: () => this.app,
         onLater: () => later.open(),
@@ -235,7 +261,7 @@ export class WatchSkin {
             label: '隐藏「命令」按钮',
             icon: ICONS.close,
             run: () => {
-              void saveSettings({ headHide: [...new Set([...this.settings.headHide, SEARCH_COMMAND_ENTRY])] });
+              void setSettingsMembership({ key: 'headHide', item: SEARCH_COMMAND_ENTRY, included: true });
               toast(this.app, '已隐藏「命令」按钮，可在「设置 → 搜索与顶栏」重新显示');
             },
           }], cmdBtn);
@@ -249,8 +275,8 @@ export class WatchSkin {
     if (favGrid) bindCardMenu(favGrid, cm, () => this.app, { onLater: () => later.open() });
     de.append(this.host);
 
-    this.applyTheme(false);
-    this.media.addEventListener('change', () => this.applyTheme(false));
+    this.applyTheme();
+    this.media.addEventListener('change', () => this.applyTheme());
     // 搜索页没有播放器；普通视频、番剧、列表等换皮页都运行播放器相关设置
     if (kind !== 'search' && kind !== 'course') this.watchScreen();
     if (isWatch || kind === 'live') this.watchHeaderAutoHide();
@@ -307,7 +333,7 @@ export class WatchSkin {
     if (this.kind !== 'course' || this.host.hidden === !visible) return;
     this.host.hidden = this.bgHost.hidden = !visible;
     this.head.setMsgRemind(visible && this.settings.msgRemind);
-    if (visible) this.applyTheme(false);
+    if (visible) this.applyTheme();
     else {
       this.closeCoursePanels?.();
       document.documentElement.classList.remove('margin-has-bg', 'margin-header-static');
@@ -317,8 +343,8 @@ export class WatchSkin {
 
   update(s: Settings): void {
     s = this.themeWriter.sync(s);
-    this.app.dataset.glass = s.glass;
-    this.app.dataset.glassPreset = s.glassPreset;
+    if (this.app.dataset.glass !== s.glass) this.app.dataset.glass = s.glass;
+    if (this.app.dataset.glassPreset !== s.glassPreset) this.app.dataset.glassPreset = s.glassPreset;
     this.app.classList.toggle('margin-ui-still', !s.uiEffects);
     const prev = this.settings;
     this.settings = s;
@@ -330,7 +356,7 @@ export class WatchSkin {
       this.hd?.update(s);
     }
     this.filter.update(s);
-    if (prev.reduceMotion !== s.reduceMotion || prev.theme !== s.theme || JSON.stringify(prev.bg) !== JSON.stringify(s.bg)) this.applyTheme(false);
+    if (prev.reduceMotion !== s.reduceMotion || prev.theme !== s.theme || JSON.stringify(prev.bg) !== JSON.stringify(s.bg)) this.applyTheme();
     if (prev.webScroll !== s.webScroll || prev.wide !== s.wide || prev.autoWeb !== s.autoWeb || prev.watchHdLayout !== s.watchHdLayout) {
       this.autoDone = '';
       this.wideDone = '';
@@ -343,10 +369,15 @@ export class WatchSkin {
 
   private async openMusic(): Promise<void> {
     try {
-      this.music ??= import('./music-mode').then(module => module.createMusicMode(active => {
-        this.bg.cap(active ? 24 : 30);
-        this.screenSync?.();
-      }, () => { void this.toggleTheme(); }));
+      this.music ??= import('./music-mode').then(module => {
+        const mode = module.createMusicMode(active => {
+          this.bg.cap(active ? 24 : 30);
+          this.screenSync?.();
+        }, t => this.selectTheme(t, mode.theme), fade => this.revealTheme(fade, mode.theme), opaque => this.bg.hold('record', opaque));
+        this.musicTheme = mode.theme;
+        mode.theme.set(this.head.sunMoon.set(this.resolved()));
+        return mode;
+      });
       (await this.music).open();
     } catch { this.music = null; toast(this.app, '听歌模式加载失败，请重试。'); }
   }
@@ -606,10 +637,14 @@ export class WatchSkin {
     return t === 'auto' ? (this.media.matches ? 'dark' : 'light') : t;
   }
 
-  private applyTheme(animate: boolean): void {
+  private applyTheme(fade?: number): void {
     if (this.host.hidden && this.kind === 'course') return;
-    const t = this.resolved();
-    document.documentElement.dataset.marginTheme = t;
+    const selected = this.resolved();
+    const control = this.activeTheme ?? this.head.sunMoon;
+    const t = control.set(selected);
+    if (control !== this.head.sunMoon) this.head.sunMoon.set(t);
+    if (this.musicTheme && control !== this.musicTheme) this.musicTheme.set(t);
+    if (document.documentElement.dataset.marginTheme !== t) document.documentElement.dataset.marginTheme = t;
     this.app.dataset.theme = t;
     this.bgApp.dataset.theme = t;
     this.app.classList.toggle('margin-reduce', this.settings.reduceMotion);
@@ -617,19 +652,27 @@ export class WatchSkin {
     document.documentElement.classList.toggle('margin-header-static', this.settings.headerStatic);
     this.app.classList.toggle('header-static', this.settings.headerStatic);
     this.bgApp.classList.toggle('margin-reduce', this.settings.reduceMotion);
-    this.head.sunMoon.set(t, animate && !reducedMotion());
     const mode = this.settings.bg.mode;
     document.documentElement.classList.toggle('margin-has-bg', mode !== 'off');
-    this.bg.apply(this.settings.bg, t).catch(() => console.warn('[MARGIN] 背景暂时不可用')).then(() => {
+    this.bg.apply(this.settings.bg, t, fade).catch(() => console.warn('[MARGIN] 背景暂时不可用')).then(() => {
       if (this.kind !== 'course' || !this.host.hidden) document.documentElement.classList.toggle('margin-has-bg', this.bg.el.dataset.mode !== 'off');
       this.panel.sync(this.settings);
     });
   }
 
-  private async toggleTheme(): Promise<void> {
-    const next = this.resolved() === 'dark' ? 'light' : 'dark';
+  private revealTheme(fade: number, source: SunMoon): void {
+    if (source !== this.activeTheme) return;
+    fadeTheme(this.app, fade);
+    fadeTheme(this.bgApp, fade);
+    fadeTheme(document.documentElement, fade);
+    this.applyTheme(fade);
+  }
+
+  private async selectTheme(next: BinaryTheme, source: SunMoon): Promise<void> {
+    this.activeTheme = source;
     this.settings = { ...this.settings, theme: next };
-    this.applyTheme(true);
+    // The eclipse reveals the new theme at totality. Avoid repainting the old theme at click time.
+    if (!source.el.classList.contains('moving')) this.applyTheme(0);
     try { await this.themeWriter.save(next); }
     catch {
       this.update(await loadSettings().catch(() => this.settings));
@@ -671,17 +714,19 @@ export class WatchSkin {
   private watchVideo(volTip: (text: string) => void): () => void {
     const de = document.documentElement;
     const hdr = this.hdr = new WatchHdrController(this.settings, volTip);
+    let disposed = false;
     let video: HTMLVideoElement | null = null;
     let area: HTMLElement | null = null;
     let events: AbortController | undefined;
     const syncPlaying = () => {
+      if (disposed) return;
       const playing = !!video && !video.paused && !video.ended && video.readyState >= 2
         && !de.classList.contains('margin-listening-bg');
       this.app.toggleAttribute('data-video-playing', playing);
       this.bg.hold('playing', playing);
     };
     const syncVideoFit = () => {
-      if (!area) return;
+      if (disposed || !area) return;
       const { width, height } = area.getBoundingClientRect();
       const boxRatio = width / height;
       const fit = !!video && video.videoWidth > 0 && video.videoHeight > 0 && width > 0 && height > 0
@@ -694,6 +739,7 @@ export class WatchSkin {
     };
     const resize = new ResizeObserver(syncVideoFit);
     const sync = () => {
+      if (disposed) return;
       const nextVideo = playerVideo();
       const nextArea = nextVideo?.closest<HTMLElement>('.bpx-player-video-area') ?? null;
       if (nextArea !== area) {
@@ -715,9 +761,9 @@ export class WatchSkin {
     const playerNodes = 'video, bwp-video, .bpx-player-video-area, .bpx-player-control-bottom-right, .bpx-player-ctrl-wide, .bpx-player-ctrl-web';
     let videoSyncFrame = 0;
     const scheduleVideoSync = () => {
-      if (!videoSyncFrame) videoSyncFrame = requestAnimationFrame(() => { videoSyncFrame = 0; sync(); });
+      if (!disposed && !videoSyncFrame) videoSyncFrame = requestAnimationFrame(() => { videoSyncFrame = 0; sync(); });
     };
-    new MutationObserver(records => {
+    const playerObserver = new MutationObserver(records => {
       if (video && !video.isConnected) { scheduleVideoSync(); return; }
       for (const record of records) {
         const target = record.target;
@@ -733,8 +779,21 @@ export class WatchSkin {
           }
         }
       }
-    }).observe(de, { childList: true, subtree: true });
-    every(1500, sync);
+    });
+    playerObserver.observe(de, { childList: true, subtree: true });
+    const stopSync = every(1500, sync);
+    document.addEventListener('margin:page-dispose', () => {
+      disposed = true;
+      stopSync();
+      cancelAnimationFrame(videoSyncFrame);
+      playerObserver.disconnect();
+      resize.disconnect();
+      events?.abort();
+      if (area) delete area.dataset.marginExactFit;
+      this.app.removeAttribute('data-video-playing');
+      this.bg.hold('playing', false);
+      area = video = null;
+    }, { once: true });
     sync();
     return sync;
   }
@@ -754,6 +813,8 @@ export class WatchSkin {
       }
       return 'normal';
     };
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
     let lastState = '';
     let syncVideo: (() => void) | undefined;
     let bgmEl: HTMLElement | null = null;
@@ -761,6 +822,7 @@ export class WatchSkin {
     const bgmObserver = new MutationObserver(() => syncLeftRaise());
     const leftObserver = new MutationObserver(() => syncLeftRaise());
     const syncLeftRaise = (screen = playerScreen()) => {
+      if (signal.aborted) return;
       const lc = document.querySelector<HTMLElement>('.left-container, .playlist-container--left');
       const bgm = document.getElementById('bgm-entry');
       if (bgm !== bgmEl) {
@@ -770,6 +832,7 @@ export class WatchSkin {
       }
       if (lc !== leftContainer) {
         leftObserver.disconnect();
+        leftContainer?.classList.remove('margin-left-raise');
         leftContainer = lc;
         if (leftContainer) leftObserver.observe(leftContainer, { childList: true });
       }
@@ -779,6 +842,7 @@ export class WatchSkin {
     };
     const syncLights = this.kind === 'watch' ? watchLights() : null;
     const sync = (force = false) => {
+      if (signal.aborted) return;
       syncLights?.();
       const screen = playerScreen();
       syncLeftRaise(screen);
@@ -804,11 +868,11 @@ export class WatchSkin {
     let placeFrame = 0;
     const de = document.documentElement;
     const schedulePlace = () => {
-      if (placeFrame || !de.classList.contains('margin-wide')) return;
+      if (signal.aborted || placeFrame || !de.classList.contains('margin-wide')) return;
       placeFrame = requestAnimationFrame(() => { placeFrame = 0; place(); });
     };
     const place = () => {
-      if (!de.classList.contains('margin-wide')) return;
+      if (signal.aborted || !de.classList.contains('margin-wide')) return;
       const pl = player(), rc = document.querySelector<HTMLElement>('.right-container, .playlist-container--right');
       if (!pl) return;
       ro?.observe(pl);
@@ -865,6 +929,7 @@ export class WatchSkin {
         if (de.classList.contains('margin-webscroll')) { de.classList.remove('margin-webscroll'); for (const k of ['y', 'x', 'w', 'h', 'vh']) de.style.removeProperty(`--m-ws-${k}`); }
         return;
       }
+      if (signal.aborted) return;
       const wrap = document.querySelector<HTMLElement>('.player-wrap, #bilibili-player-wrap, .bilibili-player-wrap');
       if (!wrap) return;
       if (webFrame) return;
@@ -907,15 +972,16 @@ export class WatchSkin {
       e.preventDefault();
       const v0 = v.volume, m0 = v.muted, up = e.deltaY < 0;
       setTimeout(() => {
-        if (v.volume !== v0 || v.muted !== m0) return;
+        if (signal.aborted || !v.isConnected || v.volume !== v0 || v.muted !== m0) return;
         const n = Math.min(1, Math.max(0, Math.round((v0 + (up ? 0.1 : -0.1)) * 10) / 10));
         if (up && v.muted) v.muted = false;
         v.volume = n;
         volTip(`音量 ${Math.round(n * 100)}%`);
       }, 0);
-    }, { passive: false, capture: true });
+    }, { passive: false, capture: true, signal });
     let tipEl: HTMLElement | null = null, tipT = 0;
     const volTip = (text: string) => {
+      if (signal.aborted) return;
       const host = document.querySelector<HTMLElement>('.bpx-player-video-area') ?? document.body;
       if (tipEl?.parentElement !== host) {
         tipEl?.remove();
@@ -1011,45 +1077,49 @@ export class WatchSkin {
       v.addEventListener('ratechange', checkShortcut);
       v.addEventListener('loadstart', checkShortcut);
       volTip(`${n.toFixed(1)}×`);
-    }, true);
+    }, { capture: true, signal });
     if (this.kind === 'watch') syncVideo = this.watchVideo(volTip);
     this.screenSync = () => sync(true);
-    addEventListener('resize', () => { if (de.classList.contains('margin-webscroll')) webScroll(true); });
-    new MutationObserver(() => sync()).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-screen'] });
+    addEventListener('resize', () => { if (de.classList.contains('margin-webscroll')) webScroll(true); }, { signal });
+    const screenObserver = new MutationObserver(() => sync());
+    screenObserver.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-screen'] });
     if (this.kind === 'live') {
       const observeLive = () => {
-        new MutationObserver(() => sync()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        screenObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
         sync();
       };
       if (document.body) observeLive();
-      else document.addEventListener('DOMContentLoaded', observeLive, { once: true });
+      else document.addEventListener('DOMContentLoaded', observeLive, { once: true, signal });
     }
-    every(1000, () => { sync(); applyRememberedSpeed(); }); // 旧版播放器只改 class、不发 data-screen 变化，兜底轮询
+    const stopScreenSync = every(1000, () => { sync(); applyRememberedSpeed(); }); // 旧版播放器只改 class、不发 data-screen 变化，兜底轮询
     // v0.43 自动网页全屏；v0.47 宽屏模式：每个视频进来一次，用户自己退出后同一视频不再强开
     const keyOf = () => location.pathname.match(/BV\w+|ep\d+|ss\d+/)?.[0] ?? location.search;
     const webBtn = () => document.querySelector<HTMLElement>('.bpx-player-ctrl-web, .bilibili-player-video-btn-webscreen, [aria-label="网页全屏"]');
     const wideBtn = () => document.querySelector<HTMLElement>('.bpx-player-ctrl-wide, .bilibili-player-video-btn-widescreen, [aria-label="宽屏"]');
+    let alignFrame = 0;
     const alignWide = (bv: string, startY: number) => {
       if (startY > 4) return;
+      cancelAnimationFrame(alignFrame);
       const started = performance.now();
       let stableSince = started, lastTop = NaN, lastHeight = NaN, entered = playerScreen() === 'wide';
       const align = () => {
-        if (!this.settings.wide || this.settings.autoWeb || hasCommentHash() || keyOf() !== bv || document.fullscreenElement || Math.abs(scrollY - startY) > 2) return;
+        alignFrame = 0;
+        if (signal.aborted || !this.settings.wide || this.settings.autoWeb || hasCommentHash() || keyOf() !== bv || document.fullscreenElement || Math.abs(scrollY - startY) > 2) return;
         const p = player(), screen = playerScreen(), now = performance.now();
         if (!p || screen !== 'wide') {
-          if (!entered && screen === 'normal' && now - started < 1000) requestAnimationFrame(align);
+          if (!entered && screen === 'normal' && now - started < 1000) alignFrame = requestAnimationFrame(align);
           return;
         }
         entered = true;
         const r = p.getBoundingClientRect();
         if (r.top !== lastTop || r.height !== lastHeight) { stableSince = now; lastTop = r.top; lastHeight = r.height; }
-        if (now - stableSince < 120 && now - started < 1000) { requestAnimationFrame(align); return; }
+        if (now - stableSince < 120 && now - started < 1000) { alignFrame = requestAnimationFrame(align); return; }
         const top = Math.max(this.settings.headerStatic ? 16 : this.host.getBoundingClientRect().bottom + 12, (innerHeight - r.height) / 2);
         scrollTo({ top: Math.max(0, scrollY + r.top - top), behavior: 'instant' });
       };
-      requestAnimationFrame(align);
+      alignFrame = requestAnimationFrame(align);
     };
-    every(800, () => {
+    const stopAutoMode = every(800, () => {
       const bv = keyOf();
       const needsWeb = this.settings.autoWeb && bv !== this.autoDone;
       const needsWide = this.settings.wide && !this.settings.autoWeb && !this.settings.watchHdLayout && bv !== this.wideDone;
@@ -1075,8 +1145,29 @@ export class WatchSkin {
         if (!hasCommentHash()) alignWide(bv, startY);
       }
     }, { immediate: true });
-    document.addEventListener('fullscreenchange', () => sync());
-    document.addEventListener('click', () => requestAnimationFrame(() => syncLeftRaise()), { passive: true });
+    document.addEventListener('fullscreenchange', () => sync(), { signal });
+    let clickFrame = 0;
+    document.addEventListener('click', () => {
+      if (!clickFrame) clickFrame = requestAnimationFrame(() => { clickFrame = 0; syncLeftRaise(); });
+    }, { passive: true, signal });
+    document.addEventListener('margin:page-dispose', () => {
+      lifetime.abort();
+      stopScreenSync();
+      stopAutoMode();
+      screenObserver.disconnect();
+      bgmObserver.disconnect();
+      leftObserver.disconnect();
+      leftContainer?.classList.remove('margin-left-raise');
+      cancelAnimationFrame(alignFrame);
+      cancelAnimationFrame(clickFrame);
+      clearTimeout(tipT);
+      tipEl?.remove();
+      releaseShortcut();
+      webScroll(false);
+      wide(false);
+      de.classList.remove('margin-webscreen');
+      this.bg.hold('screen', false);
+    }, { once: true });
     sync();
   }
 
@@ -1207,7 +1298,7 @@ export class WatchSkin {
       if (!observedPlayer || !observedPlayer.isConnected) observePlayer();
     });
     playerMo.observe(de, { childList: true, subtree: true });
-    addEventListener('margin:page-dispose', () => {
+    document.addEventListener('margin:page-dispose', () => {
       ac.abort();
       cancelAnimationFrame(scrollFrame);
       cancelAnimationFrame(resizeFrame);

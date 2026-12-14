@@ -20,7 +20,9 @@ export interface DynReserve {
   button?: { type: number; status: number; check?: ReserveStyle; uncheck?: ReserveStyle; jump_style?: ReserveStyle };
 }
 export interface Dyn {
-  id: string; type: string; author: string; face: string; mid: BiliId; authorUrl?: string; ts: number; time: string;
+  id: string; type: string; author: string; face: string; mid: BiliId; ts: number; time: string;
+  /** 点头像 / 名字去哪：普通 UP 是个人空间；剧集、合集等作者不是普通账号，取接口的 module_author.jump_url */
+  authorUrl: string;
   text: string; emotes?: Record<string, string>; richText?: DynText[]; title?: string;
   video?: { bvid: string; title: string; cover: string; dur: string; play: string; danmaku?: string; desc: string; ad?: boolean };
   pics: string[];
@@ -80,11 +82,9 @@ export function toDyn(it: any): Dyn | null {
   const emotes = Object.fromEntries((desc?.rich_text_nodes ?? []).filter((n: any) => n?.emoji?.icon_url)
     .map((n: any): [string, string] => [n.orig_text || n.text || n.emoji.text, https(n.emoji.icon_url)]).filter(([token]: [string, string]) => token));
   const id = it.id_str != null ? String(it.id_str).trim() : '';
-  const authorUrl = positiveId(a.mid) ? `https://space.bilibili.com/${a.mid}` : https(a.jump_url);
   const out: Dyn = {
-    id, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0,
-    ...(authorUrl ? { authorUrl } : {}),
-    ts: Number(a.pub_ts) || 0, time: a.pub_time ?? '',
+    id, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0, ts: Number(a.pub_ts) || 0, time: a.pub_time ?? '',
+    authorUrl: positiveId(a.mid) ? `https://space.bilibili.com/${a.mid}` : '',
     text, emotes, richText: nodes.length && nodes.map((n) => n.text).join('').trim() === text ? nodes : undefined,
     title: cleanText(opus?.title) || cleanText(m.module_title?.text) || cleanText(it.basic?.title) || undefined, pics: [],
     stat: { comment: s.comment?.count ?? 0, forward: s.forward?.count ?? 0, like: s.like?.count ?? 0 },
@@ -128,6 +128,14 @@ export function toDyn(it: any): Dyn | null {
     out.link = { title: lk.title ?? '', cover: https(lk.cover), desc: lk.desc ?? lk.sub_title ?? lk.label ?? '', url: https(lk.jump_url), kind };
     if (out.link.url) out.url = out.link.url;
   }
+  // 普通 UP 保持进自己的空间首页，剧集作者缺少有效主页时使用卡片的剧集地址。
+  const authorJump = https(a.jump_url);
+  const authorTarget = authorJump ? new URL(authorJump) : undefined;
+  const ownPath = `/${out.mid}`;
+  const pointsToOwnSpace = authorTarget?.origin === 'https://space.bilibili.com'
+    && (authorTarget.pathname === ownPath || authorTarget.pathname.startsWith(`${ownPath}/`));
+  if (authorJump && !pointsToOwnSpace) out.authorUrl = authorJump;
+  else if (a.type === 'AUTHOR_TYPE_PGC') out.authorUrl = https(major.pgc?.jump_url) || out.authorUrl;
   const ugc = d.additional?.ugc;
   const ugcUrl = https(ugc?.jump_url);
   if (/^https:\/\//.test(ugcUrl)) {

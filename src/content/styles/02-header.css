@@ -141,5 +141,11 @@
 .bg[data-composite] .bg-scrim { display: none; }
 /* 汇流的 2D 点线层：合成模式下 GL 自己处理强度，叠层按强度单独变淡 */
 .bg[data-composite] canvas.gate { opacity: var(--bg-o, .6); }
-.bg-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--canvas) 55%, transparent) 55%, color-mix(in srgb, var(--canvas) 88%, transparent)); }
+.bg-scrim {
+  position: absolute;
+  inset: 0;
+  background-color: var(--canvas);
+  mask-image: linear-gradient(180deg, transparent, #0008 55%, #000e);
+}
+.theme-fading .bg-scrim { transition: background-color var(--fade) ease; }
 .app:not([data-bg="off"]) .card .body { text-shadow: 0 0 18px var(--canvas); }

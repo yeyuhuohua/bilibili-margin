@@ -50,7 +50,7 @@ try {
     };
     window.chrome = { ...window.chrome,
       storage: { local, onChanged: { addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn) } },
-      runtime: { getURL: path => 'https://margin-assets.test/' + path, getManifest: () => manifest, sendMessage: async () => ({ ok: true }) },
+      runtime: { id: 'offline-extension', getURL: path => 'https://margin-assets.test/' + path, getManifest: () => manifest, sendMessage: async () => ({ ok: true }) },
     };
     sessionStorage.setItem('margin:intro-played', '1');
   };

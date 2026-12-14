@@ -1,3 +1,7 @@
+/**
+ * Home Hero main search: rotating trending-search placeholder, focus dimming, a suggestion panel that grows downward from the input
+ * (history chips + trending + suggestions), text dissolving into canvas particles on Enter; references 21st "Placeholders And Vanish Input" and "Morphing Search".
+ */
 import { every } from '../sched';
 import { openBili } from '../navigation';
 import { forgetSearch, hotSearch, rememberSearch, searchHistory, searchUrl, suggest, type Hot } from '../api/search';
@@ -198,8 +202,13 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
     box.dataset.open = 'false';
     input.setAttribute('aria-expanded', 'false');
     app().classList.remove('hs-open');
-    ctrl?.abort();
+    cancelSuggestions();
+  }
+
+  function cancelSuggestions() {
     clearTimeout(timer);
+    ctrl?.abort();
+    ctrl = null;
   }
 
   const sync = () => {
@@ -211,15 +220,19 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
   }, 0));
   input.addEventListener('input', () => {
     sync();
-    if (!isOpen()) open();
+    cancelSuggestions();
+    sugg = [];
+    if (!isOpen()) open(); else render();
     const q = input.value.trim();
-    clearTimeout(timer);
-    ctrl?.abort();
-    if (!q) { sugg = []; render(); return; }
-    render();
+    if (!q) return;
     timer = window.setTimeout(async () => {
-      ctrl = new AbortController();
-      try { sugg = await suggest(q, ctrl.signal); if (input.value.trim() === q) render(); } catch { /* 取消或网络失败 */ }
+      const request = ctrl = new AbortController();
+      try {
+        const rows = await suggest(q, request.signal);
+        if (ctrl !== request || !isOpen() || input.value.trim() !== q) return;
+        sugg = rows;
+        render();
+      } catch { /* 取消或网络失败 */ }
     }, 120);
   });
   input.addEventListener('keydown', (e) => {
@@ -237,11 +250,11 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
       submit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (input.value && isOpen()) { input.value = ''; sync(); render(); } else { close(); input.blur(); }
+      if (input.value && isOpen()) { input.value = ''; cancelSuggestions(); sugg = []; sync(); render(); } else { close(); input.blur(); }
     }
   });
   clear.addEventListener('pointerdown', (e) => e.preventDefault());
-  clear.addEventListener('click', () => { input.value = ''; sync(); sugg = []; render(); input.focus(); });
+  clear.addEventListener('click', () => { input.value = ''; cancelSuggestions(); sugg = []; sync(); render(); input.focus(); });
   scrim.addEventListener('click', () => { close(); input.blur(); });
   box.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
 
@@ -307,8 +320,7 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
 
   const reset = () => {
     close();
-    clearTimeout(timer);
-    ctrl?.abort();
+    cancelSuggestions();
     input.blur();
     cancelAnimationFrame(vanishFrame);
     canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);

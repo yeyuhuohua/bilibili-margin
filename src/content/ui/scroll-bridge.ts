@@ -7,7 +7,7 @@
  * - `.app` 仍是主滚动容器，原有 `app.scrollTop` 读写与鼠标滚轮零延迟；
  * - 外部扩展滚动 `document.scrollingElement`（`html`）时立刻同步驱动 `.app.scrollTop`；
  * - `.app` 高频滚轮/触控板滚动期间不逐帧写 `html.scrollTop`（避免每帧强制回流原站文档），
- *   滚动停顿 36ms 后一次对齐 `html.scrollTop`，保证 Vimium 接管零偏差。
+ *   收到 scrollend 时对齐 `html.scrollTop`，否则在停顿 48ms 后对齐。
  */
 export const SCROLL_SPACER_ID = 'margin-scroll-spacer';
 
@@ -23,7 +23,6 @@ export function attachTakeoverScrollBridge(app: HTMLElement): () => void {
   let disposed = false;
   let heightFrame = 0;
   let syncHtmlTimer = 0;
-  let lastSyncAt = 0;
   let lastHeight = -1;
   let lastWrittenHtmlTop: number | null = null;
   let lastWrittenAppTop: number | null = null;
@@ -55,7 +54,6 @@ export function attachTakeoverScrollBridge(app: HTMLElement): () => void {
   const flushAppToHtml = () => {
     syncHtmlTimer = 0;
     if (disposed) return;
-    lastSyncAt = performance.now();
     const top = Math.round(app.scrollTop);
     syncHeight();
     if (Math.abs(de.scrollTop - top) > 0.5) {

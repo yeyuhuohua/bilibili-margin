@@ -65,6 +65,15 @@ const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'm
 const errors = [];
 try {
   await installMocks(ctx);
+  await ctx.addInitScript(() => {
+    if (!location.pathname.endsWith('/wallpaper.html')) return;
+    window.metaReads = 0;
+    const getAll = IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll = function (...args) {
+      if (this.name === 'meta' && this.transaction.db.name === 'margin-wallpapers') window.metaReads++;
+      return getAll.apply(this, args);
+    };
+  });
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const extId = new URL(worker.url()).host;
   await worker.evaluate(() => chrome.storage.local.set({
@@ -78,6 +87,54 @@ try {
   // 1) 打开动态壁纸库，上传本地 MP4 并核验实时预览与缩略图
   const managerUrl = `chrome-extension://${extId}/wallpaper.html`;
   await page.goto(managerUrl);
+  await page.locator('#stats').getByText(/共 0 项/).waitFor();
+  const bootReads = await page.evaluate(() => window.metaReads);
+
+  const managerStage = page.frameLocator('#stageFrame');
+  await managerStage.locator('#stage').waitFor({ state: 'attached' });
+  await page.evaluate(() => {
+    window.blockedStates = 0;
+    window.wakes = 0;
+    const child = document.querySelector('#stageFrame').contentWindow;
+    window.addEventListener('message', event => {
+      if (event.source !== child) return;
+      if (event.data?.reason === 'autoplay') window.blockedStates++;
+      if (event.data === 'observed-wake') window.wakes++;
+    });
+  });
+  const previewDocument = page.frames().find(frame => frame.url().endsWith('/wallpaper-stage.html'));
+  await previewDocument.evaluate(() => {
+    addEventListener('message', event => {
+      if (event.data?.margin === 'wp-wake') parent.postMessage('observed-wake', location.origin);
+      if (event.data === 'drain-wakes') parent.postMessage('wake-drained', location.origin);
+    });
+    for (let i = 0; i < 3; i++) parent.postMessage({
+      margin: 'wp-state', status: 'paused', reason: 'autoplay',
+    }, location.origin);
+  });
+  await page.waitForFunction(() => window.blockedStates === 3);
+  const wakeCounts = [];
+  for (const gesture of ['pointerdown', 'keydown']) {
+    await page.evaluate(async type => {
+      window.dispatchEvent(new Event(type));
+      // A round trip drains all earlier wake messages on the same channel.
+      const frame = document.querySelector('#stageFrame').contentWindow;
+      await new Promise(resolve => {
+        const receive = event => {
+          if (event.source !== frame || event.data !== 'wake-drained') return;
+          window.removeEventListener('message', receive);
+          resolve();
+        };
+        window.addEventListener('message', receive);
+        frame.postMessage('drain-wakes', location.origin);
+      });
+    }, gesture);
+    wakeCounts.push(await page.evaluate(() => window.wakes));
+  }
+  console.log('Manager boot reads and autoplay wakes:', bootReads, wakeCounts);
+  assert.equal(bootReads, 1);
+  assert.deepEqual(wakeCounts, [1, 1]);
+
   await page.locator('#fileInput').setInputFiles(sampleMp4);
   await page.locator('#libGrid .wcard').first().waitFor();
   assert.match(await page.locator('#libGrid .wcard .wtitle').first().textContent(), /sample-live-wallpaper/);
@@ -452,32 +509,44 @@ try {
   // Exercise the capture pipeline without interacting with the OS sharing picker.
   await page.evaluate(() => {
     const channel = new BroadcastChannel('margin-wallpaper-audio');
-    let track;
     channel.onmessage = ({ data }) => {
       if (data instanceof Float32Array && data.length === 128 && Math.max(...data) > 0.1) {
         document.body.dataset.heardWallpaperTone = 'true';
-      } else if (data === null && track?.readyState === 'ended') {
+      } else if (data === null && document.body.dataset.heardWallpaperTone === 'true') {
         document.body.dataset.wallpaperAudioStopped = 'true';
         channel.close();
       }
     };
+  });
+  const audioButton = page.locator('#wallpaperAudioBtn');
+  const opening = page.waitForEvent('popup');
+  await audioButton.click();
+  const owner = await opening;
+  await owner.waitForURL('**/wallpaper-audio.html');
+  await owner.evaluate(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
       const context = new AudioContext();
       const output = context.createMediaStreamDestination();
       const tone = context.createOscillator();
       tone.connect(output);
       tone.start();
-      track = output.stream.getAudioTracks()[0];
+      window.captureTrack = output.stream.getAudioTracks()[0];
+      window.toneContext = context;
       await context.resume();
       return output.stream;
     };
   });
-  const audioButton = page.locator('#wallpaperAudioBtn');
-  await audioButton.click();
+  await owner.locator('#wallpaperAudioBtn').click();
   await page.waitForFunction(() => document.body.dataset.heardWallpaperTone === 'true');
+  await page.waitForFunction(() => document.querySelector('#wallpaperAudioBtn').getAttribute('aria-pressed') === 'true');
+  assert.equal(await page.evaluate(() =>
+    navigator.locks.request('margin-wallpaper-audio', { ifAvailable: true }, lock => !!lock)), false);
   await audioButton.click();
   await page.waitForFunction(() => document.body.dataset.wallpaperAudioStopped === 'true');
+  await owner.waitForFunction(() => window.captureTrack?.readyState === 'ended');
+  await page.waitForFunction(() => document.querySelector('#wallpaperAudioBtn').getAttribute('aria-pressed') === 'false');
   assert.equal(await audioButton.getAttribute('aria-pressed'), 'false');
+  await owner.evaluate(() => window.toneContext.close());
   console.log('PASS shared audio produces live frequency bands and disconnect releases the track');
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);

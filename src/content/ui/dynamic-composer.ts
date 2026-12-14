@@ -1,4 +1,9 @@
+/**
+ * Dynamic post composer sheet: text + up to 9 images (pick / paste, uploaded one by one), publish with Ctrl/⌘+Enter;
+ * on success calls back with the dyn id and toasts; controls locked while busy, draft preserved.
+ */
 import { publishDynamic, requireDynamicLogin, uploadDynamicImage, validateDynamicImage, type DynamicPicture } from '../api/dynamic-publish';
+import { onPersonalDispose } from '../api/account';
 import { h, icon, ICONS } from '../dom';
 import { createSheet, type Sheet } from './sheet';
 import { decorateSendButton } from './send-button';
@@ -35,7 +40,13 @@ export function createDynamicComposer(app: HTMLElement, onPublished: (id: string
   app.append(sheet.el); decorateSendButton(send);
   type Image = { file: File; preview: string; uploaded?: DynamicPicture };
   const images: Image[] = [];
-  let busy = false;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  let busy = false, focusFrame = 0;
+  const clearImages = () => {
+    for (const image of images) URL.revokeObjectURL(image.preview);
+    images.length = 0;
+  };
   const savedDraft = readDraft();
   if (savedDraft) {
     text.value = savedDraft;
@@ -61,7 +72,7 @@ export function createDynamicComposer(app: HTMLElement, onPublished: (id: string
     sync();
   };
   const addFiles = (files: File[]) => {
-    if (busy || !files.length) return;
+    if (busy || signal.aborted || !files.length) return;
     if (images.length + files.length > 9) { status.textContent = '最多添加 9 张图片'; return; }
     try { files.forEach(validateDynamicImage); } catch (error) { status.textContent = (error as Error).message; return; }
     for (const selected of files) images.push({ file: selected, preview: URL.createObjectURL(selected) });
@@ -107,27 +118,42 @@ export function createDynamicComposer(app: HTMLElement, onPublished: (id: string
   });
   sheet.el.addEventListener('keydown', event => { if (busy && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); } });
   send.addEventListener('click', async () => {
-    if (busy || send.disabled) return;
+    if (busy || send.disabled || signal.aborted) return;
     emojiTools.close();
     busy = true; sync(); status.textContent = '正在确认登录状态…';
     try {
       await requireDynamicLogin();
-      for (let i = 0; i < images.length; i++) {
-        status.textContent = `正在上传图片 ${i + 1}/${images.length}…`;
-        images[i].uploaded ??= await uploadDynamicImage(images[i].file);
+      if (signal.aborted) return;
+      for (const [index, image] of images.entries()) {
+        status.textContent = `正在上传图片 ${index + 1}/${images.length}…`;
+        image.uploaded ??= await uploadDynamicImage(image.file);
+        if (signal.aborted) return;
       }
       status.textContent = '正在发布…';
       const id = await publishDynamic(text.value, images.map(item => item.uploaded!));
-      text.value = ''; writeDraft(''); images.forEach(item => URL.revokeObjectURL(item.preview)); images.length = 0; render();
+      if (signal.aborted) return;
+      text.value = ''; writeDraft(''); clearImages(); render();
       status.textContent = ''; busy = false; sync(); sheet.close(); toast(app, '动态已发布'); onPublished(id);
-    } catch (error) { status.textContent = (error as Error).message || '发布失败，草稿已保留'; }
-    finally { busy = false; sync(); }
+    } catch (error) { if (!signal.aborted) status.textContent = (error as Error).message || '发布失败，草稿已保留'; }
+    finally { busy = false; if (!signal.aborted) sync(); }
   });
   sync();
   const open = sheet.open;
-  sheet.open = () => { open(); requestAnimationFrame(() => { if (sheet.isOpen()) text.focus({ preventScroll: true }); }); };
+  sheet.open = () => {
+    if (signal.aborted) return;
+    open();
+    cancelAnimationFrame(focusFrame);
+    focusFrame = requestAnimationFrame(() => { if (sheet.isOpen()) text.focus({ preventScroll: true }); });
+  };
   const close = sheet.close;
   sheet.close = () => { emojiTools.close(); close(); };
-  addEventListener('pagehide', () => images.forEach(item => URL.revokeObjectURL(item.preview)), { once: true });
+  const dispose = () => {
+    lifetime.abort();
+    sheet.close();
+    cancelAnimationFrame(focusFrame);
+    clearImages();
+  };
+  onPersonalDispose(dispose, { once: true, signal });
+  addEventListener('pagehide', e => { if (!e.persisted) dispose(); }, { signal });
   return sheet;
 }

@@ -18,6 +18,7 @@
 
 <p>
   <a href="https://github.com/jiuyang5354/bilibili-margin/releases/latest">下载扩展</a> ·
+  <a href="https://gitee.com/jiuyang5354/bilibili-margin">Gitee 镜像</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能">功能</a> ·
   <a href="#常见问题">常见问题</a> ·
@@ -56,7 +57,7 @@
 
 ## 快速开始
 
-1. 从 [最新版本](https://github.com/jiuyang5354/bilibili-margin/releases/latest) 下载 [`margin.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin.zip)，解压到固定文件夹。
+1. 从 [最新版本](https://github.com/jiuyang5354/bilibili-margin/releases/latest) 下载 [`margin.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin.zip)（国内可从 [Gitee 发行版](https://gitee.com/jiuyang5354/bilibili-margin/releases) 下载），解压到固定文件夹。
 2. 打开 `edge://extensions` 或 `chrome://extensions`，开启**开发者模式**。
 3. 点击**加载已解压的扩展程序**，选择包含 `manifest.json` 的文件夹。
 4. 打开或刷新 [B 站](https://www.bilibili.com/)。
@@ -72,9 +73,18 @@
 
 加 `-InstallTask` 可为当前用户创建每三天中午检查一次的计划任务。请保留脚本路径，可在任务计划程序中删除对应的 `MARGIN update` 任务。脚本核对官方 Release 的 SHA-256，遇到新增权限会暂停，原因记录在扩展目录旁的 `margin-update-*.log`。成功后在浏览器中重新加载扩展。原文件保存在同级的 `margin.backup-旧版本号`（前缀随目录名变化），确认新版可用后可自行清理。如替换时意外断电，可将备份目录改回原名恢复。
 
-**Firefox（140 及以上）**：从 [Firefox 附加组件商店安装](https://addons.mozilla.org/en-US/firefox/addon/%E6%98%A0%E9%97%B4-margin/)（推荐，可长期使用并自动更新）。备用方式：下载 [`margin-firefox.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin-firefox.zip)（直链，始终是最新版），打开 `about:debugging#/runtime/this-firefox`，点击**临时载入附加组件**，选择这个 zip；临时载入的扩展在重启 Firefox 后会被移除。
+**Firefox（140 及以上）**：从 [Firefox 附加组件商店安装](https://addons.mozilla.org/en-US/firefox/addon/%E6%98%A0%E9%97%B4-margin/)（推荐，可长期使用并自动更新）。备用方式：下载 [`margin-firefox.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin-firefox.zip)（直链，始终是最新版；国内可从 [Gitee 发行版](https://gitee.com/jiuyang5354/bilibili-margin/releases) 下载），打开 `about:debugging#/runtime/this-firefox`，点击**临时载入附加组件**，选择这个 zip；临时载入的扩展在重启 Firefox 后会被移除。
 
 其他 Chromium 内核浏览器（Brave、Opera、Vivaldi、Arc 等）可以按 Chrome 的步骤安装，但未逐一测试。Safari 暂不支持。
+
+### 开发版尝鲜
+
+稳定版可从上方商店或 [GitHub Latest](https://github.com/jiuyang5354/bilibili-margin/releases/latest) 安装。想试用 [dev 分支](https://github.com/jiuyang5354/bilibili-margin/tree/dev) 的改动，请登录 GitHub，打开[开发版构建记录](https://github.com/jiuyang5354/bilibili-margin/actions/workflows/build.yml?query=branch%3Adev+event%3Apush)，选择最近一次成功的构建，在 **Artifacts** 下载并解压 **dev-preview**。
+
+- Chrome / Edge（Chromium 111 及以上）：再解压其中的 `margin.zip`，在扩展管理页开启开发者模式，加载含 `manifest.json` 的文件夹。
+- Firefox：在 `about:debugging#/runtime/this-firefox` 临时载入其中的 `margin-firefox.zip`，重启浏览器后需重新载入。
+
+尝鲜包按提交构建，反馈时请附上构建记录链接。日常 PR 和稳定版发布流程见[贡献指南](CONTRIBUTING.md)。
 
 ## 功能
 
@@ -112,11 +122,11 @@
 
 ### 会自动更新吗？
 
-手动加载的解压版需要按上面的步骤更新；弹窗会提示 GitHub 新版本。从 Edge 商店安装的版本由浏览器分发审核通过的更新。
+手动加载的解压版需要按上面的步骤更新。允许外部辅助服务后，弹窗会提示 GitHub 新版本。遇到 GitHub API 限流时，设置会显示重试时间，也可选择授权按 GitHub 发布页检查，或打开 Gitee 下载页。从 Edge 商店安装的版本由浏览器分发审核通过的更新。
 
 ### 动态背景是否一直运行？
 
-页面可见且有显卡加速时，背景在滚动、视频播放和打开抽屉期间保持动态；标签页隐藏时暂停，并遵循系统的“减少动态效果”设置。无显卡加速时保留静态保护，避免软件绘制拖慢页面。开场动画覆盖页面时会暂缓底层背景绘制。渲染采用自适应调度，实际帧率取决于设备和页面负载，不保证所有场景固定 60fps。参见[性能说明](docs/performance-v0.31.0.md)。
+页面可见且有显卡加速时，内置动态背景通常在滚动和打开抽屉时继续绘制。壁纸库的动态壁纸会在滚动时短暂停顿。普通播放页的视频播放期间会暂停背景绘制，聆听模式另有控制。标签页隐藏时暂停，并遵循系统的“减少动态效果”设置。无显卡加速时保留静态保护，避免软件绘制拖慢页面。开场动画覆盖页面时会暂缓底层背景绘制。渲染采用自适应调度，实际帧率取决于设备和页面负载，不保证所有场景固定 60fps。参见[性能说明](docs/performance-v0.31.0.md)。
 
 ## 隐私
 

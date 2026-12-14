@@ -7,7 +7,8 @@
  * 默认关闭（设置里的更新周期为 0），且只面向解压安装：商店安装的版本带 update_url，
  * 由浏览器自己更新，这里直接不查。
  */
-import { checkRelease, newerRelease } from '../shared/releases';
+import { newerRelease } from '../shared/releases';
+import { checkRelease } from './release-check';
 import { loadSettings } from '../shared/settings';
 import { clearReminder, isReleaseUrl, readReminder, writeReminder } from '../shared/update-reminder';
 
@@ -66,8 +67,9 @@ async function clearBadge(): Promise<void> {
 /** 一次完整的检查：发现新版本 → 记下来 → 打角标 */
 export async function runCheck(): Promise<void> {
   if (!await enabledInterval()) return;
-  let info;
-  try { info = await checkRelease(true); } catch { return; }
+  const result = await checkRelease('manual');
+  if (result.status !== 'current' && result.status !== 'cached') return;
+  const { info } = result;
   if (!await enabledInterval()) return;
   const current = chrome.runtime.getManifest().version;
   if (!newerRelease(info.tag, current)) {

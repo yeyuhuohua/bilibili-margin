@@ -10,7 +10,7 @@ const extension = resolve(process.env.SMOKE_EXT || 'dist');
 const out = resolve(process.env.SMOKE_OUT || 'tests/artifacts/update-reminder');
 mkdirSync(out, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
-const nextVersion = manifest.version.split('.').map((part, i) => (i === 2 ? Number(part) + 1 : Number(part))).join('.');
+const nextVersion = manifest.version.split('.').slice(0, 3).map((part, i) => (i === 2 ? Number(part) + 1 : Number(part))).join('.');
 const releaseUrl = `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${nextVersion}`;
 
 const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'margin-reminder-')), {
@@ -32,7 +32,8 @@ try {
   await installMocks(context);
   await context.route('https://api.github.com/repos/jiuyang5354/bilibili-margin/releases/latest', route => route.fulfill({
     contentType: 'application/json',
-    body: JSON.stringify({ tag_name: `v${nextVersion}`, name: `v${nextVersion}`, html_url: releaseUrl }),
+    headers: { 'access-control-allow-origin': '*' },
+    body: JSON.stringify({ tag_name: `v${nextVersion}`, name: `v${nextVersion}`, html_url: releaseUrl, draft: false, prerelease: false }),
   }));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': { intro: false, theme: 'light', bg: { mode: 'off' } } }));

@@ -1,3 +1,7 @@
+/**
+ * Plays the Glass Reveal intro, loaded on demand by the home app. Owns the intro overlay, WebGL
+ * engine setup, skip handling, and cleanup.
+ */
 import { setIntroActive, SESSION_KEY } from '../../intro-gate';
 import { BILI, BILI_TIGHT } from './logo';
 export { BILI, BILI_TIGHT };

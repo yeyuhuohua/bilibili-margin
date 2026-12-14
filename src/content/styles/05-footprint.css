@@ -202,70 +202,7 @@
   .fp-strip { margin: 0 -16px -6px; padding: 4px 24px 10px 16px; }
 }
 .theme-fading { transition: background-color var(--fade) cubic-bezier(.65, 0, .35, 1) !important; }
-.theme-fading :is(.top, .bar, .hero-search, .fp-card, .sheet, .sheet-head, .search, .tabs, .tab, .act, .card, .meta, .eyebrow, .status) { transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke !important; transition-duration: var(--fade) !important; transition-timing-function: cubic-bezier(.65, 0, .35, 1) !important; transition-delay: 0s !important; }
-/* 日月主题切换（21st Sun Moon Theme Toggle，原生移植） */
-/* 圆形玻璃日月开关，粒子与弹簧由 sun-moon.ts 按需更新。 */
-.ts *, .ts *::before, .ts *::after { box-sizing: border-box; margin: 0; padding: 0; }
-.ts {
-  --toggle-size: 16px;
-  box-sizing: border-box; margin: 0;
-  appearance: none; position: relative; display: block; flex: none;
-  width: 5.5em; height: 2.75em; padding: 0; border: 0;
-  border-radius: 999px; background: none; font-size: var(--toggle-size);
-  cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
-}
-.ts:focus-visible { outline: 2px solid #8b9cff; outline-offset: 8px; }
-.ts.dragging { cursor: grabbing; }
-.ts.moving .ts-sm { will-change: transform; }
-.ts.moving .ts-glass-light, .ts.moving .ts-edge { will-change: opacity; }
-.ts-c { position: absolute; inset: 0; border-radius: 999px; }
-.ts > .ts-c { transition: transform 140ms cubic-bezier(.23, 1, .32, 1), background-color .4s cubic-bezier(1, 0, .4, 1), box-shadow .4s cubic-bezier(1, 0, .4, 1); }
-.ts.pressing .ts-c { transform: scale(1.015, .975); }
-.ts-sm {
-  --thumb-size: 2em;
-  position: absolute; top: calc((100% - var(--thumb-size)) / 2); left: calc((2.75em - var(--thumb-size)) / 2); width: var(--thumb-size); height: var(--thumb-size);
-  border-radius: 999px; transform: translateX(0);
-  background: linear-gradient(152deg, #777c8b57, #34364145 52%, #70799b52);
-  border: 1px solid #d4daff32;
-  box-shadow: inset 0 .012em .025em #ffffff65, inset .012em 0 .04em #e4e9ff24, inset -.015em 0 .05em #bccaff21, 0 .11em .23em #0004;
-  pointer-events: none;
-}
-.ts-sm::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit;
-  background-image: var(--glass-grain); background-size: 64px 64px;
-  opacity: .025; mix-blend-mode: soft-light;
-}
-.ts-glass-light {
-  position: absolute; inset: -1px; border-radius: inherit; opacity: 0;
-  background: linear-gradient(150deg, #f5f1e8e8, #efeee8f5 55%, #ecebe7fa);
-  box-shadow: inset 0 .015em .03em #fff9, inset .015em 0 .04em #fff5, inset -.02em -.02em .06em #fff8, -.1em .16em .3em #625e5138;
-}
-.ts-edge { position: absolute; inset: 0; border-radius: inherit; }
-.ts-edge-night {
-  opacity: 1;
-  background: radial-gradient(ellipse 105% 75% at 50% 110%, #f3fafc 0%, #deeff7f5 14%, #a6cdded6 31%, #82b5ce48 59%, #82b5ce00 85%);
-  box-shadow: 0 .08em .11em -.04em #c1e3f2d6, 0 .2em .32em -.08em #75adcb99, 0 .3em .75em -.1em #6998b152;
-}
-.ts-edge-day {
-  opacity: 0;
-  background: radial-gradient(ellipse 110% 75% at 50% -8%, #fff2d5ed, #e8ce9ac9 22%, #d6b27460 51%, #d6b27400 80%);
-  box-shadow: 0 -.07em .11em -.04em #f2d9aec8, 0 -.2em .36em -.08em #cfad738c, 0 -.32em .75em -.1em #c1a17148;
-}
-.ts-edge::before, .ts-edge::after {
-  content: ""; position: absolute; border-radius: inherit;
-  border: .025em solid #f5faff; box-shadow: 0 0 .06em #fff, 0 0 .16em #b7dce9;
-  mask-image: linear-gradient(0deg, #000 6%, #000b 20%, transparent 43%);
-}
-.ts-edge::before { inset: -.008em; }
-.ts-edge::after { inset: -.045em; }
-.ts-edge-day::before, .ts-edge-day::after {
-  border-color: #fff9e9; box-shadow: 0 0 .06em #fff2cf, 0 0 .16em #d9bc88;
-  mask-image: linear-gradient(180deg, #000 6%, #000b 20%, transparent 43%);
-}
-.ts-sm canvas { position: absolute; inset: 19%; width: 62%; height: 62%; }
-.app.margin-reduce .ts-c, .app.margin-ui-still .ts-c { transition: none; }
-.app.margin-reduce .ts.pressing .ts-c, .app.margin-ui-still .ts.pressing .ts-c { transform: none; }
+.theme-fading :is(.top, .bar, .hero-search, .fp-card, .sheet, .sheet-head, .search, .tabs, .tab, .act, .card, .meta, .eyebrow, .status) { transition-property: color, background-color, border-color !important; transition-duration: var(--fade) !important; transition-timing-function: cubic-bezier(.65, 0, .35, 1) !important; transition-delay: 0s !important; }
 @media (prefers-reduced-motion: reduce) {
-  .ts-c, .et-btn, .et-btn > span { transition: none !important; }
-  .ts.pressing .ts-c { transform: none; }
+  .et-btn, .et-btn > span { transition: none !important; }
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
-  loadSettings, saveSettings, onSettingsChange, writeSettings, sanitizeSettings, normalizeHomeOrder,
+  loadSettings, saveSettings, resetSettings, onSettingsChange, writeSettings, sanitizeSettings, normalizeHomeOrder, setSettingsMembership, replaceSettings,
   cleanFont, cleanHost, DEFAULTS, clampPaletteSpeed, redesignEnabled,
 } from '../../src/shared/settings';
 
@@ -59,6 +59,39 @@ describe('settings 迁移（merge / loadSettings）', () => {
       theme: 'dark', privacyExternal: true, filters: { ups: ['42'], minViews: 25 }, bg: { shader: 'gate', mode: 'fixed' },
     });
   });
+  it.each([true, false])('重置保留写入队列中最新的搜索历史开关 %s', async searchHistory => {
+    await saveSettings({ searchHistory: !searchHistory });
+    await Promise.all([saveSettings({ searchHistory, msgRemind: !DEFAULTS.msgRemind }), resetSettings()]);
+    expect(await loadSettings()).toEqual({ ...DEFAULTS, searchHistory });
+  });
+  it('同一队列合并不同页面与列表成员，完整配置仍按原语义替换', async () => {
+    await Promise.all([
+      setSettingsMembership({ key: 'pageOff', item: 'live', included: true }),
+      setSettingsMembership({ key: 'pageOff', item: 'watch', included: true }),
+      setSettingsMembership({ key: 'homeHide', item: 'author', included: true }),
+      setSettingsMembership({ key: 'homeHide', item: 'date', included: true }),
+      setSettingsMembership({ key: 'headHide', item: '收藏', included: true }),
+      setSettingsMembership({ key: 'headHide', item: '稍后', included: true }),
+    ]);
+    expect(await loadSettings()).toMatchObject({ pageOff: ['live', 'watch'], homeHide: ['date', 'author'], headHide: ['收藏', '稍后'] });
+    await Promise.all((['follow', 'like', 'coin'] as const).map(item =>
+      setSettingsMembership({ key: 'classicSources', item, included: false })));
+    expect((await loadSettings()).classicSources).toEqual(['fav']);
+    await expect(setSettingsMembership({ key: 'classicSources', item: 'fav', included: false })).rejects.toThrow();
+    expect((await loadSettings()).classicSources).toEqual(['fav']);
+    await setSettingsMembership({ key: 'pageOff', item: 'watch', included: false });
+    expect((await loadSettings()).pageOff).toEqual(['live']);
+    await replaceSettings({ ...DEFAULTS, pageOff: ['home'], homeOrder: normalizeHomeOrder(['feed', 'hero']) });
+    expect(await loadSettings()).toMatchObject({ pageOff: ['home'], homeHide: [], headHide: [], homeOrder: ['feed', 'hero', 'dash', 'toolbar', 'footer'] });
+  });
+
+  it('拒绝队列里的无效成员，后续合法请求仍可写入', async () => {
+    const rejected = writeSettings({ margin: 'settings', membership: { key: 'pageOff', item: 'unknown' as never, included: true } });
+    const valid = setSettingsMembership({ key: 'pageOff', item: 'watch', included: true });
+    await expect(rejected).rejects.toThrow('设置选项无效');
+    expect((await valid).pageOff).toEqual(['watch']);
+  });
+
   it('按页面重设计默认保持现状，保存和导入仅接受已知页面', async () => {
     expect((await loadSettings()).pageOff).toEqual([]);
     await saveSettings({ pageOff: ['home', 'feed'] });

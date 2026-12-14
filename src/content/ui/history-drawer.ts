@@ -1,5 +1,10 @@
+/**
+ * History drawer: right-side panel that paginates Bilibili watch history, used by shell.ts and the space page hooks space-hooks.ts;
+ * see the block comment below for why it deliberately does not reuse drawer.ts's spring implementation.
+ */
 import { parseVideoUrl } from '../../shared/video-modal';
 import { historyList, type Cursor, type HistItem } from '../api/history';
+import { onPersonalDispose } from '../api/account';
 import { fmtAgo, h, icon, ICONS } from '../dom';
 import { containModalFocus } from './modal-focus';
 import { openVideoModal } from './video-modal';
@@ -64,9 +69,11 @@ export function createHistoryDrawer(): Panel {
   let previousOverflow = '';
   let previousBodyOverflow = '';
   let stopFocus: (() => void) | null = null;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
 
   function open(): void {
-    if (isOpen) return;
+    if (isOpen || signal.aborted) return;
     isOpen = true;
     clearTimeout(closeTimer);
     closeTimer = 0;
@@ -89,7 +96,7 @@ export function createHistoryDrawer(): Panel {
     panel.focus({ preventScroll: true });
     if (!loaded) void load();
   }
-  function close(): void {
+  function close(immediate = false): void {
     if (!isOpen) return;
     isOpen = false;
     cancelAnimationFrame(openFrame);
@@ -103,7 +110,8 @@ export function createHistoryDrawer(): Panel {
     el.style.pointerEvents = 'none';
     if (scrollRoot) scrollRoot.style.overflow = previousOverflow;
     document.body.style.overflow = previousBodyOverflow;
-    closeTimer = window.setTimeout(() => { el.hidden = true; closeTimer = 0; }, 360);
+    if (immediate) el.hidden = true;
+    else closeTimer = window.setTimeout(() => { el.hidden = true; closeTimer = 0; }, 360);
   }
 
   const applyFilter = () => {
@@ -162,11 +170,12 @@ export function createHistoryDrawer(): Panel {
   }
 
   async function load(): Promise<void> {
-    if (loading || done) return;
+    if (loading || done || signal.aborted) return;
     loading = true;
     more.textContent = '加载中…';
     try {
       const r = await historyList('all', cursor);
+      if (signal.aborted) return;
       cursor = r.cursor;
       if (!r.list.length && !body.children.length) {
         body.append(h('p', { style: 'opacity:.6;font-size:13px;padding:20px 4px' }, '还没有观看记录'));
@@ -178,6 +187,7 @@ export function createHistoryDrawer(): Panel {
       more.style.display = done ? 'none' : 'block';
       more.textContent = '加载更多';
     } catch {
+      if (signal.aborted) return;
       body.append(h('p', { style: 'opacity:.6;font-size:13px;padding:20px 4px' }, '没取到历史记录，登录 B 站后再试'));
       done = true;
       more.style.display = 'none';
@@ -187,5 +197,11 @@ export function createHistoryDrawer(): Panel {
   }
 
   more.onclick = () => { more.style.display = 'none'; void load(); };
+  onPersonalDispose(() => {
+    lifetime.abort();
+    close(true);
+    clearTimeout(closeTimer);
+    el.hidden = true;
+  }, { once: true, signal });
   return { el, open, close };
 }

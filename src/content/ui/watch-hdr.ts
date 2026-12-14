@@ -1,4 +1,8 @@
 /// <reference types="@webgpu/types" />
+/**
+ * Enhances SDR playback with a WebGPU highlight pass and a CSS compatibility path. WatchSkin owns
+ * activation and strength selection, and the renderer handles recovery after device loss.
+ */
 import { loadSettings, saveSettings, type Settings } from '../../shared/settings';
 
 type Strength = Settings['hdrStrength'];
@@ -70,7 +74,11 @@ async function renderHdr(video: HTMLVideoElement, wrap: HTMLElement, signal: Abo
   }
   signal.throwIfAborted();
   if (context.getConfiguration?.()?.toneMapping?.mode !== 'extended') throw new Error('Extended HDR unavailable');
-  const module = device.createShaderModule({ code: shader });
+  // RDNA2's NV12 external texture can have a displaced chroma plane (#332).
+  const bitmapUpload = adapter.info?.vendor === 'amd' && /^rdna[- ]?2$/i.test(adapter.info.architecture);
+  const module = device.createShaderModule({ code: bitmapUpload ? shader
+    .replace('texture_external', 'texture_2d<f32>')
+    .replace('textureSampleBaseClampToEdge(frame, frameSampler, uv)', 'textureSampleLevel(frame, frameSampler, uv, 0.0)') : shader });
   const pipeline = await device.createRenderPipelineAsync({
     layout: 'auto',
     vertex: { module, entryPoint: 'vertex' },
@@ -84,7 +92,11 @@ async function renderHdr(video: HTMLVideoElement, wrap: HTMLElement, signal: Abo
   const layout = pipeline.getBindGroupLayout(0);
   const useVideoFrames = typeof video.requestVideoFrameCallback === 'function';
   let frame: number | undefined;
+  let texture: GPUTexture | undefined;
+  let pending = false, redraw = false, generation = 0;
   const cancel = () => {
+    generation++;
+    redraw = false;
     if (frame === undefined) return;
     if (useVideoFrames) video.cancelVideoFrameCallback(frame);
     else cancelAnimationFrame(frame);
@@ -92,12 +104,30 @@ async function renderHdr(video: HTMLVideoElement, wrap: HTMLElement, signal: Abo
   };
   const canDraw = () => !signal.aborted && !document.hidden && video.isConnected && wrap.contains(video)
     && !video.seeking && video.readyState >= 2;
-  const draw = () => {
+  const draw = async () => {
     if (!canDraw() || !params[6] || !params[7]) return;
+    if (pending) { redraw = true; return; }
+    const ticket = generation;
+    let bitmap: ImageBitmap | undefined;
     try {
+      let source: GPUTextureView | GPUExternalTexture;
+      if (bitmapUpload) {
+        pending = true;
+        bitmap = await createImageBitmap(video);
+        if (ticket !== generation || !canDraw() || !params[6] || !params[7]) return;
+        const { width, height } = bitmap;
+        if (!texture || texture.width !== width || texture.height !== height) {
+          texture?.destroy();
+          texture = device.createTexture({ size: [width, height], format: 'rgba8unorm',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+        }
+        device.queue.copyExternalImageToTexture({ source: bitmap }, { texture, colorSpace: 'srgb' }, [width, height]);
+        source = texture.createView();
+      } else {
+        source = device.importExternalTexture({ source: video, colorSpace: 'srgb' });
+      }
       params[8] = peaks[strength()];
       device.queue.writeBuffer(uniform, 0, params);
-      const source = device.importExternalTexture({ source: video, colorSpace: 'srgb' });
       const bindGroup = device.createBindGroup({
         layout,
         entries: [{ binding: 0, resource: source }, { binding: 1, resource: sampler }, { binding: 2, resource: { buffer: uniform } }],
@@ -112,7 +142,12 @@ async function renderHdr(video: HTMLVideoElement, wrap: HTMLElement, signal: Abo
       pass.end();
       device.queue.submit([encoder.finish()]);
       if (canvas.hidden) { canvas.hidden = false; ready(); }
-    } catch { fail(); }
+    } catch { if (ticket === generation) fail(); }
+    finally {
+      bitmap?.close();
+      pending = false;
+      if (redraw) { redraw = false; void draw(); }
+    }
   };
   const schedule = () => {
     if (frame !== undefined || !canDraw() || video.paused || video.ended) return;
@@ -148,6 +183,7 @@ async function renderHdr(video: HTMLVideoElement, wrap: HTMLElement, signal: Abo
     resize.disconnect();
     canvas.remove();
     wrap.classList.remove('m-hdr-position');
+    texture?.destroy();
     uniform.destroy();
   }, { once: true });
   for (const event of ['loadeddata', 'resize', 'seeked']) video.addEventListener(event, refresh, { signal });
@@ -167,6 +203,7 @@ export class WatchHdrController {
   private enabled: boolean;
   private strength: Strength;
   private saving = false;
+  private lifetime = new AbortController();
   private suspended = false;
   private feedbackUntil = 0;
   private button?: HTMLButtonElement;
@@ -178,6 +215,7 @@ export class WatchHdrController {
   constructor(settings: Settings, private tip: (text: string) => void) {
     this.enabled = settings.hdrEnhance;
     this.strength = settings.hdrStrength;
+    const { signal } = this.lifetime;
     document.addEventListener('keydown', event => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing
         || (event.code !== 'KeyH' && event.key.toLowerCase() !== 'h')) return;
@@ -189,9 +227,16 @@ export class WatchHdrController {
       event.preventDefault();
       event.stopPropagation();
       void this.toggle();
-    }, true);
-    addEventListener('pagehide', () => { this.suspended = true; this.playback.stop(); });
-    addEventListener('pageshow', () => { this.suspended = false; this.sync(this.video); });
+    }, { capture: true, signal });
+    addEventListener('pagehide', () => { this.suspended = true; this.playback.stop(); }, { signal });
+    addEventListener('pageshow', () => { this.suspended = false; this.sync(this.video); }, { signal });
+    document.addEventListener('margin:page-dispose', () => {
+      this.lifetime.abort();
+      this.playback.sync(null, null, false, this.strength);
+      this.button?.remove();
+      this.button = undefined;
+      this.video = null;
+    }, { once: true, signal });
   }
 
   update(settings: Settings): void {
@@ -203,6 +248,7 @@ export class WatchHdrController {
   }
 
   async toggle(): Promise<void> {
+    if (this.lifetime.signal.aborted) return;
     this.enabled = !this.enabled;
     this.feedbackUntil = performance.now() + 900;
     this.sync(this.video);
@@ -215,9 +261,10 @@ export class WatchHdrController {
       do {
         value = this.enabled;
         await saveSettings({ hdrEnhance: value });
-      } while (this.enabled !== value);
+      } while (!this.lifetime.signal.aborted && this.enabled !== value);
     } catch {
       this.enabled = (await loadSettings().catch(() => null))?.hdrEnhance ?? previous;
+      if (this.lifetime.signal.aborted) return;
       this.feedbackUntil = 0;
       this.sync(this.video);
       this.tip('HDR 增强设置保存失败');
@@ -225,6 +272,7 @@ export class WatchHdrController {
   }
 
   sync(video: HTMLVideoElement | null): void {
+    if (this.lifetime.signal.aborted) return;
     const player = video?.closest('.bpx-player-container') ?? document.querySelector('.bpx-player-container');
     // Wait until Bilibili has claimed the server-rendered controls and video wrapper.
     const container = player?.closest('[data-server-rendered]') ? null : player;

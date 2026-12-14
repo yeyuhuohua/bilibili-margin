@@ -1,3 +1,7 @@
+/**
+ * Animates Bilibili's native long-press like/coin/favorite action. Watches the native result and
+ * coordinates the pointer release while the native buttons continue to perform account actions.
+ */
 
 import { setMarkup } from '../dom';
 import { onUiMotionChange, uiReducedMotion as reducedMotion } from '../motion';/**
@@ -150,22 +154,29 @@ export function startTriple(): void {
 
   // B 站三连成功后投币、收藏都会变成 .on；只在长按完成后的 5 秒内、只监听这三个按钮，避免整页 class 变动带来的开销
   let mo: MutationObserver | null = null;
+  let watchTimer = 0;
+  const stopWatching = () => {
+    clearTimeout(watchTimer);
+    mo?.disconnect();
+    mo = null;
+  };
   const watchOn = () => {
     const e = items();
     if (!e) return;
-    mo?.disconnect();
-    mo = new MutationObserver(() => {
-      if (performance.now() > armedUntil) { mo?.disconnect(); mo = null; return; }
-      if (e[1].classList.contains('on') && e[2].classList.contains('on')) { mo?.disconnect(); mo = null; armedUntil = 0; p = 0; paint(); burst(e); flush(); }
+    stopWatching();
+    const observer = new MutationObserver(() => {
+      if (performance.now() > armedUntil) { stopWatching(); return; }
+      if (e[1].classList.contains('on') && e[2].classList.contains('on')) { stopWatching(); armedUntil = 0; p = 0; paint(); burst(e); flush(); }
     });
-    e.forEach((el) => mo!.observe(el, { attributes: true, attributeFilter: ['class'], subtree: true }));
-    setTimeout(() => { mo?.disconnect(); mo = null; }, 5200);
+    mo = observer;
+    e.forEach((el) => observer.observe(el, { attributes: true, attributeFilter: ['class'], subtree: true }));
+    watchTimer = window.setTimeout(stopWatching, 5200);
   };
 
   onUiMotionChange(() => {
     if (!reducedMotion()) return;
     holding = false; armedUntil = 0; p = 0;
-    mo?.disconnect(); mo = null;
+    stopWatching();
     flush();
     cancelAnimationFrame(raf); raf = 0;
     paint();

@@ -1,3 +1,7 @@
+/**
+ * Generic right-click/context menu: instances are created by app.ts / shell.ts / watch.ts, with menu items filled by card-menu, search-play, etc.;
+ * see the comment at MenuEntry below for ported behaviors like edge flipping, keyboard navigation and typeahead.
+ */
 import { h, icon } from '../dom';
 import { onRightDrag } from './gesture-guard';
 
@@ -37,6 +41,8 @@ export function createContextMenu(): ContextMenu {
 
   let opener: HTMLElement | undefined;
   function show(x: number, y: number, items: MenuEntry[], trigger?: HTMLElement): void {
+    clearTimeout(taTimer);
+    ta = '';
     opener = trigger;
     clearTimeout(closeT);
     outsideEvents?.abort();
@@ -74,6 +80,10 @@ export function createContextMenu(): ContextMenu {
   }
 
   el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault(); close(); opener?.focus({ preventScroll: true });
+      return;
+    }
     const en = enabled();
     if (!en.length) return;
     const pos = en.indexOf(active);
@@ -82,7 +92,6 @@ export function createContextMenu(): ContextMenu {
     else if (e.key === 'Home') { e.preventDefault(); focusAt(en[0]); }
     else if (e.key === 'End') { e.preventDefault(); focusAt(en[en.length - 1]); }
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); btns[active]?.click(); }
-    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); close(); opener?.focus({ preventScroll: true }); }
     else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
       ta += e.key.toLowerCase(); clearTimeout(taTimer); taTimer = window.setTimeout(() => (ta = ''), 500);
       const hit = en.find((i) => btns[i].textContent!.toLowerCase().startsWith(ta));

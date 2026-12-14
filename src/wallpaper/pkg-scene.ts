@@ -755,13 +755,18 @@ export interface ExtractedScene {
   height: number;
 }
 
+function encodedRgbaSize(width: number, height: number) {
+  const scale = Math.min(1, 3840 / Math.max(1, width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
 /** 浏览器原生把 RGBA 像素编码成 WebP/PNG Blob（超过 3840 边长时平滑缩至 4K 内，防止大图撑爆显存）。 */
 export async function encodeRgbaInBrowser(rgba: Uint8ClampedArray, width: number, height: number): Promise<Blob> {
   const imageData = new ImageData(new Uint8ClampedArray(rgba), width, height);
-  const maxEdge = 3840;
-  const scale = Math.min(1, maxEdge / Math.max(1, width, height));
-  const outW = Math.max(1, Math.round(width * scale));
-  const outH = Math.max(1, Math.round(height * scale));
+  const { width: outW, height: outH } = encodedRgbaSize(width, height);
 
   const renderToCanvas = (srcCanvas: HTMLCanvasElement | OffscreenCanvas): HTMLCanvasElement | OffscreenCanvas => {
     if (outW === width && outH === height) return srcCanvas;
@@ -970,7 +975,6 @@ export async function extractSceneFromPkg(
     kind: 'scene-image',
     blob,
     mime: blob.type || 'image/webp',
-    width: Math.min(bestImage.width, 3840),
-    height: bestImage.width > 3840 ? Math.round(bestImage.height * (3840 / bestImage.width)) : bestImage.height,
+    ...encodedRgbaSize(bestImage.width, bestImage.height),
   };
 }

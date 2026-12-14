@@ -1,3 +1,8 @@
+/**
+ * Privacy switches and gatekeeper for optional external requests: search-history cleanup (30-day TTL, dedupe, max 8 entries);
+ * optionalFetch validates protocol/domain/path/params/headers against a whitelist and depends on the enabled + privacyExternal settings—when off, all in-flight requests are aborted.
+ * Shared by the content script (weather, etc.), background, and popup; it only governs the extension's own auxiliary requests—Bilibili page requests never go through here.
+ */
 import { loadSettings, onSettingsChange } from './settings';
 
 export const SEARCH_HISTORY_KEY = 'margin:private-search-history';
@@ -16,7 +21,7 @@ export function cleanHistory(raw: unknown, now = Date.now()): SearchEntry[] {
 }
 
 export type HistoryMessage =
-  | { margin: 'privacy'; op: 'history-read'; legacy?: unknown }
+  | { margin: 'privacy'; op: 'history-read' }
   | { margin: 'privacy'; op: 'history-remember' | 'history-forget'; query?: string };
 export class PrivacyBlocked extends Error {
   constructor() { super('可选外部服务已关闭'); this.name = 'PrivacyBlocked'; }

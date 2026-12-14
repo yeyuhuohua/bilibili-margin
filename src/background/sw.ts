@@ -9,14 +9,17 @@ import { appAuthState, readAppAuth, rememberAppAuth, revokeAppAuth, saveAppAuth 
 import type { FpMessage } from '../shared/activity';
 import { handleFootprint } from './footprint';
 import { clearSearchHistory, handleHistory, protectAuthStorage, trustedSender } from './privacy';
-import { SEARCH_HISTORY_KEY, type HistoryMessage } from '../shared/privacy';
+import type { HistoryMessage } from '../shared/privacy';
 import { recordVersionInstall } from './updates';
 import { claimReminder, initReminder, runCheck, syncSchedule, UPDATE_ALARM } from './update-reminder';
 import { isReleaseUrl } from '../shared/update-reminder';
+import { checkRelease } from './release-check';
+import type { ReleaseCheckMode } from '../shared/releases';
 import { handleWeatherLocation } from './weather-location';
 import type { WeatherLocationMessage } from '../shared/weather-location';
-import { loadSettings, onSettingsChange, writeSettings, type SettingsWrite } from '../shared/settings';
+import { loadSettings, onSettingsChange, writeSettings, type SettingsWrite, type SettingsMembershipWrite } from '../shared/settings';
 import { pullSyncSettings, pushSyncSettings, SYNC_KEY, unpackSyncPayload } from '../shared/sync';
+import { storeLiveSc, type ScArchiveWrite } from '../shared/live-sc-archive';
 
 let queue: Promise<unknown> = Promise.resolve();
 const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
@@ -28,8 +31,8 @@ let lastSyncAt = 0;
 let syncPushTimer: ReturnType<typeof setTimeout> | undefined;
 
 onSettingsChange((next, previous) => {
-  if (!next.searchHistory) {
-    void serial(() => previous.searchHistory ? clearSearchHistory() : chrome.storage.local.remove(SEARCH_HISTORY_KEY)).catch(() => {});
+  if (previous.searchHistory && !next.searchHistory) {
+    void serial(clearSearchHistory).catch(() => {});
   }
   // 更新周期变了就重新排期；刚打开周期时顺便查一次，不用等第一个闹钟
   if (previous.updateInterval !== next.updateInterval || previous.privacyExternal !== next.privacyExternal || previous.enabled !== next.enabled) {
@@ -151,14 +154,26 @@ async function handleApp(m: AppMessage): Promise<unknown> {
 
 type OpenVideoTabMessage = { margin: 'open-video-tab'; bvid: string };
 
-chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | SettingsWrite | { margin: 'claim-update-reminder' } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
-  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'claim-update-reminder', 'open-video-tab', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
+chrome.runtime.onMessage.addListener((m: FpMessage | AppMessage | HistoryMessage | WeatherLocationMessage | OpenVideoTabMessage | SettingsWrite | SettingsMembershipWrite | ScArchiveWrite | { margin: 'claim-update-reminder' } | { margin: 'check-release'; mode: ReleaseCheckMode } | { margin: 'open-release-check' } | { margin: 'open-release-page'; url?: unknown } | { margin: 'open-wallpaper-manager' }, sender, reply) => {
+  if (!m || !['app', 'fp', 'privacy', 'weather-location', 'settings', 'live-sc-archive', 'claim-update-reminder', 'open-video-tab', 'check-release', 'open-release-check', 'open-release-page', 'open-wallpaper-manager'].includes(m.margin)) return;
   if (!trustedSender(sender, chrome.runtime.id)) { reply({ ok: false, error: '消息来源无效' }); return; }
   if (m.margin === 'settings') {
     writeSettings(m).then(settings => reply({ settings }), () => reply({ ok: false }));
     return true;
   }
+  if (m.margin === 'live-sc-archive') {
+    storeLiveSc(m, sender).then(saved => reply({ ok: true, saved }), () => reply({ ok: false }));
+    return true;
+  }
   if (m.margin === 'claim-update-reminder') { serial(claimReminder).then(reply, () => reply(null)); return true; }
+  if (m.margin === 'check-release') {
+    const popup = chrome.runtime.getURL('popup.html');
+    const allowed = m.mode === 'manual' || (m.mode === 'popup' && sender.url === popup) ||
+      (m.mode === 'page' && sender.url === `${popup}#release-check`);
+    if (!allowed) { reply({ status: 'unavailable' }); return; }
+    checkRelease(m.mode).then(reply, () => reply({ status: 'unavailable' }));
+    return true;
+  }
   if (m.margin === 'open-release-page') {
     // 只放行官方仓库的发布页
     if (!isReleaseUrl(m.url)) { reply({ ok: false }); return true; }

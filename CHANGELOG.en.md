@@ -4,6 +4,29 @@
 
 Entries are grouped according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and version headings link to their GitHub releases. Display versions (`version_name`) and GitHub Release titles use three-part SemVer (`X.Y.Z`). The browser-store `manifest.version` and Git tags follow a monotonically increasing `0.Y0.Z` scheme (`0.60.x` → `0.70.x`) solely for Chrome/Edge extension store upgrade ordering. Every formal release must document all user-facing changes since the previous release in both `CHANGELOG.md` and `CHANGELOG.en.md`. `npm run check:release` and the build automatically validate the release entries' format.
 
+## [v0.7.56](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.56) · 2026-12-13
+
+### Added
+
+- Listening Mode brings the record gallery and player together. Select a 3D record to jump to a chapter or video part. Chapter markers also appear on the video and lyrics timelines.
+- Rename or reorder personal favorites folders by dragging or using the keyboard. Move, copy or remove loaded videos in batches. (#324)
+- Replay up to 200 recent Super Chats from the current live session, filter messages shown for five seconds or less, and remove messages when the site reports a deletion. (#322)
+
+### Changed
+
+- The header and Listening Mode share an eclipse toggle with reversible motion, keyboard controls and reduced motion support. Improved loading and cleanup for records, background tabs and live wallpapers.
+- With recent searches enabled, home and search results share eight local entries. Deletions sync across tabs. This stays off by default and leaves existing site history untouched. (#334)
+- Update checks reuse recent results, combine simultaneous requests and respect rate limits. Release page checks and Gitee downloads remain available. (#323)
+- Restored folder covers, frosted pockets and fan previews. Improved account switching, chat layout and Super Chat retention across live sessions.
+- Chromium 111 or later is required. Thanks to @nicejerry666, @a776058959, @Tangye0912 and @I-am-shecatep for search, autoplay, dynamic links and module documentation.
+
+### Fixed
+
+- Fixed the empty strip beside the modal player and kept creator details and episode selection above comments. Restored song details in the HD split view. (#333)
+- Added an alternate HDR upload path for AMD RDNA2 to address green bands and displaced colors. (#332)
+- Restored keyboard highlighting, Escape dismissal and rounded search previews while preserving IME input. (#327, #330)
+- Preserved native playback preferences after autoplay and corrected series author links. (#325, #328)
+
 ## [v0.7.44](https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.70.44) · 2026-12-08
 
 ### Added

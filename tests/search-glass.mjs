@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const out=resolve(process.env.SMOKE_OUT||'delivery/search-glass-live');mkdirSync(out,{recursive:true});
+const out=resolve(process.env.SMOKE_OUT || 'delivery/search-glass-live');mkdirSync(out,{recursive:true});
 const ext=resolve(process.env.SMOKE_EXT||'dist'),results=[],errors=[];
 const ctx=await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(),'margin-native-glass-')),{channel:'chromium',headless:true,viewport:{width:1440,height:1000},locale:'zh-CN',args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
 try{

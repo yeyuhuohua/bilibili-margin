@@ -1,3 +1,7 @@
+/**
+ * Hover popover family for top bar entries: partitions / live / messages / dynamics / history / favorites / Watch Later,
+ * with a Safe Triangle corridor so moving the mouse into the panel never dismisses it; content carries short-term caching and a "videos only" filter.
+ */
 import { DYN_FEATURES, followFeed, followingLive, portal, toDyn, type Dyn } from '../api/dyn';
 import { historyList, type Cursor } from '../api/history';
 import { folders } from '../api/fav';
@@ -459,7 +463,18 @@ export function attachHoverList(btn: HTMLElement, spec: PopSpec, filter?: Filter
   btn.ownerDocument.addEventListener('pointerdown', (e) => { if (open && !e.composedPath().includes(pop) && !e.composedPath().includes(btn)) { stopCorridor(); hide(); } });
   return {
     close: hide,
-    invalidate() { loadedAt = 0; if (open) load(); },
+    invalidate() {
+      loadedAt = 0;
+      if (open) load();
+      else {
+        generation++;
+        done = true;
+        busy = false;
+        detailCache.clear();
+        list.replaceChildren();
+        detail.replaceChildren();
+      }
+    },
   };
 }
 

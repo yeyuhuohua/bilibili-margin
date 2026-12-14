@@ -1,0 +1,167 @@
+@scope (#app){
+:scope{--warm:#ffd4a5;--accent:#ff9d61;--h:clamp(34px,4.25vh,48px);--lineH:clamp(54px,min(8.6vh,5.2vw),104px);--side:4vw;overflow:hidden;background:#0c202d;min-width:0;isolation:isolate;user-select:none;font-size:14px}
+:scope.fv-light{--warm:#793b19;--accent:#ac4215}
+:scope:before{display:none}
+#land,#water,#room,#shade,#shadow{position:absolute;inset:0;height:100%;width:100%;pointer-events:none}
+#water{top:55%;height:45%}
+#shade{background:linear-gradient(0deg,rgba(3,12,21,.59),transparent 32%,transparent 75%,rgba(0,9,18,.26)),radial-gradient(ellipse at 38% 42%,transparent 15%,#07121c40 78%);transition:opacity .6s}
+:scope.fv-light #shade{background:linear-gradient(0deg,#efdcc07d,transparent 46%,#fffaed25)}
+#shadow{inset:58% auto auto 27.6%;width:min(38vw,55vh);height:12%;transform:translateX(-50%);background:radial-gradient(ellipse,#060c15a6,transparent 69%);transition:opacity .55s}
+:scope:not([data-screen=lyrics]) #shadow{opacity:0}
+#room{pointer-events:auto;cursor:grab;touch-action:none;transition:opacity .48s var(--ease);outline-offset:-5px}
+#room:active{cursor:grabbing!important}
+:scope[data-screen=film] #room{opacity:0;pointer-events:none}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1;white-space:nowrap;color:inherit;border:0;background:transparent;padding:0 14px;height:var(--h);border-radius:999px}
+button:hover{background-color:var(--k-item-hl)}
+button[aria-pressed=true]{color:var(--warm)}
+button svg{width:19px;height:19px}
+i{display:block;width:1px;background:currentColor;opacity:.24;height:14px}
+.glass{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;border-radius:40px;box-shadow:var(--k-shadow);padding:6px}
+.glass:not(#controls) .fv-dock-lens{corner-shape:round}
+.glass>:not(.fv-dock-lens,.lg-ripples,#selector){position:relative;z-index:1}
+.brand,.tools,#credit,#identity,#rackText,#filmTools,.mixer,.transport,#progress{display:flex;align-items:center}
+.brand{font-weight:500;color:var(--muted);letter-spacing:.12em;gap:11px}
+.brand i{height:15px;margin:0 4px}
+.brand b{font-weight:600;font-size:20px;color:var(--ink)}
+.brand img{width:34px;border-radius:10px}
+.tools button,.transport button,.mixer button{padding:0;width:var(--h);height:var(--h)}
+#caption{position:absolute;top:min(70%,calc(41.2% + min(28vh,18vw)));left:27.6%;transform:translateX(-50%);pointer-events:none;white-space:nowrap;text-shadow:0 1px 17px #122a3555}
+#identity,#credit{justify-content:center}
+#identity{gap:15px;line-height:1.2}
+#identity strong,#rackText b{font-family:'Songti SC','SimSun',serif;font-weight:600;font-size:clamp(27px,min(2.55vw,4.5vh),53px);letter-spacing:.095em}
+em{font:clamp(27px,min(2.55vw,4.5vh),53px)/1 InstrumentSerif-Italic,serif;color:var(--warm)}
+#credit{color:var(--muted);gap:12px;margin-top:1.5vh;font-size:14px;letter-spacing:.1em}
+#credit i{height:10px}
+#number,#index{font:12px GeistMono;letter-spacing:.06em}
+#meter{width:38px;height:19px}
+:scope[data-screen=record] #caption{left:max(var(--side),calc(50% - 47vh));top:76%;transform:none}
+:scope[data-screen=record] #identity,:scope[data-screen=record] #credit{justify-content:start}
+:scope[data-screen=record] #identity strong,:scope[data-screen=record] em{font-size:26px}
+:scope[data-screen=record] #credit{margin-top:8px}
+#rack,#recordTools{position:absolute;bottom:18.6%;left:max(var(--side),12.8%);right:max(var(--side),12.8%);display:flex;align-items:center;justify-content:space-between;pointer-events:none}
+#rack>*,#recordTools>*{pointer-events:auto}
+#rackText{gap:13px;white-space:nowrap}
+#rackText b,#rackText em{font-size:25px}
+#rackText #index{margin-left:8px;opacity:.74}
+#arrange{position:absolute;left:50%;transform:translateX(-50%)}
+#arrange button[aria-pressed=true]{background:var(--k-item-hl);box-shadow:var(--k-item-hl-ring);color:var(--ink)}
+button.glass{padding:0 20px;height:calc(var(--h) + 10px)}
+#recordTools{right:max(var(--side),calc(50% - 47vh));justify-content:end;gap:10px}
+#controls{position:absolute;bottom:5.4vh;left:50%;transform:translateX(-50%);width:min(82vw,1210px);height:clamp(75px,9.4vh,104px);padding:0 clamp(22px,2.1vw,39px);gap:clamp(21px,2.6vw,60px);border-radius:28px;box-shadow:var(--k-panel-shadow)}
+#controls .fv-dock-lens{border-radius:inherit}
+@supports(corner-shape:squircle){#controls,#controls .fv-dock-lens{border-radius:42px;corner-shape:squircle}}
+.transport{gap:9px}
+.transport svg{width:22px;height:22px}
+#play{width:clamp(46px,5.8vh,65px);height:clamp(46px,5.8vh,65px);background:var(--k-play-bg);color:var(--k-play-fg);box-shadow:var(--k-play-shadow)}
+#play:hover{scale:1.045}
+#play svg{width:46%;height:46%}
+#progress{flex:1;gap:16px;min-width:0}
+time,#bubble{font:12px GeistMono;letter-spacing:-.015em;color:var(--muted);font-variant-numeric:tabular-nums}
+#time{color:var(--ink)}
+#wave{height:clamp(34px,4.6vh,60px);flex:1;position:relative}
+#seek,#shape{width:100%;height:100%;position:absolute;inset:0;margin:0;cursor:pointer}
+#seek{opacity:0}
+#wave:has(:focus-visible){outline:2px solid var(--warm);outline-offset:3px}
+#bubble{position:absolute;bottom:calc(100% + 15px);transform:translateX(-50%);border-radius:9px;background:var(--k-pop-bg);color:var(--ink);padding:6px 9px;pointer-events:none}
+#needle{position:absolute;top:1%;height:98%;width:2px;border-radius:4px;background:var(--warm);box-shadow:0 0 8px var(--warm)}
+.mixer{gap:8px}
+#volume{--v:60%;appearance:none;width:clamp(64px,6vw,103px);height:24px;margin:0;cursor:pointer;border:0;background:linear-gradient(to right,var(--ink) var(--v),var(--k-track-bg) var(--v)) center/100% 3px no-repeat}
+#volume::-webkit-slider-thumb{appearance:none;width:11px;height:11px;border-radius:50%;background:var(--ink)}
+#volume::-moz-range-thumb{width:11px;height:11px;border:0;background:var(--ink);border-radius:50%}
+:scope{
+ --deck:min(74vw,100vh,1160px);
+ --gutter:calc((100vw - var(--deck))/2 + 14px);
+ --h:clamp(34px,3.8vh,42px);
+ --ui-size:clamp(13px,1.24vh,15px);
+ --glass-shine:rgb(255 255 255 / .07);
+ --ink:var(--studio-ink,#f6f4eb);--warm:#f1c197;
+ --side:clamp(28px,4.25vw,110px);
+ --float-shadow:0 12px 32px -15px #030b15a8,0 2px 6px #0001;
+ --line:color-mix(in srgb,var(--ink) 16%,transparent);
+ --label-y:calc(100% - clamp(54px,8.25vh,88px) - clamp(36px,6.3vh,92px) - clamp(49px,7.2vh,90px))
+}
+:scope.fv-light{--warm:#834122;--muted:#243331bd;--float-shadow:0 14px 35px -15px #271f1830,0 2px 4px #1619180b}
+:scope button{cursor:pointer;transition:color .18s,background-color .18s,opacity .18s,scale .22s var(--ease)}
+:scope button:active{scale:.96}
+:scope button:disabled{opacity:.4;cursor:default}
+:scope :is(button,input):focus-visible{outline:2px solid currentColor;outline-offset:3px}
+:scope .glass{box-shadow:var(--float-shadow)}
+:scope #controls{
+ width:var(--deck);height:clamp(54px,8.25vh,88px);min-height:0;bottom:clamp(36px,6.3vh,92px);
+ gap:clamp(16px,1.8vw,32px);padding:0 clamp(17px,1.75vw,30px);
+ border-radius:999px;corner-shape:round;
+ box-shadow:var(--float-shadow),0 16px 36px -18px #0003
+}
+:scope #controls .fv-dock-lens{corner-shape:round;background:linear-gradient(165deg,var(--glass-shine),transparent 55%),var(--k-dock-bg)}
+:scope .transport{gap:4px}
+:scope #controls button:not(#play){width:clamp(32px,3.75vh,40px);height:clamp(32px,3.75vh,40px)}
+:scope #controls button:not(#play) svg{width:18px;height:18px}
+:scope #play{height:clamp(38px,5.1vh,54px);width:clamp(38px,5.1vh,54px);box-shadow:0 4px 12px -3px #0004,inset 0 1px 1px #fff2}
+:scope #play:active{scale:.91}
+:scope #progress{gap:clamp(11px,1vw,18px)}
+:scope time{font-size:clamp(12px,1.16vh,14px);letter-spacing:.005em}
+:scope #end{color:var(--ink);opacity:.76}
+:scope #wave{height:clamp(30px,3.6vh,40px)}
+:scope #wave:has(:focus-visible){outline-offset:5px;border-radius:6px}
+:scope #seek{appearance:none;touch-action:none}
+#seek::-webkit-slider-thumb{appearance:none;width:1px;height:100%}
+#seek::-moz-range-thumb{width:1px;height:100%}
+:scope #needle,#previewTick{position:absolute;top:0;height:100%;width:2px;left:0;pointer-events:none;border-radius:2px}
+:scope #needle{box-shadow:0 0 5px color-mix(in srgb,var(--warm) 20%,transparent);will-change:transform}
+#needle:before{content:"";position:absolute;top:-1px;left:-1.5px;width:5px;height:5px;background:var(--warm);border-radius:100%}
+#previewTick{width:1px;background:var(--ink);opacity:.72}
+:scope #bubble{font-size:11px;bottom:calc(100% + 8px);padding:5px 9px;border-radius:20px;box-shadow:var(--float-shadow)}
+:scope .mixer{gap:4px}
+:scope #repeat{margin-right:4px}
+:scope #repeat[aria-pressed=true]{background:var(--k-item-hl)}
+:scope #volume{width:clamp(66px,5.4vw,88px);height:32px}
+#volume::-webkit-slider-thumb{width:10px;height:10px;transition:scale .2s}
+#volume:hover::-webkit-slider-thumb{scale:1.23}
+
+:scope[data-screen=record] #caption{left:var(--gutter);top:var(--label-y);transform:translateY(-50%);max-width:calc(var(--deck) - 265px)}
+:scope[data-screen=record] #identity{align-items:baseline;gap:12px}
+:scope[data-screen=record] #identity strong{font-size:clamp(24px,3.25vh,38px);letter-spacing:.05em;font-weight:500}
+:scope[data-screen=record] #identity em{font-size:clamp(23px,3.05vh,36px)}
+:scope #identity em,:scope #rackText em{line-height:1.18;padding-bottom:.05em}
+:scope #credit{font-size:clamp(12px,1.32vh,15px);letter-spacing:.04em;gap:9px}
+:scope[data-screen=record] #credit{margin-top:5px}
+:scope #number,:scope #index{font-size:11px}
+:scope #credit i{height:10px}
+:scope #meter{width:27px;height:14px}
+:scope #recordTools,:scope #rack{top:var(--label-y);bottom:auto;left:var(--gutter);right:var(--gutter);transform:translateY(-50%)}
+:scope #caseActions{padding:3px;gap:5px}
+:scope #caseActions .fv-dock-lens{background:color-mix(in srgb,var(--k-dock-bg) 58%,transparent)}
+:scope #recordTools button,:scope #arrange button{font-size:var(--ui-size);height:var(--h);padding:0 14px;gap:6px}
+:scope #caseActions button:has(~ button:not([hidden])):after{content:"";position:absolute;right:-3px;height:13px;border-right:1px solid var(--line)}
+:scope #recordTools svg,:scope #rack svg{width:16px;height:16px;transition:transform .34s var(--ease)}
+:scope #reverse:hover svg{transform:rotateY(180deg)}
+:scope #eject[data-icon=tray]:hover svg{transform:translateY(2px)}
+:scope #eject[data-icon=lift]:hover svg{transform:translateY(-2px)}
+:scope #caseActions #flip,:scope #caseActions #reverse{min-width:calc(2em + 50px)}
+:scope #wave #shape{transition:scale .22s var(--ease)}
+:scope #wave:has(:hover,:focus-visible) #shape{scale:1 1.12}
+:scope #controls:has(#seek:active) #needle:before{scale:1.45}
+:scope #arrange{padding:4px}
+:scope #pick{font-size:var(--ui-size);height:calc(var(--h) + 8px);gap:7px}
+:scope #rackText :is(b,em){font-size:clamp(22px,2.6vh,32px)}
+:scope #rackText{gap:9px}
+#rackText{min-width:0;max-width:calc(50% - 150px)}
+#rackText em{min-width:0;overflow:hidden;text-overflow:ellipsis}
+:scope[data-screen=record] #identity #english{max-width:26vw;overflow:hidden;text-overflow:ellipsis}
+:scope #shadow{background:radial-gradient(ellipse,#070f1366 3%,transparent 69%)}
+:scope #ambient{pointer-events:none}
+:scope:not([data-screen=film]) #ambient{opacity:0}
+:scope:not(.model) #room{visibility:hidden;transition:opacity .42s,visibility 0s .45s}
+:scope.model #room{visibility:visible}
+@media(max-width:1100px){
+ :scope{--deck:min(90vw,100vh)}
+ :scope #rackText em,:scope #import span,:scope #import:after{display:none}
+ :scope .tools #import{padding:0;margin:0}
+ :scope #arrange button{padding:0 9px}
+ :scope #recordTools button{padding:0 10px}
+ :scope #recordTools svg{width:16px}
+ :scope[data-screen=lyrics].empty-words #lyricActions{top:65vh}
+}
+:scope #room{inset:5% 0 auto;height:78%;width:100%}
+
+}

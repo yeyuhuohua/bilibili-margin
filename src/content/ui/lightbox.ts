@@ -1,3 +1,7 @@
+/**
+ * Displays images from dynamics and private messages in a shared lightbox. Owns keyboard navigation,
+ * image prefetch, and teardown in the host Shadow DOM.
+ */
 import { h, icon, ICONS, revealInContainer } from '../dom';
 import { uiReducedMotion } from '../motion';
 import { httpUrl } from '../../shared/url';
@@ -330,7 +334,8 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') { e.preventDefault(); e.stopPropagation(); rotate(e.shiftKey ? -90 : 90); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'l') { e.preventDefault(); e.stopPropagation(); rotate(-90); }
   };
-  function close(): void {
+  const dispose = () => close(true);
+  function close(immediate = false): void {
     if (closed) return;
     closed = true;
     cancelAnimationFrame(frame);
@@ -343,11 +348,13 @@ export function openLightbox(sources: string[], start: number, root: Node): void
     removeEventListener('pointerup', onPointerEnd);
     removeEventListener('pointercancel', onPointerEnd);
     removeEventListener('resize', onResize);
+    document.removeEventListener('margin:page-dispose', dispose);
     el.removeEventListener('wheel', onWheel);
     el.inert = true;
     el.removeAttribute('data-open');
     releaseFocus();
-    setTimeout(() => el.remove(), 200);
+    if (immediate) el.remove();
+    else setTimeout(() => el.remove(), 200);
     cur = null;
   }
   el.addEventListener('click', (e) => {
@@ -365,5 +372,6 @@ export function openLightbox(sources: string[], start: number, root: Node): void
   const releaseFocus = containModalFocus(el, el, close, true);
   go(i);
   const frame = requestAnimationFrame(() => { el.setAttribute('data-open', ''); shut.focus({ preventScroll: true }); });
+  document.addEventListener('margin:page-dispose', dispose, { once: true });
   cur = { close };
 }

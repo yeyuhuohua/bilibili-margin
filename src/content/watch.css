@@ -1,3 +1,6 @@
+/* MARGIN · Watch-page rearrangement styles (concatenated into the global style by main.ts, active only under html.margin-skin)
+   Approach: override Bilibili's own theme variables (--bg1 / --text1 …, which pierce the comment section's Shadow DOM) for a unified look, then tidy the layout;
+   does not change any behavior of the native player, danmaku, comments, or account actions. */
 html.margin-skin {
   /* movements.dev「Smooth Shadows」：size+intensity 合成的 6 层软阴影 + 0.5px 发丝环；「Perfect Corner Radius」：内圆角 = 外圆角 − 间距 */
   --shadow-rgb: 24 22 20; --hair: 1px; --ring: 0 0 0 var(--hair) rgb(0 0 0 / .06);
@@ -66,6 +69,10 @@ html.margin-skin[data-margin-theme="dark"] {
    把原生页面里的 iframe 重置为 light（与 B 站原版一致）即可恢复透明遮罩。 */
 html.margin-skin[data-margin-theme="dark"] iframe { color-scheme: light; }
 html.margin-skin body { background: var(--m-canvas) !important; color: var(--m-ink); }
+html.margin-skin.theme-fading,
+html.margin-skin.theme-fading :is(body, .video-info-container, .video-title, .up-info-container) {
+  transition: background-color var(--fade) ease, color var(--fade) ease;
+}
 
 /* 顶栏：原生顶栏隐藏，换成 MARGIN 顶栏（#margin-watch-top，Shadow DOM）。
    顶栏本身透明，只有搜索框和快捷入口是玻璃；整条放行点击（见 06-watch.css 的 .app.wt），两侧空白不遮下面滚过的内容 */
@@ -690,6 +697,15 @@ html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.vid
   scrollbar-width: thin;
 }
 html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) > .m-wcard { right: 4px; }
+/* The native music panel opens beside the player, outside HD's clipped scroll pane. */
+html.margin-watch.margin-watch-hd-active :is(.left-container, .playlist-container--left) #bgm-entry {
+  position: fixed !important;
+  top: var(--m-hd-top) !important;
+  left: auto !important;
+  right: 20px !important;
+  max-height: calc(100dvh - var(--m-hd-top) - 12px);
+  overflow-y: auto;
+}
 html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) .video-info-container { margin-bottom: 12px !important; }
 html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) :is(h1.video-title, .video-info-title .video-title) { font-size: clamp(20px, 1.6vw, 24px) !important; line-height: 1.35 !important; }
 html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.left-container, .playlist-container--left) :is(#playerWrap, #bilibili-player, .bpx-player-container:not([data-screen]), .bpx-player-container[data-screen="normal"]) {
@@ -712,6 +728,7 @@ html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.vid
   height: 100% !important; margin: 0 !important; padding: 0 !important;
   box-sizing: border-box !important; display: flex !important; flex-direction: column !important;
   overflow: hidden !important;
+  isolation: isolate;
 }
 html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.right-container, .playlist-container--right) > .right-container-inner,
 html.margin-watch:is(.margin-watch-hd-active, [data-margin-hd-preview]) :is(.video-container-v1, .playlist-container) > :is(.right-container, .playlist-container--right):not(:has(.right-container-inner)) {

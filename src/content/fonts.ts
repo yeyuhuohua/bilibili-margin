@@ -18,7 +18,7 @@ export function injectFonts(): void {
   s.textContent = [
     face('Geist', 'Geist.woff2', '100 900'),
     face('Geist Mono', 'GeistMono.woff2', '100 900'),
-    // Pirkkala（Otto Ojala，dafont，Public domain/OFL），只含数字，用在搜索热榜序号
+    // Pirkkala（Otto Ojala，dafont，Public domain/OFL），只含数字，用在天气卡的温度显示
     face('Margin Pixel', 'MarginPixel.woff2', '400'),
     // Alte Haas Grotesk（Yann Le Coroller，dafont，freeware 可随许可文件分发），ASCII 子集，用在悬浮菜单英文副标
     face('Margin Grotesk', 'MarginGrotesk.woff2', '400'),

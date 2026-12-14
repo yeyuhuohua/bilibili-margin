@@ -1,3 +1,8 @@
+/**
+ * Runs Wallpaper Engine scenes in the extension's sandboxed iframe through webwallgl. Handles load,
+ * control, pointer, audio, and disposal messages from the stage. Run IDs keep async results scoped
+ * to the current load, while the stage owns its first-frame timeout.
+ */
 import { bytesSource, createScene, type Fit, type SceneInstance } from 'webwallgl';
 
 type SceneControls = {

@@ -20,8 +20,9 @@ try {
   for (mode of ['broken-poster','blob-poster','bad-api','late-cover']) {
     await page.goto('https://www.bilibili.com/video/BV1mock00001/');await page.locator('#margin-watch-top').getByRole('button',{name:'听歌',exact:true}).click();
     const panel=page.locator('#margin-music');
+    await panel.getByRole('tab',{name:'歌词视图',exact:true}).click();
     if(mode==='late-cover')await page.evaluate(url=>{const meta=document.createElement('meta');meta.setAttribute('property','og:image');meta.content=url;document.head.append(meta);},good);
-    await page.waitForFunction(()=>{const img=document.querySelector('#margin-music')?.shadowRoot.querySelector('.lv-cover');return img&&!img.hidden&&img.complete&&img.naturalWidth>0;},{},{timeout:6000});
+    await page.waitForFunction(()=>{const img=document.querySelector('#margin-music')?.shadowRoot.querySelector('.lv-cover');return img&&!img.hidden&&img.complete&&img.naturalWidth>0;},undefined,{polling:50,timeout:6000});
     assert.equal(await panel.locator('.lv-cover').getAttribute('src'),good);
     await page.waitForTimeout(300);
     assert(await panel.locator('.lv-cover').evaluate(img=>!img.hidden&&img.complete&&img.naturalWidth>0));
@@ -29,7 +30,9 @@ try {
   }
   mode='retry';failGood=true;
   await page.goto('https://www.bilibili.com/video/BV1mock00001/');await page.locator('#margin-watch-top').getByRole('button',{name:'听歌',exact:true}).click();
-  const panel=page.locator('#margin-music');await panel.getByRole('button',{name:'重试封面',exact:true}).waitFor();
+  const panel=page.locator('#margin-music');
+  await panel.getByRole('tab',{name:'歌词视图',exact:true}).click();
+  await panel.getByRole('button',{name:'重试封面',exact:true}).waitFor();
   const before=images.length;await page.waitForTimeout(1300);assert.equal(images.length,before,'failed image should not be polled repeatedly');
   failGood=false;await panel.getByRole('button',{name:'重试封面',exact:true}).click();
   await page.waitForFunction(()=>{const img=document.querySelector('#margin-music').shadowRoot.querySelector('.lv-cover');return !img.hidden&&img.complete&&img.naturalWidth>0;});results.push('explicit retry after failure without automatic request loop');

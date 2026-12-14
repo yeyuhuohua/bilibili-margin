@@ -1,3 +1,7 @@
+/**
+ * Manages the local wallpaper library, import and repair jobs, rotation, audio controls, and stage
+ * previews. Owns cancellation and temporary URLs for media probes and thumbnail rendering.
+ */
 import { stillScenePoster } from './scene-poster';
 import { trackWallpaperPointer } from '../shared/wallpaper-pointer';
 import { DEFAULTS, loadSettings, onSettingsChange, saveSettings, type Settings } from '../shared/settings';
@@ -32,6 +36,7 @@ import {
   saveScanDir,
   syncWallpaperSummary,
   totalWallpaperBytes,
+  wallpaperBytes,
   updateWallpaperMeta,
   type SavedScanDir,
 } from './db';
@@ -481,8 +486,7 @@ function renderControls(): void {
   );
 }
 
-async function renderStats(): Promise<void> {
-  const bytes = await totalWallpaperBytes().catch(() => 0);
+function renderStats(bytes: number): void {
   const active = library.find((w) => w.id === settings.bg.wallpaperId) ?? library[0];
   statsEl.replaceChildren();
   const dot = document.createElement('span');
@@ -555,8 +559,7 @@ async function renderLibrary(): Promise<void> {
   libraryThumbObserver.disconnect();
   revokeUrls(libObjectUrls);
   libGrid.replaceChildren();
-  await renderStats();
-  if (run !== libraryRender) return;
+  renderStats(wallpaperBytes(records));
   applyTheme();
   syncStage();
 
@@ -1496,6 +1499,11 @@ function renderScanGrid(): void {
 }
 
 function wireEvents(): void {
+  let autoplayGesture: AbortController | undefined;
+  const clearAutoplayGesture = () => {
+    autoplayGesture?.abort();
+    autoplayGesture = undefined;
+  };
   wireWallpaperAudio($<HTMLButtonElement>('wallpaperAudioBtn'), showStatus);
   uploadBtn.onclick = () => fileInput.click();
   fileInput.onchange = () => {
@@ -1701,9 +1709,15 @@ function wireEvents(): void {
       const who = event.data.title ? `「${event.data.title}」` : '当前壁纸';
       showStatus(`无法播放${who}：${event.data.reason || '文件读取或视频解码失败，请删除后重新导入'}`);
     } else if (event.data?.margin === 'wp-state' && event.data.status === 'paused' && event.data.reason === 'autoplay') {
-      const wake = () => stageFrame.contentWindow?.postMessage({ margin: 'wp-wake' }, location.origin);
-      window.addEventListener('pointerdown', wake, { passive: true, once: true });
-      window.addEventListener('keydown', wake, { passive: true, once: true });
+      if (autoplayGesture) return;
+      autoplayGesture = new AbortController();
+      const { signal } = autoplayGesture;
+      const wake = () => {
+        clearAutoplayGesture();
+        stageFrame.contentWindow?.postMessage({ margin: 'wp-wake' }, location.origin);
+      };
+      window.addEventListener('pointerdown', wake, { passive: true, signal });
+      window.addEventListener('keydown', wake, { passive: true, signal });
     }
   });
 
@@ -1711,6 +1725,7 @@ function wireEvents(): void {
   mediaMediaQuery.addEventListener('change', () => applyTheme());
   window.addEventListener('pagehide', (event) => {
     if (event.persisted) return;
+    clearAutoplayGesture();
     trackPointer();
     revokeUrls(libObjectUrls);
     revokeUrls(scanObjectUrls);
@@ -1726,7 +1741,10 @@ async function boot(): Promise<void> {
     settings = next;
     applyTheme();
     renderControls();
-    void renderStats();
+    const run = libraryRender;
+    void totalWallpaperBytes().catch(() => 0).then(bytes => {
+      if (run === libraryRender) renderStats(bytes);
+    });
     syncStage();
   });
 }

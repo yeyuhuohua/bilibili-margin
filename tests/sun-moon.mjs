@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { installMocks } from './mocks.mjs';
-import { build } from 'vite';
 
 const extension = resolve(process.env.SMOKE_EXT || 'dist');
 const out = resolve(process.env.SMOKE_OUT || 'tests/artifacts/sun-moon');
 mkdirSync(out, { recursive: true });
-const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'margin-sun-moon-')), {
+const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'margin-eclipse-')), {
   ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
-  headless: true, viewport: { width: 1440, height: 1000 },
+  headless: true, viewport: { width: 1440, height: 900 }, hasTouch: true,
   args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
 });
 const results = [], errors = [];
@@ -19,177 +18,185 @@ try {
   await installMocks(context);
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const seed = patch => worker.evaluate(async patch => {
-    const saved = (await chrome.storage.local.get('margin:settings'))['margin:settings'];
-    await chrome.storage.local.set({ 'margin:settings': { ...saved, ...patch } });
+    const key = 'margin:settings';
+    const saved = (await chrome.storage.local.get(key))[key];
+    await chrome.storage.local.set({ [key]: { ...saved, ...patch } });
   }, patch);
-  const page = context.pages()[0];
-  page.on('pageerror', error => errors.push(error.message));
+  const saved = theme => worker.evaluate(async theme => {
+    const key = 'margin:settings';
+    for (let i = 0; i < 60; i++) {
+      if ((await chrome.storage.local.get(key))[key].theme === theme) return true;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    return false;
+  }, theme).then(found => assert(found, `stored theme must be ${theme}`));
+  let page = context.pages()[0];
+  const watchErrors = () => page.on('pageerror', error => errors.push(error.message));
+  watchErrors();
+
+  async function settled(host, theme, tab = page) {
+    await tab.waitForFunction(({ host, theme }) => {
+      const root = document.querySelector(host)?.shadowRoot;
+      const button = root?.querySelector('.ts');
+      return button?.dataset.state === theme && button.dataset.progress === (theme === 'dark' ? '0.0000' : '1.0000')
+        && root.querySelector('.app').dataset.theme === theme && !button.classList.contains('moving');
+    }, { host, theme }, { timeout: 10000 }).catch(async error => {
+      const observed = await tab.locator(`${host} .ts`).evaluateAll(controls => controls.map(el => ({
+        state: el.dataset.state, phase: el.dataset.progress, theme: el.closest('.app').dataset.theme,
+      })));
+      throw new Error(`${tab.url()} expected ${theme}, observed ${JSON.stringify(observed)}`, { cause: error });
+    });
+    assert.equal(await tab.locator(`${host} .ts`).getAttribute('aria-checked'), String(theme === 'dark'));
+  }
+  async function phase(host, low, high) {
+    await page.waitForFunction(({ host, low, high }) => {
+      const p = Number(document.querySelector(host)?.shadowRoot?.querySelector('.ts').dataset.progress);
+      return p >= low && p <= high;
+    }, { host, low, high });
+  }
+
   for (const [name, url, host] of [
     ['home', 'https://www.bilibili.com/', '#margin-root'],
     ['watch', 'https://www.bilibili.com/video/BV1mdxN68E7F/', '#margin-watch-top'],
     ['space', 'https://space.bilibili.com/2', '#margin-root'],
   ]) {
-    await seed({ theme: 'dark', intro: false, reduceMotion: false, uiEffects: true, bg: { mode: 'off' } });
+    if (name !== 'home') {
+      const previous = page;
+      page = await context.newPage();
+      watchErrors();
+      await previous.close();
+    }
+    await seed({ theme: 'dark', intro: false, reduceMotion: false, uiEffects: true, glass: 'liquid', bg: { mode: 'off' } });
     await page.goto(url, { waitUntil: 'domcontentloaded' });
-    const button = page.locator(`${host} .ts`);
-    await button.waitFor();
-    async function settled(theme) {
-      await page.waitForFunction(({ host, theme }) => {
-        const button = document.querySelector(host)?.shadowRoot?.querySelector('.ts');
-        return button?.dataset.state === theme && button.dataset.progress === (theme === 'dark' ? '0.0000' : '1.0000') && !button.classList.contains('moving');
-      }, { host, theme });
-      assert.equal(await button.getAttribute('aria-checked'), String(theme === 'dark'));
-    }
-    await settled('dark');
-    const initial = await button.evaluate(button => {
-      const thumb = button.querySelector('.ts-sm');
-      const r = thumb.getBoundingClientRect();
-      const canvas = thumb.querySelector('canvas');
-      const alpha = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-      return { width: r.width, height: r.height, radius: getComputedStyle(thumb).borderTopLeftRadius, visible: alpha.some((value, i) => i % 4 === 3 && value > 0) };
+    const button = page.getByRole('switch', { name: '暗色主题' });
+    await settled(host, 'dark');
+    const geometry = await button.evaluate(el => {
+      const track = el.querySelector('.ts-c').getBoundingClientRect();
+      const thumb = el.querySelector('.ts-sm').getBoundingClientRect();
+      return { ratio: track.width / track.height, lens: thumb.width / track.width, top: thumb.top - track.top, end: track.right - thumb.right };
     });
-    assert.ok(initial.visible);
-    const radiusPx = initial.radius.endsWith('%') ? initial.width * parseFloat(initial.radius) / 100 : parseFloat(initial.radius);
-    assert.ok(radiusPx >= initial.width / 2, 'default thumb must be circular');
-    assert.ok(Math.abs(initial.width - initial.height) < .1);
-    for (const theme of ['light', 'dark']) {
-      for (const glass of ['liquid', 'soft', 'flat']) {
-        await seed({ theme, glass });
-        await settled(theme);
-        const alignment = await button.evaluate(button => {
-          const outer = button.getBoundingClientRect(), thumb = button.querySelector('.ts-sm').getBoundingClientRect();
-          const topBar = button.closest('.top');
-          const et = topBar.querySelector('.et').getBoundingClientRect();
-          const gear = topBar.querySelector('.hd-settings').getBoundingClientRect();
-          return {
-            top: thumb.top - outer.top,
-            bottom: outer.bottom - thumb.bottom,
-            edge: button.dataset.state === 'light' ? outer.right - thumb.right : thumb.left - outer.left,
-            thumbHeight: thumb.height,
-            outerHeight: outer.height,
-            etHeight: et.height,
-            gearWidth: gear.width,
-            gearHeight: gear.height,
-          };
-        });
-        assert.ok(Math.abs(alignment.top - alignment.bottom) < .75, `${name} ${theme} vertically centered: ${JSON.stringify(alignment)}`);
-        assert.ok(Math.abs(alignment.top - alignment.edge) < .75, `${name} ${theme} equal end inset: ${JSON.stringify(alignment)}`);
-        assert.ok(alignment.top >= 5 && alignment.thumbHeight / alignment.outerHeight <= .78, `${name} ${theme} compact inner orb inset: ${JSON.stringify(alignment)}`);
-        assert.ok(Math.abs(alignment.gearWidth - alignment.gearHeight) < .5 && Math.abs(alignment.gearHeight - alignment.outerHeight) < .75 && Math.abs(alignment.gearHeight - alignment.etHeight) < .75, `${name} ${theme} settings button matches header glass height: ${JSON.stringify(alignment)}`);
-        await page.waitForFunction(({ host, glass }) => {
-          const app = document.querySelector(host)?.shadowRoot?.querySelector('.app');
-          const track = app?.querySelector('.ts-c');
-          if (!track || app.dataset.glass !== glass) return false;
-          const filter = getComputedStyle(track).backdropFilter;
-          return glass === 'liquid' ? filter.includes('url(') : glass === 'flat' ? filter === 'none' : filter.includes('blur(10px)');
-        }, { host, glass });
-        await page.waitForTimeout(450);
-        const material = await button.evaluate(button => {
-          const read = el => {
-            const style = getComputedStyle(el);
-            return { background: style.backgroundColor, image: style.backgroundImage, shadow: style.boxShadow, filter: style.backdropFilter.replace(/url\([^)]*\)/g, 'url(shared)') };
-          };
-          return { track: read(button.querySelector('.ts-c')), header: read(button.closest('.top').querySelector('.et')), overlay: !!button.querySelector('.ts-track-light') };
-        });
-        assert.deepEqual(material.track, material.header, `${name} ${theme} ${glass} capsule material`);
-        assert.equal(material.overlay, false);
-      }
-    }
-    await seed({ theme: 'dark', glass: 'liquid' });
-    await settled('dark');
-    await button.evaluate(button => { button.closest('.app').style.backgroundImage = 'repeating-linear-gradient(110deg, #355863 0 65px, #b39b7c 65px 130px)'; });
-    await page.mouse.move(0, 900);
-    await page.waitForTimeout(450);
-    await page.locator(`${host} .top`).screenshot({ path: join(out, `${name}-glass-track.png`) });
-    await button.evaluate(button => { button.closest('.app').style.removeProperty('background-image'); });
-    const transparency = await page.context().newCDPSession(page);
-    await transparency.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
-    await page.waitForTimeout(450);
-    assert.equal(await button.locator('.ts-c').evaluate(el => getComputedStyle(el).backdropFilter), 'none');
-    await transparency.send('Emulation.setEmulatedMedia', { features: [] });
-    await transparency.detach();
-    console.log(`PASS ${name} shared glass materials in both themes and reduced transparency`);
+    assert(Math.abs(geometry.ratio - 88/40) < .04 && Math.abs(geometry.lens - 38/88) < .01, JSON.stringify(geometry));
+    assert(Math.abs(geometry.top - geometry.end) < .2, JSON.stringify(geometry));
+
     await button.click();
-    await page.waitForFunction(host => {
-      const control = document.querySelector(host)?.shadowRoot?.querySelector('.ts');
-      const progress = Number(control?.dataset.progress);
-      return control?.classList.contains('moving') && progress > .01 && progress < .99;
-    }, host, { timeout: 1000 });
-    await settled('light');
-    const box = await button.boundingBox();
-    await page.mouse.move(box.x + box.width * .75, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width * .2, box.y + box.height / 2, { steps: 12 });
-    await page.mouse.up();
-    await settled('dark');
-    await button.focus();
-    await page.keyboard.press('Space');
-    await settled('light');
-    for (let i = 0; i < 10; i++) await button.click();
-    await settled('light');
-    await page.waitForTimeout(400);
-    assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get('margin:settings'))['margin:settings'].theme), 'light');
-    await seed({ uiEffects: false });
-    await page.waitForFunction(() => document.documentElement.classList.contains('margin-ui-still'));
+    await phase(host, .33, .57);
+    const totality = await button.evaluate(el => {
+      const root = el.getRootNode();
+      return {
+        theme: root.querySelector('.app').dataset.theme,
+        ring: Number(el.querySelector('.ts-ring').style.opacity),
+        cut: Number(el.querySelector('.ts-occluder').getAttribute('cx')),
+        rays: Number(el.querySelector('.ts-rays').style.opacity),
+      };
+    });
+    assert.deepEqual(totality, { theme: 'dark', ring: 1, cut: 0, rays: 0 });
+    await settled(host, 'light');
+    await saved('light');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await settled(host, 'light');
+
     await button.click();
+    const reversal = await page.waitForFunction(host => {
+      const root = document.querySelector(host).shadowRoot;
+      const control = root.querySelector('.ts');
+      const before = Number(control.dataset.progress);
+      if (before < .25 || before > .62) return false;
+      // Sample both sides of the same click even if the browser is busy between commands.
+      const theme = root.querySelector('.app').dataset.theme;
+      control.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }));
+      return { before, after: Number(control.dataset.progress), theme };
+    }, host);
+    const { before, after, theme } = await reversal.jsonValue();
+    assert.equal(theme, 'dark');
+    assert.equal(before, after, 'reverse click restarted instead of retargeting');
+    await settled(host, 'light');
+    await saved('light');
+
+    await button.press('Space');
     assert.equal(await button.getAttribute('data-progress'), '0.0000');
-    await settled('dark');
-    await seed({ uiEffects: true, reduceMotion: true });
-    await page.waitForFunction(() => document.documentElement.classList.contains('margin-reduce'));
-    await button.click();
-    assert.equal(await button.getAttribute('data-progress'), '1.0000');
-    await settled('light');
-    await page.screenshot({ path: join(out, `${name}.png`) });
-    results.push({ name, initial, checks: 'shared capsule/header materials in liquid, soft and flat modes and both themes; reduced transparency; initial shape and pixels, click, drag, keyboard, rapid reversal, persisted theme, disabled UI effects, reduced motion', ok: true });
-    console.log(`PASS ${name} glass theme switch`);
+    assert.equal(await button.evaluate(el => el.getRootNode().activeElement === el), true);
+    await button.press('Enter');
+    await settled(host, 'light');
+    await saved('light');
+    if (name === 'home') {
+      const bounds = await button.boundingBox();
+      const y = bounds.y + bounds.height / 2;
+      await page.mouse.move(bounds.x + bounds.width * .24, y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width * .79, y, { steps: 5 });
+      await page.mouse.up();
+      await settled(host, 'dark');
+      await saved('dark');
+      await button.click();
+      await phase(host, .01, .49);
+      await saved('light');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await settled(host, 'light');
+    }
+    await page.screenshot({ path: join(out, `${name}-light.png`) });
+    results.push({ name, geometry, totality });
+    console.log(`PASS ${name} totality, reverse, keyboard and persistence`);
   }
-  // Exercise cleanup in the same implementation with deterministic page lifecycle events.
-  const entry = join(out, 'lifecycle-entry.ts');
-  writeFileSync(entry, `export { createSunMoon } from ${JSON.stringify(resolve('src/content/ui/sun-moon.ts'))};`);
-  const bundle = await build({ configFile: false, publicDir: false, logLevel: 'error', build: { write: false, lib: { entry, name: 'switchTest', formats: ['iife'] } } });
-  const code = (Array.isArray(bundle) ? bundle[0] : bundle).output.find(item => item.type === 'chunk').code;
-  await context.route('https://margin-switch.test/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
-  await page.goto('https://margin-switch.test/');
-  await page.addStyleTag({ content: readFileSync('src/content/styles/05-footprint.css', 'utf8') });
-  await page.evaluate(() => {
-    window.switchFrames = 0;
-    window.switchRemovals = [];
-    const raf = requestAnimationFrame;
-    window.requestAnimationFrame = callback => raf(time => { window.switchFrames++; callback(time); });
-    const remove = document.removeEventListener;
-    document.removeEventListener = function (name, ...rest) { window.switchRemovals.push(name); return remove.call(this, name, ...rest); };
-  });
-  await page.addScriptTag({ content: code });
-  await page.evaluate(() => {
-    window.control = switchTest.createSunMoon(() => control.set(control.el.dataset.state === 'dark' ? 'light' : 'dark'));
-    document.body.append(control.el);
-    control.set('dark');
-  });
-  await page.waitForTimeout(100);
-  await page.locator('.ts').click();
-  await page.waitForTimeout(60);
-  await page.evaluate(() => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  const hiddenFrames = await page.evaluate(() => window.switchFrames);
-  await page.waitForTimeout(120);
-  assert.equal(await page.evaluate(() => window.switchFrames), hiddenFrames);
-  assert.equal(await page.locator('.ts').getAttribute('data-progress'), '1.0000');
-  await page.evaluate(() => {
-    delete document.hidden;
-    document.dispatchEvent(new Event('visibilitychange'));
-    control.el.click();
-    control.el.remove();
-  });
-  await page.waitForTimeout(150);
-  const removedFrames = await page.evaluate(() => window.switchFrames);
-  await page.waitForTimeout(120);
-  assert.equal(await page.evaluate(() => window.switchFrames), removedFrames);
-  assert.ok(await page.evaluate(() => ['visibilitychange', 'margin:motion', 'margin:ui-motion'].every(name => window.switchRemovals.includes(name))));
-  results.push({ name: 'lifecycle', checks: 'hidden-tab pause and detached-control cleanup', ok: true });
-  console.log('PASS hidden-tab and detached-control cleanup');
+
+  const url = 'https://www.bilibili.com/', host = '#margin-root';
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await seed({ theme: 'auto' });
+  await page.goto(url);
+  await settled(host, 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await settled(host, 'light');
+  const crossTab = await context.newPage();
+  await crossTab.emulateMedia({ colorScheme: 'light' });
+  await crossTab.goto(url);
+  await settled(host, 'light', crossTab);
+  await page.bringToFront();
+  await page.setViewportSize({ width: 390, height: 760 });
+  const narrow = page.locator(`${host} .ts`);
+  const box = await narrow.boundingBox();
+  assert(box && box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+  await narrow.tap();
+  await settled(host, 'dark');
+  await settled(host, 'dark', crossTab);
+  await saved('dark');
+  await page.screenshot({ path: join(out, 'narrow-dark.png') });
+
+  for (const [glass, filter] of [['liquid', /blur\(3px/], ['soft', /blur\(10px/], ['flat', /^none$/]]) {
+    await seed({ glass });
+    assert.equal(await narrow.locator('.ts-refract').count(), 0);
+    for (const part of ['.ts-c']) {
+      await page.waitForFunction(({ host, part, filter }) => {
+        const el = document.querySelector(host)?.shadowRoot?.querySelector(part);
+        return el && new RegExp(filter).test(getComputedStyle(el).backdropFilter);
+      }, { host, part, filter: filter.source });
+    }
+  }
+  await seed({ glass: 'liquid' });
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await page.waitForFunction(host => {
+    const root = document.querySelector(host)?.shadowRoot;
+    return root?.querySelector('.app').dataset.glass === 'liquid' &&
+      [...root.querySelectorAll('.ts-c, .ts-refract')].every(el => getComputedStyle(el).backdropFilter === 'none');
+  }, host);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await cdp.detach();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await seed({ uiEffects: false });
+  await page.waitForFunction(() => document.documentElement.classList.contains('margin-ui-still'));
+  await narrow.tap();
+  assert.equal(await narrow.getAttribute('data-progress'), '1.0000');
+  await saved('light');
+
+  await seed({ uiEffects: true });
+  await page.waitForFunction(() => !document.documentElement.classList.contains('margin-ui-still'));
+  await narrow.tap();
+  await phase(host, .5, .90);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await settled(host, 'dark');
+  await saved('dark');
+  await crossTab.close();
   assert.deepEqual(errors, []);
+  console.log('PASS reduced motion, touch, narrow layout, cross-tab/system sync and material levels');
 } finally {
   writeFileSync(join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2));
   await context.close();

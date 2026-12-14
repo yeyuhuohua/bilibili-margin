@@ -38,7 +38,7 @@ print(json.dumps({'maxChannelDifference':peak,'maxMeanDifference':mean}))`,out],
  assert(pixelCheck.maxChannelDifference<=2&&pixelCheck.maxMeanDifference<=.25,JSON.stringify(pixelCheck));
  await dialog.locator('.gf-root').filter({hasText:'订阅合集 0'}).waitFor();
  const first=dialog.locator('.gf-root').first();await first.locator('.gf-front').screenshot({path:join(out,'first-folder.png')});
- assert(await first.locator('.gf-tilt > .gf-files .gf-sheet img').count()===4,'Exercise real thumbnail layers instead of an empty-preview fixture');
+ assert(await first.locator('.gf-tilt > .gf-files .gf-sheet').count()===4,'Exercise real paper layers instead of an empty-preview fixture');
  for(let i=0;i<6;i++){const folder=dialog.locator('.gf-root').nth(i);await folder.locator('.gf-hit').hover();await page.waitForTimeout(220);assert(await folder.locator('.gf-label').evaluate(el=>el.checkVisibility({opacityProperty:true,visibilityProperty:true})));}
  await first.locator('.gf-hit').hover();await page.waitForTimeout(600);await page.screenshot({path:join(out,recording?'recording-size.png':'hover.png')});
  const labelBoxes=await dialog.locator('.gf-title').evaluateAll(els=>els.map(el=>{const b=el.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height};}).filter(b=>b.y>200&&b.y+b.h<innerHeight-20).slice(0,9));
@@ -53,8 +53,8 @@ print(json.dumps(counts))`,join(out,recording?'recording-size.png':'hover.png'),
  if(process.env.MEASURE_FOLDER_HOVER){
   await cdp.send('Performance.enable');await page.mouse.move(10,100);await page.waitForTimeout(1000);
   const snapshot=()=>first.evaluate(card=>{
-   const lip=card.querySelector('.gf-lip'); // Also allow the old released build as a measurement baseline.
-   return {filter:lip?getComputedStyle(lip).backdropFilter:getComputedStyle(card.querySelector('.gf-frost')).filter,
+   const face=card.querySelector('.gf-lip, .gf-frost'); // Include older released builds in measurements.
+   return {filter:getComputedStyle(face).backdropFilter,
     media:card.querySelector('.gf-front').querySelectorAll('img,canvas').length,
     thumb:getComputedStyle(card.querySelector('.gf-tilt > .gf-files .gf-sheet')).transform};
   });

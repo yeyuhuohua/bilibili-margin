@@ -22,8 +22,20 @@ try {
   worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   await seed({ intro: false, weather: false, footprint: false, feedLayout: 'classic', feedFollowList: true, bg: { mode: 'off' }, theme: 'dark' });
   const page = await ctx.newPage(); page.on('pageerror', (e) => errors.push(e.message));
+  const requestedPages = [];
+  await page.route('**/x/relation/followings?**', route => {
+    requestedPages.push(new URL(route.request().url()).searchParams.get('pn'));
+    return requestedPages.length === 1 ? route.fulfill({ json: { code: -400, message: '模拟关注页错误' } }) : route.fallback();
+  });
   await page.goto('https://t.bilibili.com/');
   const root = page.locator('#margin-root');
+  await root.locator('.fd-follows').getByText('没取到关注列表', { exact: true }).waitFor();
+  const retry = root.locator('.fd-follows').getByRole('button', { name: '加载失败，重试' });
+  assert.equal(await retry.isVisible(), true);
+  await retry.click();
+  assert.deepEqual(requestedPages, ['1', '1'], 'retry must request the failed page instead of skipping it');
+  await root.locator('.fd-follows').getByText('没取到关注列表', { exact: true }).waitFor({ state: 'detached' });
+  results.push('following list failure can retry the same page');
   const app = root.locator('.app');
   const rows = root.locator('.fd-follows button[title]'); await rows.first().waitFor();
   const strip = root.locator('.fd-main > .fd-ups');
@@ -51,6 +63,25 @@ try {
   assert.equal(await pressed(), '全部动态');
   results.push('deselecting returns to all updates at the top with the strip reset');
   await page.screenshot({ path: join(out, 'classic-after-select.png') });
+
+  const search = strip.getByRole('searchbox', { name: '在关注里搜 UP 主' });
+  const original = await strip.locator('.fd-ups-row .fd-up-name').allTextContents();
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  await page.route('**/x/relation/followings/search?**', async route => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: { code: 0, data: { list: [{ mid: '9007199254740993', uname: '迟到的搜索用户' }] } } });
+  });
+  await search.fill('还在路上的搜索');
+  await started.promise;
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), '');
+  const response = page.waitForResponse(r => r.url().includes('/x/relation/followings/search'));
+  release.resolve();
+  await response;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await strip.locator('.fd-ups-row .fd-up-name').allTextContents(), original, 'late suggestions must not replace the clear state');
+  results.push('Escape restores followed creators and rejects the obsolete response');
   assert.deepEqual(errors, []);
   results.forEach((result) => console.log('PASS ' + result));
 } finally {

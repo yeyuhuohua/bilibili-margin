@@ -1,3 +1,8 @@
+/**
+ * Home recommendation feed main app (MarginApp): mounts under a Shadow DOM root, assembling the MARGIN
+ * top bar, Hero search, Recommendation / Following / classic-source tab feeds, favorites drawer,
+ * command palette and video modal; batch-window loading + preload, dynamically exported by pages/home.ts per route.
+ */
 import { dislike, popular, RecommendationFeed, type RecommendScene, type Video } from '../api/feed';
 import { openBili } from '../navigation';
 import { appDislike, appRecommended } from '../api/appfeed';
@@ -5,7 +10,7 @@ import type { BiliId } from '../../shared/json';
 import { noteNegative, rerank, resetRank } from '../rank';
 import { followClassics, resetClassics } from '../api/space';
 import { followedVideos } from '../api/dyn';
-import { CLASSIC_SOURCES, loadSettings, normalizeHomeOrder, saveSettings, type ClassicSource, type HomeSection, type Settings } from '../../shared/settings';
+import { CLASSIC_SOURCES, loadSettings, normalizeHomeOrder, saveSettings, setSettingsMembership, type ClassicSource, type HomeSection, type Settings } from '../../shared/settings';
 import { BATCH_QUEUE_MAX, batchCount, batchIndexOf, batchStartOf, newContentStart, trimmedStart } from '../../shared/batch';
 import { BackgroundLayer } from '../bg/background';
 import { FilterRuntime } from '../filter-runtime';
@@ -19,7 +24,7 @@ import { shouldPlayIntro, setIntroActive } from '../intro-gate';
 import { createHeroSearch } from './hero-search';
 import { createFootprintCard } from './footprint';
 import { createWeather } from './weather';
-import type { SunMoon } from './sun-moon';
+import type { BinaryTheme, SunMoon } from './sun-moon';
 import { attachPreview } from './preview';
 import { attachRecommendationFeedback } from './recommendation-feedback';
 import { createSettingsPanel, type SettingsPanel } from './settings-panel';
@@ -33,7 +38,7 @@ import { mountCardPlayback } from './card-play';
 import { createLaterDrawer } from './drawer';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import { createFloatingMenu } from './floating-menu';
-import { ThemeWriter } from './theme-writer';
+import { fadeTheme, ThemeWriter } from './theme-writer';
 import css from '../styles/index';
 import { mountUpdateNotice } from './update-notice';
 import { mountUpdateReminder } from './update-reminder';
@@ -44,6 +49,10 @@ import { attachTabsIndicator, setBarStuck } from './tabs-indicator';
 type Tab = Settings['homeDefaultTab'];
 type Snap = { tab: Tab; items: Video[]; page: number; appIdx: BiliId; followOffset: string; done: boolean; batchStart: number };
 
+const disconnected = (err?: unknown) => !chrome.runtime?.id || /extension context invalidated/i.test(String(err));
+const disconnectText = '当前页面已与映间断开连接';
+const reloadPage = () => location.reload();
+
 export class MarginApp {
   readonly host: HTMLElement;
   private root: ShadowRoot;
@@ -53,8 +62,8 @@ export class MarginApp {
   private sentinel!: HTMLElement;
   private sunMoon!: SunMoon;
   private head!: Header;
-  private fadeTimer = 0;
   private bg = new BackgroundLayer();
+  private bgStart = 0;
   private panel!: SettingsPanel;
   private fav!: Sheet;
   private foot: HTMLElement | null = null;
@@ -112,13 +121,13 @@ export class MarginApp {
     guardTyping(this.host);
     this.root.append(h('style', {}, css));
     this.render();
-    this.applyTheme();
+    this.applyTheme(undefined, true);
     this.media.addEventListener('change', () => this.applyTheme());
   }
 
   update(s: Settings): void {
     s = this.themeWriter.sync(s);
-    if (this.app) { this.app.dataset.glass = s.glass; this.app.dataset.glassPreset = s.glassPreset; }
+    if (this.app) { if (this.app.dataset.glass !== s.glass) this.app.dataset.glass = s.glass; if (this.app.dataset.glassPreset !== s.glassPreset) this.app.dataset.glassPreset = s.glassPreset; }
     this.app.classList.toggle('margin-ui-still', !s.uiEffects);
     const prev = this.settings;
     this.settings = s;
@@ -138,8 +147,8 @@ export class MarginApp {
       else resetClassics();
     }
     if (prev.footprint !== s.footprint || prev.weather !== s.weather) this.syncDash();
-    this.app.dataset.cols = String(s.cols || "auto");
-    this.app.dataset.homeWidth = s.homeWidth;
+    if (prev.cols !== s.cols) this.app.dataset.cols = String(s.cols || "auto");
+    if (prev.homeWidth !== s.homeWidth) this.app.dataset.homeWidth = s.homeWidth;
     if (prev.homeHide.join() !== s.homeHide.join()) { this.cardCache.clear(); this.syncHide(); this.repaint(); }
     const order = normalizeHomeOrder(s.homeOrder);
     if (order.join('|') !== this.orderKey) this.applyOrder(order);
@@ -154,8 +163,8 @@ export class MarginApp {
     return t === 'auto' ? (this.media.matches ? 'dark' : 'light') : t;
   }
 
-  private applyTheme(): void {
-    const t = this.resolvedTheme();
+  private applyTheme(fade?: number, first = false): void {
+    const t = this.sunMoon.set(this.resolvedTheme());
     this.app.dataset.theme = t;
     this.app.dataset.bg = this.settings.bg.mode;
     this.app.dataset.cols = String(this.settings.cols || 'auto');
@@ -163,10 +172,22 @@ export class MarginApp {
     this.app.classList.toggle('margin-reduce', this.settings.reduceMotion);
     this.app.classList.toggle('margin-ui-still', !this.settings.uiEffects);
     this.app.classList.toggle('header-static', this.settings.headerStatic);
-    this.sunMoon.set(t, !reducedMotion());
-    this.bg.apply(this.settings.bg, t)
-      .catch(() => console.warn('[MARGIN] 背景暂时不可用'))
-      .then(() => this.panel?.sync(this.settings));
+    cancelAnimationFrame(this.bgStart);
+    const start = () => {
+      this.bgStart = 0;
+      this.bg.apply(this.settings.bg, t, fade)
+        .catch(() => console.warn('[MARGIN] 背景暂时不可用'))
+        .then(() => this.panel?.sync(this.settings));
+    };
+    if (first && (this.settings.bg.mode === 'fixed' || this.settings.bg.mode === 'random')) {
+      // 先让首批卡片绘制一帧。网络较慢时，背景也无需等待推荐请求完成。
+      const deadline = performance.now() + 140;
+      const wait = (now: number) => {
+        if (!this.host.isConnected) return;
+        this.bgStart = requestAnimationFrame(this.loading && !this.items.length && now < deadline ? wait : start);
+      };
+      this.bgStart = requestAnimationFrame(wait);
+    } else start();
   }
 
   /** 首页顶部的足迹 / 天气：按设置显示；天气卡第一次打开时才创建（关着就不请求天气） */
@@ -297,7 +318,7 @@ export class MarginApp {
       { id: 'following', title: '看关注的 UP 的最新投稿', cat: '跳转', icon: ICONS.user, keys: ['关注', 'follow'], run: () => (this.app.querySelector('.tab[data-tab=following]') as HTMLElement)?.click() },
       { id: 'fav', title: '打开收藏夹', cat: '操作', icon: ICONS.fav, keys: ['收藏'], run: () => this.fav.open() },
       { id: 'foot', title: '看足迹', desc: '一年的 B 站热力图', cat: '跳转', icon: ICONS.heat, keys: ['热力图', '足迹'], run: () => this.showFoot() },
-      { id: 'theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间', 'dark', 'light'], run: () => this.toggleTheme() },
+      { id: 'theme', title: '切换亮色 / 暗色', cat: '操作', icon: ICONS.moon, keys: ['主题', '夜间', 'dark', 'light'], run: () => this.sunMoon.toggle() },
       { id: 'wallpaper-studio', title: '打开动态壁纸库', desc: '管理本地视频与 Steam 431960 动态壁纸', cat: '操作', icon: ICONS.play, keys: ['壁纸', '动态壁纸', '背景', 'wallpaper', 'steam', '431960'], run: () => { void chrome.runtime.sendMessage({ margin: 'open-wallpaper-manager' }); } },
       { id: 'settings', title: '打开设置', cat: '操作', icon: ICONS.gear, keys: ['背景', '过滤', '屏蔽'], run: () => this.panel.sheet.open() },
       { id: 'shortcuts', title: '查看快捷键速查', cat: '操作', icon: ICONS.gear, keys: ['快捷键', '帮助', 'shortcut', 'help', '?'], shortcut: '?', run: () => shortcuts.open() },
@@ -310,7 +331,10 @@ export class MarginApp {
       { id: 'off', title: '本次回到 B 站原版', cat: '操作', icon: ICONS.exit, keys: ['原版', '关闭'], run: () => { sessionStorage.setItem('margin:off', '1'); location.reload(); } },
     ]);
     const cm = createContextMenu();
-    const head = createHeader({ onTheme: () => this.toggleTheme(), onSearch: (q, origin) => palette.open(q, origin), onSettings: () => this.panel.sheet.open(), msgRemind: () => this.settings.msgRemind, filter: this.filter, tabs: [
+    const head = createHeader({ onTheme: t => this.selectTheme(t), onThemeReveal: fade => {
+      fadeTheme(this.app, fade);
+      this.applyTheme(fade);
+    }, onSearch: (q, origin) => palette.open(q, origin), onSettings: () => this.panel.sheet.open(), msgRemind: () => this.settings.msgRemind, filter: this.filter, tabs: [
       ...SITE_LINKS,
       'separator',
       { title: '收藏', icon: ICONS.fav, run: () => this.fav.open() },
@@ -338,7 +362,7 @@ export class MarginApp {
           const current = this.settings.classicSources;
           const next = current.includes(source) ? current.filter(item => item !== source) : [...current, source];
           if (!next.length) { toast(this.app, '至少保留一种回顾来源'); return; }
-          void saveSettings({ classicSources: next }).catch(() => toast(this.app, '回顾来源保存失败，请重试'));
+          void setSettingsMembership({ key: 'classicSources', item: source, included: !current.includes(source) }).catch(() => toast(this.app, '回顾来源保存失败，请重试'));
         },
       }, sourceLabels[source])));
     const rank = h('a', { class: 'ghost rank-link', href: 'https://www.bilibili.com/v/popular/rank/all', target: '_blank', rel: 'noopener', 'aria-label': '打开 B 站排行榜' },
@@ -369,7 +393,6 @@ export class MarginApp {
     this.status = h('div', { class: 'status' });
     this.sentinel = h('div', { class: 'sentinel' });
     this.stopPreview = attachPreview(this.grid, () => this.settings.hoverPreview);
-    attachRecommendationFeedback(this.grid, this.app, this.recommendations, () => this.tab === 'rcmd' && !this.settings.appFeed);
 
     const footer = h('footer', { class: 'foot' }, h('span', {}, '映间 MARGIN · 非 B 站官方'));
     const main = h('main', { class: 'main' });
@@ -406,6 +429,7 @@ export class MarginApp {
       } else this.fillIfShort();
     };
     const playback = mountCardPlayback(this.root, this.app, this.bg, resumeFeed);
+    attachRecommendationFeedback(this.grid, this.app, this.recommendations, () => this.tab === 'rcmd' && !this.settings.appFeed);
     bindShortcutsHelpKey(shortcuts, this.app, playback);
     window.addEventListener('keydown', (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented || e.isComposing) return;
@@ -487,6 +511,7 @@ export class MarginApp {
     this.measureStickyBar();
     document.addEventListener('margin:page-dispose', () => {
       stickySizes.disconnect();
+      cancelAnimationFrame(this.bgStart);
       cancelAnimationFrame(heroFrame);
       this.measureStickyBar = undefined;
     }, { once: true });
@@ -525,17 +550,10 @@ export class MarginApp {
     this.load();
   }
 
-  private async toggleTheme(): Promise<void> {
-    const next = this.resolvedTheme() === 'dark' ? 'light' : 'dark';
-    // 页面颜色按开关提供的时长淡入；滑块弹簧独立运行，避免 View Transition 冻结按钮动画。
-    if (!reducedMotion()) {
-      this.app.classList.add('theme-fading');
-      this.app.style.setProperty('--fade', `${this.sunMoon.duration}ms`);
-      clearTimeout(this.fadeTimer);
-      this.fadeTimer = window.setTimeout(() => this.app.classList.remove('theme-fading'), this.sunMoon.duration + 100);
-    }
+  private async selectTheme(next: BinaryTheme): Promise<void> {
     this.settings = { ...this.settings, theme: next };
-    this.applyTheme();
+    // The eclipse reveals the new theme at totality. Avoid repainting the old theme at click time.
+    if (!this.sunMoon.el.classList.contains('moving')) this.applyTheme(0);
     try { await this.themeWriter.save(next); }
     catch {
       this.update(await loadSettings().catch(() => this.settings));
@@ -603,6 +621,18 @@ export class MarginApp {
     this.status.replaceChildren();
     this.app.scrollTo({ top: this.videoTop() });
     this.repaint();
+  }
+
+  /** 扩展重载后，旧标签页必须重新注入脚本。保留列表，交给用户决定何时刷新。 */
+  private offerReload(err: unknown, inline = false): boolean {
+    if (!disconnected(err)) return false;
+    if (inline) {
+      this.grid.style.minHeight = '';
+      this.status.replaceChildren(h('span', {}, disconnectText), h('button', { class: 'ghost small', type: 'button', onclick: reloadPage }, '刷新页面'));
+    } else {
+      toast(this.app, disconnectText, { label: '刷新页面', run: reloadPage });
+    }
+    return true;
   }
 
   private reload(keep = false, top = 0): void {
@@ -691,6 +721,7 @@ export class MarginApp {
       this.snap = prev.snap;
       if (this.backBtn) this.backBtn.hidden = !this.snap;
       this.page = prev.page; this.appIdx = prev.appIdx; this.followOffset = prev.followOffset; this.done = prev.done;
+      if (this.offerReload(err)) return;
       toast(this.app, `换一批失败：${(err as Error).message}`);
     } finally {
       if (gen === this.gen) { this.loading = false; this.refreshBusy(false); }
@@ -773,12 +804,12 @@ export class MarginApp {
 
   /** IntersectionObserver 只在「进入 / 离开」时触发：加载完哨兵还停在可视范围里、或被过滤掉一整批时不会再响，
    *  所以加载结束和滚动停下后都按滚动容器的剩余高度再查一次（用户反馈：滚到底有概率不再刷新） */
-  private fillIfShort(): void {
+  private fillIfShort(repeats = 0): void {
     if (!this.feedActive() || this.fillRetry || this.batchOn() || this.done || this.loading || !this.sentinel.isConnected) return;
     const a = this.app;
     const left = a.scrollHeight - a.scrollTop - a.clientHeight;
     const r = this.sentinel.getBoundingClientRect();
-    if (left < 1200 || r.top < innerHeight + 900) this.load();
+    if (left < 1200 || r.top < innerHeight + 900) this.load(0, 0, repeats);
   }
 
   /** 批次导航只在推荐标签生效；开启期间由悬浮条接管翻页，不再随滚动补页 */
@@ -940,6 +971,7 @@ export class MarginApp {
     } catch (err) {
       if (gen !== this.gen) return;
       skNodes.forEach((n) => (n as Element).remove());
+      if (this.offerReload(err, true)) return;
       if (attempt < 2) { this.loading = false; window.setTimeout(() => { if (gen === this.gen) void this.loadFirstBatch(attempt + 1); }, 800 * (attempt + 1)); return; }
       this.status.replaceChildren(h('span', {}, `加载失败：${(err as Error).message}`), h('button', { class: 'ghost small', type: 'button', onclick: () => void this.loadFirstBatch() }, '重试'));
     } finally {
@@ -981,7 +1013,7 @@ export class MarginApp {
       this.renderWindow(top);
       ok = true;
     } catch (err) {
-      if (gen === this.gen) toast(this.app, `换一批失败：${(err as Error).message}`);
+      if (gen === this.gen && !this.offerReload(err)) toast(this.app, `换一批失败：${(err as Error).message}`);
     } finally {
       if (gen === this.gen) {
         this.batchBusy = false;
@@ -1064,6 +1096,7 @@ export class MarginApp {
 
   /** 按当前分类拉一批视频，游标随之前进；ctx 是换一批时用的独立去重 / 重排上下文 */
   private async fetchBatch(ctx?: { items: Video[]; seen: Set<string> }, scene = this.recommendationScene): Promise<Video[]> {
+    if (!chrome.runtime?.id) throw new Error(disconnectText);
     const gen = this.gen;
     let list: Video[];
     if (this.tab === 'rcmd' && this.settings.appFeed) {
@@ -1108,6 +1141,7 @@ export class MarginApp {
       const seen = ctx?.seen ?? this.seen;
       list = await rerank(list, items.slice(-3).map((x) => x.mid), seen).catch(() => list);
     }
+    if (!chrome.runtime?.id) throw new Error(disconnectText);
     return list;
   }
 
@@ -1115,7 +1149,7 @@ export class MarginApp {
   private async fetchBatchRetry(ctx: { items: Video[]; seen: Set<string> }, gen: number, scene: RecommendScene = 'scroll'): Promise<Video[] | null> {
     for (let attempt = 0; ; attempt++) {
       try { return await this.fetchBatch(ctx, scene); } catch (err) {
-        if (attempt >= 2) throw err;
+        if (attempt >= 2 || disconnected(err)) throw err;
         await new Promise((r) => window.setTimeout(r, 800 * (attempt + 1)));
         if (gen !== this.gen) return null;
       }
@@ -1136,13 +1170,13 @@ export class MarginApp {
     return added;
   }
 
-  private async load(attempt = 0, emptyPages = 0): Promise<void> {
+  private async load(attempt = 0, emptyPages = 0, repeats = 0): Promise<void> {
     if (!this.feedActive()) return;
     if (this.batchOn()) return this.loadFirstBatch(attempt);
     if (this.loading || this.done || this.fillRetry) return;
     this.loading = true;
     const gen = this.gen;
-    const sk = skeleton(this.grid.children.length ? 4 : 12);
+    const sk = repeats && this.grid.childElementCount ? document.createDocumentFragment() : skeleton(this.grid.children.length ? 4 : 12);
     const skNodes = [...sk.childNodes];
     this.grid.append(sk);
     this.status.replaceChildren();
@@ -1162,6 +1196,7 @@ export class MarginApp {
     } catch (err) {
       if (gen !== this.gen) return;
       skNodes.forEach((n) => (n as Element).remove());
+      if (this.offerReload(err, true)) return;
       // 推荐接口偶发风控 / 超时：先静默重试两次，再给出重试按钮
       if (attempt < 2) { this.loading = false; window.setTimeout(() => { if (gen === this.gen) this.load(attempt + 1, emptyPages); }, 800 * (attempt + 1)); return; }
       this.grid.style.minHeight = '';
@@ -1178,13 +1213,15 @@ export class MarginApp {
     } else if (!emptyFollowing && newItems > 0 && added < 6 && attempt < 4) {
       void this.load(attempt + 1, added > 0 ? 0 : emptyPages);
     } else {
-      // 连续几批都被过滤或重复：稍等再补，不让列表停在底部
-      if (added === 0) this.fillRetry = window.setTimeout(() => {
-        if (gen !== this.gen) return;
-        this.fillRetry = 0;
-        this.fillIfShort();
-      }, 1500);
-      else requestAnimationFrame(() => this.fillIfShort());
+      if (added === 0) {
+        // 推荐连续返回重复内容时，间隔递增至 4.5 秒。有新内容后恢复正常补页。
+        const duplicate = this.tab === 'rcmd' && newItems === 0;
+        this.fillRetry = window.setTimeout(() => {
+          if (gen !== this.gen) return;
+          this.fillRetry = 0;
+          this.fillIfShort(duplicate ? Math.min(repeats + 1, 2) : 0);
+        }, duplicate ? 1500 * (repeats + 1) : 1500);
+      } else requestAnimationFrame(() => this.fillIfShort());
     }
   }
 }

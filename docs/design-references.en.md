@@ -24,7 +24,7 @@ Interactions were independently implemented in native TypeScript and CSS after s
 
 Adapted component references include:
 
-- **Glass Folder Cards:** React-to-native-TypeScript adaptation with liquid texture generation, fan-out, menus, and entrance assembly, connected to Bilibili favorites and recent thumbnails.
+- **Glass Folder Cards** adapts Kedhareswer Naidu’s [Glassmorphism Folder Cards](https://21st.dev/@kedhareswer/components/glass-folder-cards) (MIT). The project retains the [initial React-to-native-TypeScript port](https://github.com/jiuyang5354/bilibili-margin/blob/f36baa0041118cb7dc8f81ed38bcf951c369e178/src/content/ui/glass-folder.ts), with `src/content/styles.css` and `src/content/ui/folder-art.ts` at the same revision. The drawer uses a frosted front pocket and fills the back plate with the folder cover or an available video thumbnail. Up to four cards show their own video covers and link to the corresponding videos.
 - **Sun Moon Theme Toggle:** Web Animations arc keyframes with reversal when clicked midway.
 - **Expandable Tabs:** native CSS transitions adapting the original spring expansion.
 - **Command Palette** by rafa-porto: Raycast-style search and commands; a two-column layout was added in v0.10.
@@ -41,6 +41,6 @@ Additional shader references are Silk, Smoke, Neuro Noise, Grain Gradient, God R
 
 The activity heatmap's glass takes inspiration from bubbbly's **GitHub Glass Card** WebGL lens approach. The background is rendered to a texture and sampled through a rounded-rectangle SDF lens with edge refraction, blur, highlights, and tinting. This implementation is independently written.
 
-The optional advertisement-skipping feature uses community segments from [BilibiliSponsorBlock](https://github.com/hanydd/BilibiliSponsorBlock) through its [public API](https://github.com/hanydd/BilibiliSponsorBlock/wiki/API). It makes read-only BVID hash-prefix queries, without bundling the database or copying upstream extension code. MARGIN's query, seek and undo implementation is independently written; community data and the third-party service are outside this repository's MIT code license.
+The current ad-skipping feature reads chapter titles and time ranges from the Bilibili player. Earlier versions used community segments from [BilibiliSponsorBlock](https://github.com/hanydd/BilibiliSponsorBlock) through its [public API](https://github.com/hanydd/BilibiliSponsorBlock/wiki/API). Those versions made read-only BVID hash-prefix queries without bundling the database or copying upstream extension code. MARGIN's query, seek and undo implementation is independently written; community data and the third-party service are outside this repository's MIT code license.
 
 Extension-owned action icons use IconMCP outlines queried and exported through Icon MCP, normalized to 20px / 1.5px strokes and bundled as static SVG. Brand marks, native Bilibili controls and scene illustrations are preserved. Icons make no runtime requests to an external service.

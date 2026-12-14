@@ -1,3 +1,6 @@
+/**
+ * Settings model and read/write: defaults, validation, change subscription; shared by the content script and popup, with changes synced via storage and broadcast.
+ */
 import { BATCH_DEFAULT, clampBatchSize } from './batch';
 import { isGlassPreset, type GlassPreset } from './glass';
 import { clampWallpaperBlur, clampWallpaperRate, isWallpaperFit, isWallpaperRotate, type WallpaperFit, type WallpaperRotate } from './wallpaper';
@@ -193,7 +196,7 @@ export interface Settings {
   danmakuJump: boolean;
   /** 默认关闭，点击带时间点的弹幕跳转，可撤销；只在本机解析 */
   danmakuAirborne: boolean;
-  /** 顶栏消息未读轮询与消息角标（v0.47）；动态角标不受影响 */
+  /** 顶栏消息和动态的未读轮询与角标 */
   msgRemind: boolean;
   /** 顶栏动态悬停菜单仅显示视频，默认显示全部动态。 */
   dynamicVideoOnly: boolean;
@@ -439,13 +442,36 @@ export function redesignEnabled(s: Settings, page?: RedesignPage): boolean {
 }
 
 type SettingsPatch = Omit<Partial<Settings>, 'filters' | 'bg'> & { filters?: Partial<Filters>; bg?: Partial<Background> };
-export type SettingsWrite = { margin: 'settings'; patch: SettingsPatch; replace?: boolean };
+export type SettingsWrite = { margin: 'settings'; patch: SettingsPatch; replace?: boolean | 'defaults' };
+type Membership = { included: boolean } & (
+  | { key: 'pageOff'; item: RedesignPage }
+  | { key: 'homeHide'; item: HomeBit }
+  | { key: 'classicSources'; item: ClassicSource }
+  | { key: 'headHide'; item: string }
+);
+export type SettingsMembershipWrite = { margin: 'settings'; membership: Membership };
+
+function membershipPatch(current: Settings, { key, item, included }: Membership): SettingsPatch {
+  const allowed: readonly string[] | undefined = key === 'pageOff' ? REDESIGN_PAGES : key === 'homeHide' ? HOME_BITS
+    : key === 'classicSources' ? CLASSIC_SOURCES : undefined;
+  if (typeof included !== 'boolean' || typeof item !== 'string' ||
+    (allowed ? !allowed.includes(item) : key !== 'headHide' || !item || item.length > 16)) {
+    throw new Error('设置选项无效');
+  }
+  const selected: readonly string[] = current[key];
+  const next = included ? [...selected, item] : selected.filter(value => value !== item);
+  if (key === 'classicSources' && !next.length) throw new Error('至少保留一种回顾来源');
+  return { [key]: next };
+}
 
 let writes: Promise<void> = Promise.resolve();
-export function writeSettings({ patch, replace }: SettingsWrite): Promise<Settings> {
+export function writeSettings(message: SettingsWrite | SettingsMembershipWrite): Promise<Settings> {
   const write = writes.then(async () => {
-    const current = replace ? DEFAULTS : await loadSettings();
+    const current = 'replace' in message && message.replace ? DEFAULTS : await loadSettings();
+    const patch = 'membership' in message ? membershipPatch(current, message.membership) : message.patch;
     const next = merge({ ...current, ...patch, filters: { ...current.filters, ...patch.filters }, bg: { ...current.bg, ...patch.bg } });
+    // 在同一写入队列内读取最新开关，不让其他标签的重置触发历史清理。
+    if ('replace' in message && message.replace === 'defaults') next.searchHistory = (await loadSettings()).searchHistory;
     await chrome.storage.local.set({ [SETTINGS_KEY]: next });
     return next;
   });
@@ -453,7 +479,7 @@ export function writeSettings({ patch, replace }: SettingsWrite): Promise<Settin
   return write;
 }
 
-async function submitSettings(message: SettingsWrite): Promise<Settings> {
+async function submitSettings(message: SettingsWrite | SettingsMembershipWrite): Promise<Settings> {
   // All live tabs and the popup share the worker's FIFO. Storage-only callers share the local FIFO.
   if (!chrome.runtime?.sendMessage) return writeSettings(message);
   const reply = await chrome.runtime.sendMessage(message);
@@ -462,6 +488,11 @@ async function submitSettings(message: SettingsWrite): Promise<Settings> {
 }
 export function saveSettings(patch: SettingsPatch): Promise<Settings> {
   return submitSettings({ margin: 'settings', patch });
+}
+
+/** Apply a single checkbox's intent to the latest list in the background FIFO. */
+export function setSettingsMembership(membership: Membership): Promise<Settings> {
+  return submitSettings({ margin: 'settings', membership });
 }
 
 export function onSettingsChange(cb: (s: Settings, prev: Settings) => void): () => void {
@@ -563,6 +594,10 @@ export function sanitizeSettings(raw: unknown): Settings | null {
     rotate: isWallpaperRotate(b.rotate) ? b.rotate : 'off',
   };
   return merge(out);
+}
+
+export function resetSettings(): Promise<Settings> {
+  return submitSettings({ margin: 'settings', patch: {}, replace: 'defaults' });
 }
 
 /** 整份替换设置（导入用） */

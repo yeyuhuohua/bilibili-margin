@@ -105,6 +105,24 @@ describe('共享位置与迁移', () => {
 });
 
 describe('定位与预报请求', () => {
+  it('可选实况缺失时不显示 NaN 或假零概率，仍可读取缓存', async () => {
+    await api.setLoc(zhuhai);
+    const data = forecast();
+    Reflect.deleteProperty(data.current, 'apparent_temperature');
+    Reflect.deleteProperty(data.current, 'wind_speed_10m');
+    Reflect.deleteProperty(data.hourly, 'precipitation_probability');
+    vi.stubGlobal('fetch', vi.fn(async () => response(data)));
+    expect(await api.weather()).toMatchObject({ feels: null, wind: null, rainPct: null });
+    expect(await api.localWeather()).toMatchObject({ temp: 25, cached: true });
+  });
+  it('逐日数据长度不足时不写入无效预报', async () => {
+    await api.setLoc(zhuhai);
+    const data = forecast();
+    data.daily.temperature_2m_min = [];
+    vi.stubGlobal('fetch', vi.fn(async () => response(data)));
+    await expect(api.weather()).rejects.toThrow('数据不完整');
+    expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+  });
   it('并发刷新遇到预报失败时，每个调用者都收到旧天气而不是原始网络错误', async () => {
     await api.setLoc(zhuhai); vi.stubGlobal('fetch', vi.fn(async () => response(forecast())));
     const cached = await api.weather(); cached.at = Date.now() - 31 * 60_000;

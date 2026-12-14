@@ -130,6 +130,46 @@ try {
   await page.waitForFunction(count => window.metaReads > count, counts.meta);
   assert.equal(await page.evaluate(() => window.mediaReads), counts.media, 'ordinary settings must not endlessly decode a broken asset');
   console.log('PASS broken-image cleanup, explicit retry, same-ID replacement racing settings, duplicate library notification and persisted page restore');
+
+  // Decode two generations before allowing either reveal frame to execute.
+  await page.evaluate(async () => {
+    const open = indexedDB.open('margin-wallpapers', 2);
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const canvas = document.createElement('canvas');
+    canvas.getContext('2d').fillRect(0, 0, 8, 8);
+    const poster = await new Promise(resolve => canvas.toBlob(resolve));
+    const tx = db.transaction(['meta', 'media'], 'readwrite');
+    tx.objectStore('meta').put({ id: 'still', title: 'Still', kind: 'scene-image', mime: 'image/png',
+      source: 'folder', previewOnly: true, sceneSourceBytes: 0, size: poster.size, addedAt: 3 });
+    tx.objectStore('media').put({ id: 'still', blob: poster });
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+    window.revealFrames = [];
+    window.retireSlots = [];
+    window.requestAnimationFrame = callback => window.revealFrames.push(callback);
+    const schedule = window.setTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => delay === 460
+      ? -window.retireSlots.push(callback) : schedule(callback, delay, ...args);
+    window.configureStage('off', 'still');
+  });
+  await page.waitForFunction(() => window.revealFrames.length === 1, undefined, { polling: 25 });
+  await page.evaluate(() => postMessage({ margin: 'wp-reload' }, location.origin));
+  await page.waitForFunction(() => window.revealFrames.length === 2, undefined, { polling: 25 });
+  const transition = await page.evaluate(() => {
+    for (const frame of window.revealFrames) frame(performance.now());
+    return {
+      visible: document.querySelectorAll('.slot.on[data-wp-id="still"] img').length,
+      mounted: document.querySelectorAll('.slot[data-wp-id="still"] img').length,
+      retirements: window.retireSlots.length,
+    };
+  });
+  console.log('Still wallpaper transition', JSON.stringify(transition));
+  assert.deepEqual(transition, { visible: 1, mounted: 2, retirements: 1 },
+    'the retiring image can fade out without being revealed again');
+  await page.evaluate(() => window.retireSlots.forEach(retire => retire()));
+  assert.equal(await page.locator('.slot[data-wp-id="still"]').count(), 1);
 } finally {
   await context.close();
 }

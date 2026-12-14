@@ -1,3 +1,7 @@
+/**
+ * Shows the one-time in-page toast for an available release reported by the service worker. Claims
+ * it across tabs and links to the official release page. The service worker owns the toolbar badge.
+ */
 import { readReminder, UPDATE_REMINDER_KEY, type UpdateReminder } from '../../shared/update-reminder';
 import { toast } from './controls';
 

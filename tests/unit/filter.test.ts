@@ -33,12 +33,13 @@ describe('compileFilter（首页 / 搜索 / 推荐 / 稍后再看共用的过滤
       expect(keep(f, { ...base, title: '普通标题' })).toBe(true);
     });
 
-    it('带 g/y 的正则重复调用结果一致（lastIndex 回归）', () => {
-      const f = { ...OFF, keywords: ['/哈哈/g'] };
+    it.each(['g', 'y'])('带 %s 的正则重复调用结果一致（lastIndex 回归）', flag => {
+      const f = { ...OFF, keywords: [`/哈哈/${flag}`] };
       const p = compileFilter(f);
       const t: FilterTarget = { title: '哈哈哈哈' };
       expect(p(t)).toBe(false);
-      expect(p(t)).toBe(false); // 不重置 lastIndex 的话第二次会漏放
+      expect(p(t)).toBe(false);
+      expect(p(t)).toBe(false); // 两个匹配耗尽后第三次仍须命中
     });
 
     it('空白关键词等于没有', () => {

@@ -1,3 +1,7 @@
+/**
+ * MARGIN · Video tag cache: block keywords also match video tags; Bilibili has no batch API, so tags are fetched one bvid at a time
+ * (concurrency 3, 7-day TTL, up to 3000 entries in chrome.storage.local), and requests are only made when block keywords are configured.
+ */
 import { getJSON } from './api/http';
 
 /**
@@ -23,7 +27,6 @@ let active = 0;
 let saveTimer = 0;
 let ready: Promise<void> | null = null;
 let listenedStorage = false;
-const dirty = new Map<string, Entry>();
 const MAX_FAILED = 500;
 
 function mergeRawEntries(raw: Record<string, Entry> | undefined): void {
@@ -72,8 +75,6 @@ function scheduleSave(): void {
         const stored = (await chrome.storage.local.get(STORAGE_KEY))[STORAGE_KEY] as Record<string, Entry> | undefined;
         mergeRawEntries(stored);
       } catch { /* ignore */ }
-      for (const [bvid, e] of dirty) cache.set(bvid, e);
-      dirty.clear();
       const now = Date.now();
       for (const [bvid, e] of cache) if (now - e.at > TTL) cache.delete(bvid);
       while (cache.size > MAX) {
@@ -81,7 +82,7 @@ function scheduleSave(): void {
         if (oldest == null) break;
         cache.delete(oldest);
       }
-      try { void chrome.storage.local.set({ [STORAGE_KEY]: Object.fromEntries(cache) }); } catch { /* 忽略存储失败 */ }
+      try { await chrome.storage.local.set({ [STORAGE_KEY]: Object.fromEntries(cache) }); } catch { /* 忽略存储失败 */ }
     })();
   }, 2500);
 }
@@ -92,7 +93,6 @@ async function fetchOne(bvid: string): Promise<readonly string[]> {
     const tags = (data ?? []).map((x) => String(x?.tag_name ?? '').trim()).filter(Boolean).slice(0, 32);
     const entry = { t: tags, at: Date.now() };
     cache.set(bvid, entry);
-    dirty.set(bvid, entry);
     failedAt.delete(bvid);
     scheduleSave();
     return tags;
@@ -121,7 +121,7 @@ export function ensureTags(bvid: string): Promise<readonly string[]> {
   const running = inflight.get(bvid);
   if (running) return running;
   const failed = failedAt.get(bvid);
-  if (failed && Date.now() - failed < RETRY_AFTER) return Promise.resolve([]);
+  if (failed !== undefined && Date.now() >= failed && Date.now() - failed < RETRY_AFTER) return Promise.resolve([]);
   const p = load().then(() => {
     const again = cachedTags(bvid);
     if (again) return again;

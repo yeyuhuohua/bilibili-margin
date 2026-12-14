@@ -69,22 +69,49 @@ try {
     const delta = Object.fromEntries(['TaskDuration', 'LayoutDuration', 'RecalcStyleDuration', 'LayoutCount', 'RecalcStyleCount'].map(k => [k, after[k] - before[k]]));
     const r = { name, ...counts, feedRequests: feedRequests - requestsBefore, metrics: delta }; results.push(r); console.log(JSON.stringify(r)); return r;
   };
+  const waitForSavedTheme = target => sw.evaluate(target => new Promise((resolve, reject) => {
+    const key = 'margin:settings';
+    const finish = error => {
+      chrome.storage.onChanged.removeListener(onChange);
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onChange = (changes, area) => {
+      if (area === 'local' && changes[key]?.newValue?.theme === target) finish();
+    };
+    const timeout = setTimeout(() => finish(new Error(`Theme was not saved: ${target}`)), 30000);
+    chrome.storage.onChanged.addListener(onChange);
+    chrome.storage.local.get(key).then(values => {
+      if (values[key]?.theme === target) finish();
+    }, finish);
+  }), target);
   for (const [name, url, host] of [
     ['home-theme', 'https://www.bilibili.com/', '#margin-root'],
     ['watch-theme', 'https://www.bilibili.com/video/BV1mdxN68E7F/', '#margin-watch-top'],
   ]) {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+    const theme = page.locator(`${host} .top`).getByRole('switch');
+    const waitForTheme = async target => {
+      const checked = target === 'dark';
+      const endpoint = checked ? '0.0000' : '1.0000';
+      const settled = page.locator(`${host} .app[data-theme="${target}"] .top button[aria-checked="${checked}"][data-progress="${endpoint}"]:not(.moving)`);
+      await theme.and(settled).waitFor();
+    };
     const settings = page.locator(`${host} .top [aria-label="设置"]`);
     await settings.waitFor(); await page.waitForTimeout(700);
     await settings.click(); await page.locator(`${host} .sheet[aria-label="设置"] .sheet-x`).click();
-    await page.waitForTimeout(500); await instrument();
+    await page.waitForTimeout(500);
+    await waitForTheme('dark');
+    await instrument();
     const r = await run(name, async () => {
       for (let i = 0; i < 8; i++) {
-        await page.locator(`${host} button[aria-label^="切换到"]`).click();
-        await page.waitForTimeout(350);
+        const target = i % 2 === 0 ? 'light' : 'dark';
+        await theme.click();
+        await waitForTheme(target);
+        await waitForSavedTheme(target);
       }
     });
-    assert.equal(await page.locator(`${host} button[aria-label^="切换到"]`).getAttribute('aria-checked'), 'true', `${name}: theme did not complete eight toggles`);
     if (assertPerformance) assert.equal(Object.values(r.rebuilds).reduce((a,b) => a+b, 0), 0, `${name}: unrelated hidden lists rebuilt`);
   }
   await page.goto('https://www.bilibili.com/', { waitUntil: 'domcontentloaded' });

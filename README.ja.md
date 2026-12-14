@@ -18,6 +18,7 @@
 
 <p>
   <a href="https://github.com/jiuyang5354/bilibili-margin/releases/latest">ダウンロード</a> ·
+  <a href="https://gitee.com/jiuyang5354/bilibili-margin">Gitee ミラー</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
   <a href="#機能">機能</a> ·
   <a href="#よくある質問">よくある質問</a> ·
@@ -56,14 +57,14 @@
 
 ## クイックスタート
 
-1. [最新リリース](https://github.com/jiuyang5354/bilibili-margin/releases/latest)から [`margin.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin.zip) をダウンロードし、恒久的に保存するフォルダーに展開します。
+1. [最新リリース](https://github.com/jiuyang5354/bilibili-margin/releases/latest)から [`margin.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin.zip) をダウンロードし（中国本土からは [Gitee Releases](https://gitee.com/jiuyang5354/bilibili-margin/releases) も利用可能）、恒久的に保存するフォルダーに展開します。
 2. `edge://extensions` または `chrome://extensions` を開き、**Developer mode** を有効にします。
 3. **Load unpacked** を選び、`manifest.json` が含まれるフォルダーを選択します。
 4. [Bilibili](https://www.bilibili.com/) を開く、または再読み込みします。
 
 手動インストールを更新するには、展開したファイルを置き換え、拡張機能の管理ページで **Reload** をクリックしてから Bilibili を再読み込みします。リリースの詳細は[更新履歴](CHANGELOG.en.md)を参照してください。
 
-**Firefox（140 以降）**：[Firefox アドオンからインストール](https://addons.mozilla.org/en-US/firefox/addon/%E6%98%A0%E9%97%B4-margin/)するのがおすすめです（恒久的にインストールされ、自動更新されます）。代替手段として、[`margin-firefox.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin-firefox.zip)（直接リンク、常に最新版）をダウンロードし、`about:debugging#/runtime/this-firefox` を開いて **Load Temporary Add-on** を選び、zip を選択します。一時的なアドオンは Firefox を再起動すると削除されます。
+**Firefox（140 以降）**：[Firefox アドオンからインストール](https://addons.mozilla.org/en-US/firefox/addon/%E6%98%A0%E9%97%B4-margin/)するのがおすすめです（恒久的にインストールされ、自動更新されます）。代替手段として、[`margin-firefox.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin-firefox.zip)（直接リンク、常に最新版。[Gitee Releases](https://gitee.com/jiuyang5354/bilibili-margin/releases) にもミラーされています）をダウンロードし、`about:debugging#/runtime/this-firefox` を開いて **Load Temporary Add-on** を選び、zip を選択します。一時的なアドオンは Firefox を再起動すると削除されます。
 
 その他の Chromium 系ブラウザ（Brave、Opera、Vivaldi、Arc など）は Chrome の手順に従えますが、個別の動作確認は行っていません。Safari には現在対応していません。
 
@@ -98,11 +99,11 @@
 
 ### 自動的に更新されますか？
 
-手動で読み込んだ拡張機能には上記の更新手順が必要です。ポップアップは GitHub の新しいリリースを確認します。Edge アドオンからインストールした場合は、承認された更新がブラウザー経由で配信されます。
+手動で読み込んだ拡張機能には上記の更新手順が必要です。外部サービスを許可すると、ポップアップで GitHub の新しいリリースを確認できます。Edge アドオンからインストールした場合は、承認された更新がブラウザー経由で配信されます。
 
 ### 背景はアニメーションし続けますか？
 
-GPU アクセラレーションが有効な表示中のページでは、スクロール中、動画の再生中、ドロワーを開いている間も背景はアニメーションし続けます。非表示のタブでは一時停止し、reduced-motion の設定を尊重します。ソフトウェアレンダリングでは、ページの速度低下を避けるために静止状態を保つセーフガードが働きます。起動アニメーションの間は、その下に隠れる背景を一時的に停止します。レンダリングはデバイスとページの読み込み状況に合わせて調整され、あらゆる状況で一定の 60fps が保証されるわけではありません。[パフォーマンスに関するメモ](docs/performance-v0.31.0.md)を参照してください。
+GPU アクセラレーションが有効な表示中のページでは、スクロール中やドロワーの表示中も、通常は内蔵の背景アニメーションが続きます。ライブラリのライブ壁紙はスクロール中に一時停止します。通常の動画ページでは再生中に背景の描画が止まります。リスニングモードでは別途制御されます。非表示のタブでは一時停止し、reduced-motion の設定を尊重します。ソフトウェアレンダリングでは、ページの速度低下を避けるために静止状態を保つセーフガードが働きます。起動アニメーションの間は、その下に隠れる背景を一時的に停止します。レンダリングはデバイスとページの読み込み状況に合わせて調整され、あらゆる状況で一定の 60fps が保証されるわけではありません。[パフォーマンスに関するメモ](docs/performance-v0.31.0.md)を参照してください。
 
 ## プライバシー
 

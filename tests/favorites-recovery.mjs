@@ -66,8 +66,10 @@ try {
   for (const failure of ['412', '-352', 'network']) {
     mode = failure;
     await open();
-    await page.waitForTimeout(700);
     await check(`${failure}: failed preview queue stays paused while scrolling`, async () => {
+      // Folder 60000 can succeed before any failing preview has even started.
+      await dialog.getByRole('button', { name: '重试加载', exact: true }).waitFor();
+      assert(requests.some(r => r.mode === failure && (failure === 'network' || r.id !== 60000)));
       const count = requests.length;
       await dialog.locator('.gf-root').nth(45).scrollIntoViewIfNeeded();
       await page.waitForTimeout(600);

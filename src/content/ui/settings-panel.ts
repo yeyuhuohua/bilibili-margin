@@ -1,6 +1,10 @@
+/**
+ * Settings panel: assembles all settings (master switch, page takeover, wallpaper / shaders, search, privacy, location & weather, update check, etc.) into the settings page.
+ * Built only on first open; changes made while closed are synced in bulk the next time it opens.
+ */
 import { glassChoices, glassChoiceOf, glassPatch, type GlassChoice } from '../../shared/glass-choice';
 import type { BgMode, ClassicSource, HomeBit, HomeSection, Settings, ShaderId, Theme } from '../../shared/settings';
-import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_BITS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, sanitizeSettings, saveSettings } from '../../shared/settings';
+import { BG_IMAGE_KEY, clampPaletteSpeed, cleanFont, DEFAULTS, HOME_BITS, HOME_SECTION_NAMES, REDESIGN_PAGES, REDESIGN_LABELS, normalizeHomeOrder, replaceSettings, resetSettings, sanitizeSettings, saveSettings, setSettingsMembership } from '../../shared/settings';
 import { applyCustomPreset, BUILTIN_PRESETS, deleteCustomPreset, loadCustomPresets, MAX_CUSTOM_PRESETS, saveCustomPreset, type CustomPreset } from '../../shared/presets';
 import { pullSyncSettings, pushSyncSettings, readSyncMeta } from '../../shared/sync';
 import { BG_WALLPAPER_SUMMARY_KEY, clampWallpaperBlur, clampWallpaperRate, WALLPAPER_RATES, type WallpaperFit, type WallpaperRotate, type WallpaperSummary } from '../../shared/wallpaper';
@@ -20,7 +24,7 @@ import { clearLoc, loadLoc, savedLoc, setLoc as setLocWithName } from '../api/we
 import { releaseHistory } from './release-history';
 import { createCityPicker } from './city-picker';
 import { forgetSearch } from '../api/search-history';
-import { checkRelease, newerRelease, ReleaseRateLimited } from '../../shared/releases';
+import { RELEASE_LATEST, RELEASE_MIRROR, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../../shared/releases';
 
 export interface SettingsPanel { sheet: SettingsPage; sync(s: Settings): void }
 
@@ -49,7 +53,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const s0 = get();
   const version = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
   const enabledT = toggle(s0.enabled, '启用 MARGIN', (value) => save({ enabled: value }));
-  const pages = pillToggles(REDESIGN_PAGES.map(p => [p, REDESIGN_LABELS[p]]), REDESIGN_PAGES.filter(p => !s0.pageOff.includes(p)), on => save({ pageOff: REDESIGN_PAGES.filter(p => !on.includes(p)) }));
+  const pages = pillToggles(REDESIGN_PAGES.map(p => [p, REDESIGN_LABELS[p]]), REDESIGN_PAGES.filter(p => !s0.pageOff.includes(p)),
+    (_on, item, enabled) => setSettingsMembership({ key: 'pageOff', item, included: !enabled }));
   const externalT = toggle(s0.privacyExternal, '允许外部辅助服务', (value) => { save({ privacyExternal: value }); paintDeps(); });
   const historyT = toggle(s0.searchHistory, '保存最近搜索', (value) => save({ searchHistory: value }));
   const clearHistory = h('button', { type: 'button', class: 'ghost small', onclick: async () => {
@@ -91,22 +96,14 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const foot = toggle(s0.footprint, '足迹热力图', (v) => save({ footprint: v }));
   const wxT = toggle(s0.weather, '天气', (v) => save({ weather: v }));
   // v0.43 首页组件开关：存的是「隐藏了哪些」，界面上是「显示哪些」
-  const hideSet = (k: HomeBit, show: boolean) => {
-    const cur = new Set(get().homeHide);
-    if (show) cur.delete(k); else cur.add(k);
-    return save({ homeHide: HOME_BITS.filter((b) => cur.has(b)) });
-  };
+  const hideSet = (item: HomeBit, show: boolean) => setSettingsMembership({ key: 'homeHide', item, included: !show });
   const partT = (k: HomeBit, label: string) => toggle(!s0.homeHide.includes(k), label, (v) => hideSet(k, v));
   const searchT = partT('search', '搜索框');
   const dateT = partT('date', '日期栏');
   const refreshT = partT('refresh', '换一批');
   const CARD_BITS: [HomeBit, string][] = [['author', 'UP 主'], ['views', '播放'], ['danmaku', '弹幕'], ['ago', '发布时间'], ['dur', '时长'], ['reason', '推荐理由'], ['modalPlay', '页内播放按钮']];
   const shownCard = (hide: HomeBit[]) => CARD_BITS.map(([k]) => k).filter((k) => !hide.includes(k));
-  const cardBits = pillToggles<HomeBit>(CARD_BITS, shownCard(s0.homeHide), (on) => {
-    const keep = get().homeHide.filter((k) => !CARD_BITS.some(([c]) => c === k));
-    const off = CARD_BITS.map(([k]) => k).filter((k) => !on.includes(k));
-    return save({ homeHide: HOME_BITS.filter((b) => keep.includes(b) || off.includes(b)) });
-  });
+  const cardBits = pillToggles<HomeBit>(CARD_BITS, shownCard(s0.homeHide), (_on, item, enabled) => hideSet(item, enabled));
   // 首页版块顺序（v0.47）：上移 / 下移，保存后 MarginApp 立即移动节点
   const orderBox = h('div', { class: 'home-order' });
   let order = normalizeHomeOrder(s0.homeOrder);
@@ -169,9 +166,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const cityBox = cityPicker.el;
   const cols = segmented<string>([['0', '自动'], ['4', '4 个'], ['5', '5 个'], ['6', '6 个']], String(s0.cols), (v) => save({ cols: Number(v) as 0 | 4 | 5 | 6 }));
   const homeDefaultTab = segmented<Settings['homeDefaultTab']>([['rcmd', '推荐'], ['popular', '热门'], ['following', '关注'], ['classic', '老片回顾']], s0.homeDefaultTab, (v) => save({ homeDefaultTab: v }));
-  const classicSources = pillToggles<ClassicSource>([['follow', '关注的 UP'], ['like', '点赞过'], ['coin', '投币过'], ['fav', '收藏夹']], s0.classicSources, next => {
+  const classicSources = pillToggles<ClassicSource>([['follow', '关注的 UP'], ['like', '点赞过'], ['coin', '投币过'], ['fav', '收藏夹']], s0.classicSources, (next, item, included) => {
     if (!next.length) { classicSources.set(get().classicSources); return; }
-    void save({ classicSources: next }).catch(() => {
+    void setSettingsMembership({ key: 'classicSources', item, included }).catch(() => {
       classicSources.set(get().classicSources);
       say('回顾来源保存失败，请重试');
     });
@@ -204,9 +201,9 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     const mkRow = (title: string, ic: string, i: number | null) => {
       const course = title === COURSE_ENTRY.title;
       const on = course ? st.courseEnabled : !st.headHide.includes(title);
-      const sw = toggle(on, `顶栏显示${title}`, (v) => save(course ? { courseEnabled: v } : {
-        headHide: v ? get().headHide.filter((x) => x !== title) : [...get().headHide, title],
-      }).then(paintHead));
+      const sw = toggle(on, `顶栏显示${title}`, (v) => (course
+        ? save({ courseEnabled: v })
+        : setSettingsMembership({ key: 'headHide', item: title, included: !v })).then(paintHead));
       const mv = (d: number, label: string, paths: string) => {
         const b = h('button', { type: 'button', class: 'hl-mv', 'aria-label': `${title}${label}`, title: label }, icon(paths)) as HTMLButtonElement;
         if (i === null || i + d < 0 || i + d >= order.length) b.disabled = true;
@@ -235,8 +232,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const feedAutoT = toggle(s0.feedAutoRefresh, '动态自动刷新', (v) => save({ feedAutoRefresh: v }));
   const cmdKT = toggle(s0.cmdK, 'Ctrl+K 打开命令面板', (v) => save({ cmdK: v }));
   const searchCmdBtnT = toggle(!s0.headHide.includes(SEARCH_COMMAND_ENTRY), '显示搜索页命令按钮', (v) =>
-    save({ headHide: v ? get().headHide.filter((x) => x !== SEARCH_COMMAND_ENTRY) : [...new Set([...get().headHide, SEARCH_COMMAND_ENTRY])] }).then(paintHead));
-  // 视频 CDN 节点（v0.47.2）：列表 + 延迟测速；选中后新打开的视频生效
+    setSettingsMembership({ key: 'headHide', item: SEARCH_COMMAND_ENTRY, included: !v }).then(paintHead));
+  // 视频 CDN 节点（v0.47.2）：列表 + 延迟测速；确认设置后新请求生效
   const CDNS: [string, string][] = [
     ['', 'B 站默认'],
     ['upos-sz-mirrorali.bilivideo.com', '阿里云'], ['upos-sz-mirroralib.bilivideo.com', '阿里云 B'],
@@ -786,7 +783,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     const tick = async () => {
       if (!active()) return;
       if (Date.now() - started > 180_000) { appQrBox.hidden = true; appQrNote.textContent = '二维码已过期，再点一次「扫码授权」'; return; }
-      const p = await appPoll(code).catch((error) => ({ state: 'error' as const, error: String(error) }));
+      const p = await appPoll(code, active).catch((error) => ({ state: 'error' as const, error: String(error) }));
       if (!active()) return;
       if (p?.state === 'done') { appQrBox.hidden = true; appQrNote.textContent = ''; say('授权好了，推荐换成你手机上的那套'); if (!get().appFeed) await save({ appFeed: true }); await paintApp(); return; }
       if (p?.state === 'expired') { appQrBox.hidden = true; appQrNote.textContent = '二维码已过期，再点一次「扫码授权」'; return; }
@@ -796,7 +793,17 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     };
     pollT = window.setTimeout(tick, 2000);
   };
-  appOff.onclick = async () => { stopPoll(); await appRevoke(); say('已取消授权，本机的授权凭证已删除'); await paintApp(); };
+  appOff.onclick = async () => {
+    stopPoll();
+    appOff.disabled = appBtn.disabled = true;
+    try {
+      const result = await appRevoke();
+      if (!result?.ok) throw new Error('取消授权失败');
+      say('已取消授权，本机的授权凭证已删除');
+      await paintApp();
+    } catch { say('取消授权失败，请重试'); }
+    finally { appOff.disabled = appBtn.disabled = false; }
+  };
   paintApp();
 
   /**
@@ -830,9 +837,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const on = (t: HTMLElement) => () => t.getAttribute('aria-checked') === 'true';
   const off = (t: HTMLElement) => () => t.getAttribute('aria-checked') !== 'true';
   const resetAll = () => {
-    if (!confirm('恢复默认设置？主题、背景、过滤等都会回到初始值；足迹、搜索记录和自定义背景图片不受影响。')) return;
-    const next = { ...DEFAULTS, filters: { ...DEFAULTS.filters }, bg: { ...DEFAULTS.bg } };
-    replaceSettings(next).then(() => say('已恢复默认设置')).catch(() => say('恢复失败，请重试'));
+    if (!confirm('恢复默认设置？主题、背景、过滤等都会回到初始值；足迹、搜索记录及其开关、自定义背景图片不受影响。')) return;
+    resetSettings().then(() => say('已恢复默认设置')).catch(() => say('恢复失败，请重试'));
   };
 
   const updateStatus = h('small', { role: 'status', 'aria-live': 'polite', style: 'display:block;max-width:240px;margin-top:6px;white-space:normal;overflow-wrap:anywhere;line-height:1.5' });
@@ -840,20 +846,23 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     if (checkUpdate.disabled) return;
     checkUpdate.disabled = true; updateStatus.textContent = '正在检查更新…';
     try {
-      const release = await checkRelease(true);
-      if (newerRelease(release.tag, chrome.runtime.getManifest().version)) {
-        updateStatus.replaceChildren(h('a', { href: release.url, target: '_blank', rel: 'noopener noreferrer' }, `${release.name || `v${release.tag}`} · 查看新版`));
-      } else updateStatus.textContent = newerRelease(chrome.runtime.getManifest().version, release.tag) ? '当前版本高于最新正式版' : '当前已是最新正式版';
-    } catch (error) {
-      if (error instanceof ReleaseRateLimited) {
+      const result = await requestReleaseCheck('manual');
+      const installed = chrome.runtime.getManifest().version;
+      const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+      updateStatus.replaceChildren(releaseCheckMessage(result, installed));
+      if (result.status === 'current' || result.status === 'cached') {
+        if (newerRelease(result.info.tag, installed)) updateStatus.append(' ', link(result.info.url, '查看新版'));
+      } else {
+        if ('info' in result && result.info) updateStatus.append(' ', link(result.info.url, '上次确认的发布页'));
+        updateStatus.append(' ', link(RELEASE_LATEST, 'GitHub 最新正式版'), ' · ', link(RELEASE_MIRROR, 'Gitee 镜像'));
+      }
+      if (result.status === 'limited') {
         const fallback = h('button', { type: 'button', class: 'ghost small', onclick: async () => {
           const opened = await chrome.runtime.sendMessage({ margin: 'open-release-check' }).catch(() => null);
-          if (!opened?.ok) updateStatus.textContent = '无法打开发布页检查，请查看更新日志。';
+          if (!opened?.ok) fallback.replaceWith('无法打开检查页，请直接访问发布页。');
         } }, '通过官方发布页检查');
-        updateStatus.replaceChildren('GitHub 更新接口已限流。', fallback);
-      } else updateStatus.textContent = (error as Error).name === 'PrivacyBlocked'
-        ? '外部服务已关闭，可在隐私分类开启，或通过更新日志查看。'
-        : '检查失败，请稍后重试或查看更新日志。';
+        updateStatus.append(' ', fallback);
+      }
     } finally {
       checkUpdate.disabled = false;
       if (sheet.isOpen()) {
@@ -870,7 +879,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('其他页面重设计', '首页以外的总开关。搜索、空间、消息、历史、专栏等页面由此控制', watch),
     block('按页面重设计', '首页控制站点首页。动态包括动态列表、单条动态和图文，直播包括直播首页和直播间，播放页包括视频、播放列表和番剧。取消选中可恢复原站，也可在扩展弹窗重新开启', pages),
     block('明暗', '跟随系统时随浏览器的深浅色自动切换', theme),
-    row('消息提醒', '关闭后顶栏不再显示消息未读数，动态角标不受影响', msgT),
+    row('消息提醒', '关闭后停止轮询消息和动态未读数，同时隐藏顶栏的消息和动态角标', msgT),
     h('div', { class: 'row' },
       h('div', { class: 'row-label' },
         h('span', {}, '关于'),
@@ -888,7 +897,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     h('div', { class: 'row' },
       h('div', { class: 'row-label' },
         h('span', {}, '恢复默认设置'),
-        h('small', {}, '只重置上面的设置项，不删除足迹、搜索记录和自定义背景图片')),
+        h('small', {}, '保留足迹、搜索记录及其开关和自定义背景图片')),
       h('button', { type: 'button', class: 'ghost small danger', onclick: resetAll }, '恢复默认')));
 
   sheet.section('appearance', '外观', '配色、质感、字体和背景。',
@@ -987,7 +996,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
     row('弹幕跳转建议', '默认关闭；普通 BV 视频中至少 3 个不同发送者给出相同空降时间时提示，点击跳转，可撤销。仅从 B 站读取当前分 P 的弹幕。', jumpT),
     drawer('视频 CDN 节点', s => CDNS.find(([x]) => x === s.cdn)?.[1] ?? 'B 站默认',
-      h('p', { class: 'sd-note' }, '卡顿或加载慢时换一个节点试试；测的是连接延迟，数字越小越好。新打开的视频生效'),
+      h('p', { class: 'sd-note' }, '卡顿或加载慢时换一个节点试试；测的是连接延迟，数字越小越好。确认设置前使用原址，之后的新播放请求生效'),
       cdnList, h('div', { class: 'hl-foot' }, cdnTest)));
 
   sheet.section('filter', '内容过滤', '屏蔽不想看的内容。',
@@ -1004,7 +1013,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   sheet.section('privacy', '隐私与数据', '外部服务、搜索记录和备份。',
     row('允许外部辅助服务', '默认关闭；开启后允许天气定位、天气查询和 GitHub 更新查询。服务会接收请求 IP。', externalT),
     block('更新提醒', '默认关闭。开启后按周期自动查一次最新正式版，发现新版时在扩展图标上标「新」并在页面上提醒一次。安装仍然走官方发布页手动下载，扩展不碰扩展文件夹；商店安装的版本由浏览器自己更新，这里只针对解压安装。', updateInterval),
-    row('保存最近搜索', '默认关闭。开启后在扩展内保留搜索历史，最多 8 条、30 天过期；仍在网页里的旧版记录会在开启后移入。', historyT),
+    row('保存最近搜索', '默认关闭。开启后在扩展内保留搜索历史，最多 8 条、30 天过期。不读取、迁移或删除网页中的旧版记录。', historyT),
     row('搜索记录', null, clearHistory),
     h('p', { class: 'stg-note' }, 'App 授权默认仅保留在当前会话；可在实验功能中开启「记住授权」，最多保存 30 天。'),
     h('div', { class: 'row' },
@@ -1091,12 +1100,14 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     const button = h('button', { type: 'button', class: 'stg-row-reset' }, '重置');
     button.onclick = () => void reset(keys, button);
     const tools = h('span', { class: 'stg-row-state', hidden: true }, h('span', { class: 'stg-mod-label' }, '已修改'), button);
+    // Keep the modified indicator and search result, but only explicit opt-out may erase history.
+    if (control === historyT) button.remove();
     (host.querySelector('.row-label') ?? host).append(tools);
     const defaults = keys.map(key => JSON.stringify(preferenceValue(DEFAULTS, key, siteOrder)));
     return { host, keys, defaults, tools };
   });
   for (const section of sheet.el.querySelectorAll<HTMLElement>('.stg-sec')) {
-    const keys = items.filter(item => section.contains(item.host)).flatMap(item => item.keys);
+    const keys = items.filter(item => section.contains(item.host)).flatMap(item => item.keys).filter(key => key !== 'searchHistory');
     const button = h('button', { type: 'button', class: 'ghost small stg-section-reset', hidden: true, disabled: true }, '重置本页');
     button.onclick = () => void reset(keys, button, true);
     section.querySelector('.stg-sec-h')!.append(button);

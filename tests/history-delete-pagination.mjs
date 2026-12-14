@@ -129,6 +129,44 @@ try {
   assert.equal(await root.locator('.hi-head .eyebrow span').last().textContent(), '');
   results.push('deleting the final entry clears the counter and renders the empty state');
 
+  // Leave the default request pending while a new tab loads a fresh first page.
+  await ctx.unroute('**/x/web-interface/history/cursor?*');
+  let releaseOld;
+  let oldStarted;
+  const oldRequested = new Promise(resolve => { oldStarted = resolve; });
+  await ctx.route('**/x/web-interface/history/cursor?*', async route => {
+    const { searchParams } = new URL(route.request().url());
+    const max = searchParams.get('max');
+    if (searchParams.get('type') === 'all') {
+      await new Promise(resolve => { releaseOld = resolve; oldStarted(); });
+      return json(route, { code: 0, data: { list: [] } });
+    }
+    if (max === '201') {
+      return json(route, { code: 0, data: {
+        list: [item(401, 'BV1000000401', '视频分类第二页', yesterdayNoon)],
+      } });
+    }
+    return json(route, { code: 0, data: {
+      cursor: { max: 201, view_at: yesterdayNoon - 60, business: 'archive' },
+      list: page1Items,
+    } });
+  });
+  await page.goto('https://www.bilibili.com/history', { waitUntil: 'domcontentloaded' });
+  await oldRequested;
+  await root.getByRole('radio', { name: '视频', exact: true }).click();
+  const archiveLast = root.locator('.hi-title', { hasText: '昨天第一页唯一记录' });
+  await archiveLast.waitFor();
+  const oldResponse = page.waitForResponse(r => r.url().includes('/history/cursor?type=all'));
+  releaseOld();
+  await (await oldResponse).finished();
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+  });
+  await archiveLast.scrollIntoViewIfNeeded();
+  await root.locator('.hi-title', { hasText: '视频分类第二页' }).waitFor({ timeout: 10_000 });
+  assert.equal(await root.locator('.hi-head .eyebrow span').last().textContent(), '18 条');
+  results.push('a stale previous-category response cannot end pagination for the current category');
+
   assert.deepEqual(errors, []);
   results.forEach((r) => console.log('PASS ' + r));
 } finally {

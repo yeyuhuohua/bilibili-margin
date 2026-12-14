@@ -1,3 +1,8 @@
+/**
+ * Shared cross-page UI widgets (built with ../dom's h()): segmented control (slider animation referencing 21st "Segmented Control"),
+ * toggles, Enter-to-commit tag input, stepped/hairline sliders, row/block layouts, toast, multi-select capsules.
+ * Segmented controls measure-then-write in one batch (ResizeObserver / IntersectionObserver batching) so each control doesn't trigger its own reflow.
+ */
 import { h, icon, ICONS } from '../dom';
 
 // 多个分段控件同时出现时，先统一读几何，再写滑块，避免每个控件各触发一次布局。
@@ -79,17 +84,17 @@ export function chipInput(values: string[], placeholder: string, onChange: (v: s
     }), input);
   };
   const addText = (raw: string) => {
-    const parts = raw.split(/[,，;；\r\n]+/).map((s) => s.trim()).filter((s) => s && !list.includes(s));
+    const parts = [...new Set(raw.split(/[,，;；\r\n]+/).map((s) => s.trim()))].filter((s) => s && !list.includes(s));
     if (!parts.length) return false;
     list.push(...parts);
     render(true);
     onChange(list);
     return true;
   };
-  const add = () => {
+  const add = (refocus: boolean) => {
     const raw = input.value;
     input.value = '';
-    if (addText(raw)) input.focus();
+    if (addText(raw) && refocus) input.focus();
   };
   input.addEventListener('paste', (e) => {
     const text = e.clipboardData?.getData('text') ?? '';
@@ -101,10 +106,10 @@ export function chipInput(values: string[], placeholder: string, onChange: (v: s
   });
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(); }
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(true); }
     else if (e.key === 'Backspace' && !input.value && list.length) { list.pop(); render(); onChange(list); input.focus(); }
   });
-  input.addEventListener('blur', add);
+  input.addEventListener('blur', () => add(false));
   wrap.set = (v) => { if (v.length === list.length && v.every((s, i) => s === list[i])) return; list = [...v]; render(); };
   render();
   return wrap;
@@ -177,12 +182,13 @@ export function toast(root: HTMLElement, text: string, action?: { label: string;
 }
 
 /** 多选小胶囊：每个都能单独开关（首页「卡片信息」用）。value 是打开的项 */
-export function pillToggles<T extends string>(options: [T, string][], value: T[], onChange: (on: T[]) => void): HTMLElement & { set(on: T[]): void } {
+export function pillToggles<T extends string>(options: [T, string][], value: T[], onChange: (on: T[], changed: T, enabled: boolean) => void): HTMLElement & { set(on: T[]): void } {
   const wrap = h('div', { class: 'pills', role: 'group' }) as unknown as HTMLElement & { set(on: T[]): void };
   const btns = options.map(([v, label]) => {
     const b = h('button', { type: 'button', class: 'pill', 'aria-pressed': 'false', onclick: () => {
-      b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
-      onChange(btns.filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.dataset.v as T));
+      const enabled = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(enabled));
+      onChange(btns.filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.dataset.v as T), v, enabled);
     } }, label);
     b.dataset.v = v;
     wrap.append(b);

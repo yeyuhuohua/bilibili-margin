@@ -36,6 +36,25 @@ try{
  assert.equal(await frame.locator('img').getAttribute('src'),before);results.push('native images and their source URLs remain unchanged');
  await page.screenshot({path:join(out,'light.png')});
  await page.locator('bili-comments-popup #close').click();assert.equal(await page.evaluate(()=>window.closedDetails),1);results.push('native close event remains intact');
+ const native=await page.evaluateHandle(()=>{
+  const box=document.createElement('bili-comment-box');
+  const root=box.attachShadow({mode:'open'});
+  const editor=document.createElement('textarea');editor.setAttribute('aria-label','原生评论测试');editor.value='模拟草稿';
+  const publisher=document.createElement('div');publisher.id='pub';
+  const button=document.createElement('button');button.textContent='发布';button.onclick=()=>window.fixturePosts++;
+  publisher.append(button);root.append(editor,publisher);document.body.append(box);
+  window.fixturePosts=0;
+  return editor;
+ });
+ const enter=()=>native.evaluate(editor=>{
+  const key=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,composed:true,cancelable:true});
+  editor.dispatchEvent(key);
+  return { consumed:key.defaultPrevented, posts:window.fixturePosts, draft:editor.value };
+ });
+ assert.deepEqual(await enter(),{consumed:true,posts:1,draft:'模拟草稿'});
+ await page.evaluate(()=>document.dispatchEvent(new Event('margin:page-dispose')));
+ assert.deepEqual(await enter(),{consumed:false,posts:1,draft:'模拟草稿'});
+ results.push('after permanent disposal Enter returns to native input and does not click publish');
  assert.equal(errors.length,0);results.push('no uncaught errors');
 }finally{writeFileSync(join(out,'report.json'),JSON.stringify({passed:results.length,results,errors,scope:'Loaded extension; same-origin iframe fixture follows native bili-comments-popup #wrap/#content/slot structure verified in Bilibili comment SDK. No real reply submission.'},null,2));await ctx.close();}
 console.log(JSON.stringify({passed:results.length,errors}));

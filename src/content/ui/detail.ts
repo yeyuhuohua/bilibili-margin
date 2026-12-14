@@ -297,7 +297,25 @@ export class DetailAside {
   private disposers: (() => void)[] = [];
   private disposed = false;
   private waitTimer = 0;
-  private toolbarTimer = 0;
+  /** 原生控件可能很晚才插入，空闲时无需轮询。 */
+  private whenPresent(selector: string, attach: () => void): void {
+    const observer = new MutationObserver(records => {
+      if (this.disposed) return;
+      for (const record of records) {
+        const nodes = record.type === 'attributes' ? [record.target] : record.addedNodes;
+        for (const node of nodes) {
+          if (node instanceof Element && node.isConnected &&
+            (node.matches(selector) || (record.type === 'childList' && node.querySelector(selector)))) {
+            observer.disconnect();
+            attach();
+            return;
+          }
+        }
+      }
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    this.disposers.push(() => observer.disconnect());
+  }
 
   constructor(private kind: Exclude<DetailKind, 'bangumi'>, private filter?: FilterRuntime) {
     this.root = this.host.attachShadow({ mode: 'open' });
@@ -320,8 +338,8 @@ export class DetailAside {
     appearMo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-margin-theme', 'data-margin-glass', 'data-margin-glass-preset'] });
     this.disposers.push(() => appearMo.disconnect());
     const onDispose = () => this.dispose();
-    addEventListener('margin:page-dispose', onDispose, { once: true });
-    this.disposers.push(() => removeEventListener('margin:page-dispose', onDispose));
+    document.addEventListener('margin:page-dispose', onDispose, { once: true });
+    this.disposers.push(() => document.removeEventListener('margin:page-dispose', onDispose));
     document.documentElement.append(this.host);
     applyDetailFont(readDetailFont());
     this.waitMain();
@@ -331,7 +349,6 @@ export class DetailAside {
     if (this.disposed) return;
     this.disposed = true;
     clearTimeout(this.waitTimer);
-    clearTimeout(this.toolbarTimer);
     for (const stop of this.disposers.splice(0)) stop();
     this.host.remove();
     document.documentElement.classList.remove('margin-detail-narrow');
@@ -424,7 +441,6 @@ export class DetailAside {
     let ro: ResizeObserver | null = null;
     let mo: MutationObserver | null = null;
     let raf = 0;
-    let timer = 0;
     let bound: HTMLElement | null = null;
 
     const findTrack = () =>
@@ -446,15 +462,15 @@ export class DetailAside {
       track.style.setProperty('--m-tab-w', `${Math.round(ar.width * 10) / 10}px`);
       if (!track.dataset.mTabsBar) {
         track.dataset.mTabsBar = 'init';
-        requestAnimationFrame(() => { if (track.isConnected) track.dataset.mTabsBar = '1'; });
+        requestAnimationFrame(() => { if (!this.disposed && track.isConnected) track.dataset.mTabsBar = '1'; });
       }
     };
 
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    const schedule = () => { if (!this.disposed && !raf) raf = requestAnimationFrame(measure); };
 
     const attach = () => {
       const track = findTrack();
-      if (!track) { timer = window.setTimeout(attach, 350); return; }
+      if (!track) { this.whenPresent('.bili-tabs__nav__items, .bili-tabs__nav', attach); return; }
       bound = track;
       ro = new ResizeObserver(schedule);
       ro.observe(track);
@@ -469,7 +485,6 @@ export class DetailAside {
     };
     attach();
     this.disposers.push(() => {
-      clearTimeout(timer);
       cancelAnimationFrame(raf);
       ro?.disconnect();
       mo?.disconnect();
@@ -715,7 +730,7 @@ export class DetailAside {
     const attach = () => {
       if (this.disposed) return;
       this.toolbar = document.querySelector<HTMLElement>('.side-toolbar');
-      if (!this.toolbar) { this.toolbarTimer = window.setTimeout(attach, 500); return; }
+      if (!this.toolbar) { this.whenPresent('.side-toolbar', attach); return; }
       sync();
       mo = new MutationObserver(sync);
       mo.observe(this.toolbar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });

@@ -18,6 +18,7 @@
 
 <p>
   <a href="https://github.com/jiuyang5354/bilibili-margin/releases/latest">Download</a> ·
+  <a href="https://gitee.com/jiuyang5354/bilibili-margin">Gitee mirror</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
   <a href="#faq">FAQ</a> ·
@@ -56,16 +57,25 @@ Screenshots illustrate the main interfaces; details may differ in the current ve
 
 ## Quick start
 
-1. Download [`margin.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin.zip) from the [latest release](https://github.com/jiuyang5354/bilibili-margin/releases/latest) and extract it to a permanent folder.
+1. Download [`margin.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin.zip) from the [latest release](https://github.com/jiuyang5354/bilibili-margin/releases/latest) (or [Gitee Releases](https://gitee.com/jiuyang5354/bilibili-margin/releases) in mainland China) and extract it to a permanent folder.
 2. Open `edge://extensions` or `chrome://extensions` and enable **Developer mode**.
 3. Select **Load unpacked** and choose the folder containing `manifest.json`.
 4. Open or refresh [Bilibili](https://www.bilibili.com/).
 
 To update a manual installation, replace the extracted files, click **Reload** on the extension management page, then refresh Bilibili. See the [changelog](CHANGELOG.en.md) for release details.
 
-**Firefox (140+)**: [install from Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/%E6%98%A0%E9%97%B4-margin/) (recommended; permanent, auto-updating). Fallback: download [`margin-firefox.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin-firefox.zip) (direct link, always the latest), open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select the zip; temporary add-ons are removed when Firefox restarts.
+**Firefox (140+)**: [install from Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/%E6%98%A0%E9%97%B4-margin/) (recommended; permanent, auto-updating). Fallback: download [`margin-firefox.zip`](https://github.com/jiuyang5354/bilibili-margin/releases/latest/download/margin-firefox.zip) (direct link, always the latest; also mirrored on [Gitee Releases](https://gitee.com/jiuyang5354/bilibili-margin/releases)), open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select the zip; temporary add-ons are removed when Firefox restarts.
 
 Other Chromium browsers (Brave, Opera, Vivaldi, Arc and others) can follow the Chrome steps but are not individually tested. Safari is not supported yet.
+
+### Try a development build
+
+For stable builds, use the stores above or the [latest GitHub release](https://github.com/jiuyang5354/bilibili-margin/releases/latest). To try changes from [dev](https://github.com/jiuyang5354/bilibili-margin/tree/dev), sign in to GitHub, open the most recent successful [dev build](https://github.com/jiuyang5354/bilibili-margin/actions/workflows/build.yml?query=branch%3Adev+event%3Apush), then download and extract **dev-preview** under **Artifacts**.
+
+- Chrome / Edge (Chromium 111 or later): extract the inner `margin.zip`, enable developer mode on the extensions page and load the folder containing `manifest.json`.
+- Firefox: open `about:debugging#/runtime/this-firefox` and load the inner `margin-firefox.zip` as a temporary add-on. Load it again after restarting Firefox.
+
+Include the build link when reporting a preview issue so maintainers can identify the commit. See the [contributor guide](CONTRIBUTING.md#development-and-stable-releases) for PR targets and the stable release process.
 
 ## Features
 
@@ -102,11 +112,11 @@ Bilibili's native player handles playback. MARGIN requests page data using your 
 
 ### Does it update automatically?
 
-Manually loaded extensions need the update steps above; the popup checks for newer GitHub releases. Versions installed from Edge Add-ons receive approved updates through the browser.
+Manually loaded extensions need the update steps above. The popup checks for newer GitHub releases when external services are enabled. If the GitHub API rate-limits a check, Settings shows when you can retry and offers a permission-based release-page check or a link to Gitee downloads. Versions installed from Edge Add-ons receive approved updates through the browser.
 
 ### Do backgrounds keep animating?
 
-On visible pages with GPU acceleration, backgrounds remain animated while scrolling, playing videos and opening drawers. They pause in hidden tabs and respect reduced-motion preferences. Software rendering retains a static safeguard to avoid slowing the page. The opening animation temporarily suspends the covered background. Rendering adapts to device and page load; a fixed 60fps is not guaranteed in every scenario. See the [performance notes](docs/performance-v0.31.0.md).
+On visible pages with GPU acceleration, built-in animated backgrounds generally keep moving while you scroll or open drawers. Live wallpapers from the library pause briefly during scrolling. The standard watch page pauses background rendering during video playback. Listening mode has separate controls. Backgrounds pause in hidden tabs and respect reduced-motion preferences. Software rendering retains a static safeguard to avoid slowing the page. The opening animation temporarily suspends the covered background. Rendering adapts to device and page load; a fixed 60fps is not guaranteed in every scenario. See the [performance notes](docs/performance-v0.31.0.md).
 
 ## Privacy
 

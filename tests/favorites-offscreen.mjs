@@ -16,11 +16,15 @@ const results = [], errors = [];
 try {
   await installMocks(context, address => {
     if (address.includes('/fav/folder/created/list')) return { code: 0, data: { list: Array.from({ length: 50 }, (_, i) => ({
-      id: 60000 + i, title: `收藏 ${i}`, media_count: 0, attr: 2, cover: '',
+      id: 60000 + i, title: `收藏 ${i}`, media_count: 0, attr: 2, cover: 'https://i0.hdslb.com/folder.jpg',
     })) } };
     if (address.includes('/fav/resource/list')) return { code: 0, data: { medias: [], has_more: false } };
     return null;
   });
+  await context.route('https://i0.hdslb.com/folder.jpg*', r => r.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="seagreen"/></svg>',
+  }));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const page = context.pages()[0];
   page.on('pageerror', error => errors.push(error.message));
@@ -71,12 +75,12 @@ try {
       assert(counts.frostRebuilds <= 30, 'offscreen folders rebuilt blurred copies');
     }
     await dialog.locator('.gf-root').nth(49).scrollIntoViewIfNeeded();
-    await dialog.locator('.gf-root').nth(49).locator('.gf-back canvas.gf-art[data-ready]').first().waitFor();
+    await dialog.locator('.gf-root').nth(49).locator('.gf-back img.gf-art[data-ready]').waitFor();
     await page.screenshot({ path: join(out, `scrolled-${reduceMotion}.png`) });
   }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify(results));
 } finally {
-  writeFileSync(join(out, 'report.json'), JSON.stringify({ results, errors, scope: 'Isolated Chromium with 50 empty-cover folders; CPU work and allocations, not physical GPU FPS.' }, null, 2));
+  writeFileSync(join(out, 'report.json'), JSON.stringify({ results, errors, scope: 'Isolated Chromium with 50 folders with covers; CPU work and allocations, not physical GPU FPS.' }, null, 2));
   await context.close();
 }

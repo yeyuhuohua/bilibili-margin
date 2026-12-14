@@ -1,3 +1,7 @@
+/**
+ * Action group for favorites entries: unfavorite, move / copy to a target folder (custom-drawn listbox picker,
+ * keyboard accessible); shared by the favorites drawer and personal space, notifying the list to update via the changed callback only after a successful request.
+ */
 import { removeFolderVideo, transferFolderVideo, type Folder } from '../api/fav';
 import type { Video } from '../api/feed';
 import { h, icon, ICONS } from '../dom';
@@ -93,7 +97,7 @@ function openFolderPicker(trigger: HTMLButtonElement, form: HTMLFormElement, fol
 }
 
 /** 收藏抽屉与个人空间共用原站收藏操作，只在请求成功后通知列表更新。 */
-export function favoriteActions(video: Video, folder: Folder, targets: () => Folder[] | Promise<Folder[]>, changed: (action: 'remove' | 'move' | 'copy', target?: Folder) => void): HTMLElement {
+export function favoriteActions(video: Video, folder: Folder, targets: () => Folder[] | Promise<Folder[]>, changed: (action: 'remove' | 'move' | 'copy', target?: Folder) => void, acquire?: () => (() => void) | undefined): HTMLElement {
   let busy = false;
   let closeMenu: (() => void) | undefined;
   let syncTransfer: (() => void) | undefined;
@@ -109,12 +113,14 @@ export function favoriteActions(video: Video, folder: Folder, targets: () => Fol
   remove.addEventListener('click', async e => {
     e.preventDefault(); e.stopPropagation();
     if (busy || !confirm(`将「${video.title}」从「${folder.title}」中移除？其他收藏夹不受影响。`)) return;
+    const release = acquire?.();
+    if (acquire && !release) return;
     lock(true); error.textContent = '';
     try {
       await removeFolderVideo(folder.id, video.aid!);
       changed('remove');
     } catch (e) { if (actions.isConnected) error.textContent = `取消失败：${(e as Error).message}`; }
-    finally { lock(false); }
+    finally { lock(false); release?.(); }
   });
   const transfer = async (action: 'move' | 'copy') => {
     if (busy || actions.querySelector('form')) return;
@@ -142,6 +148,8 @@ export function favoriteActions(video: Video, folder: Folder, targets: () => Fol
       if (busy || submit.disabled) return;
       const target = list.find(f => String(f.id) === trigger.dataset.value);
       if (!target) return;
+      const release = acquire?.();
+      if (acquire && !release) return;
       lock(true); error.textContent = '';
       try {
         await transferFolderVideo(action, folder, target, video.aid!);
@@ -149,7 +157,7 @@ export function favoriteActions(video: Video, folder: Folder, targets: () => Fol
         dismiss();
         if (action === 'copy') error.textContent = `已复制到「${target.title}」`;
       } catch (e) { if (actions.isConnected) error.textContent = `${action === 'move' ? '移动' : '复制'}失败：${(e as Error).message}`; }
-      finally { lock(false); }
+      finally { lock(false); release?.(); }
     } }, trigger, submit, cancel);
     syncTransfer = () => {
       trigger.disabled = submit.disabled = busy || !list.length;
@@ -172,7 +180,7 @@ export function favoriteActions(video: Video, folder: Folder, targets: () => Fol
     form.addEventListener('click', e => e.stopPropagation());
     actions.append(form);
     try {
-      list = (await targets()).filter(f => !f.kind && String(f.mid) === String(folder.mid) && String(f.id) !== String(folder.id));
+      list = (await targets()).filter(f => !f.kind && !f.readOnly && String(f.mid) === String(folder.mid) && String(f.id) !== String(folder.id));
       if (!form.isConnected) return;
       if (list.length) select(list[0]);
       else title.textContent = error.textContent = '没有其他可用的收藏夹';

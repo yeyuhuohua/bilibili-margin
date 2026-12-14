@@ -49,12 +49,13 @@ describe('最近搜索最小化', () => {
     expect((await handleHistory({ margin: 'privacy', op: 'history-forget', query: '测试搜索' })).entries).toEqual([]);
     expect(data[SEARCH_HISTORY_KEY]).toBeUndefined();
   });
-  it('开启后继承旧版文字记录，优先保留较新的扩展记录与时间', async () => {
+  it('即使旧版发送网页记录也只返回扩展记录与原时间', async () => {
     const entry = { text: '已有词', at: Date.now() - 1000 };
     data[SEARCH_HISTORY_KEY] = [entry];
-    const result = await handleHistory({ margin: 'privacy', op: 'history-read', legacy: [' 旧版词 ', '旧版词', '已有词', null, 'x'.repeat(201)] });
-    expect(result.legacyHandled).toBe(true);
-    expect(result.entries.map(row => row.text)).toEqual(['已有词', '旧版词']);
+    const old = { margin: 'privacy', op: 'history-read', legacy: [' 旧版词 ', '旧版词', '已有词', null, 'x'.repeat(201)] } as const;
+    const result = await handleHistory(old);
+    expect(result).toEqual({ ok: true, entries: [entry] });
+    expect(data[SEARCH_HISTORY_KEY]).toEqual([entry]);
     expect(result.entries[0]).toEqual(entry);
   });
   it('关闭记录时不迁移，清除后从其他页面收到的旧记录也不会复活', async () => {
@@ -63,7 +64,8 @@ describe('最近搜索最小化', () => {
     expect(await handleHistory(legacy)).toEqual({ ok: true, entries: [] });
     await handleHistory({ margin: 'privacy', op: 'history-forget' });
     data['margin:settings'] = { searchHistory: true };
-    expect(await handleHistory(legacy)).toEqual({ ok: true, entries: [], legacyHandled: true });
+    expect(await handleHistory(legacy)).toEqual({ ok: true, entries: [] });
+    expect(data['margin:search-history-legacy-suppressed']).toBeUndefined();
     expect(data[SEARCH_HISTORY_KEY]).toBeUndefined();
   });
   it('拒绝异常消息参数', async () => {
@@ -95,6 +97,14 @@ describe('消息来源与授权隔离', () => {
     expect(trustedSender({ ...sender, url: 'blob:https://www.bilibili.com/test' }, 'fixture')).toBe(false);
     expect(trustedSender({ ...sender, url: 'https://mall.bilibili.com/lesson/player' }, 'fixture')).toBe(false);
     expect(trustedSender({ ...sender, url: 'https://mall.bilibili.com/order/detail' }, 'fixture')).toBe(false);
+  });
+  it('会话存储默认受限且浏览器不提供设置方法时，也清理旧版本地凭据', async () => {
+    data['margin:app-auth'] = { key: 'fixture-credential' };
+    data['margin:settings'] = { theme: 'dark' };
+    Reflect.deleteProperty(chrome.storage.session, 'setAccessLevel');
+    await protectAuthStorage();
+    expect(data['margin:app-auth']).toBeUndefined();
+    expect(data['margin:settings']).toEqual({ theme: 'dark' });
   });
   it('限制会话存储读取权限，清理遗留持久凭据', async () => {
     data['margin:app-auth'] = { key: 'fixture-credential' };

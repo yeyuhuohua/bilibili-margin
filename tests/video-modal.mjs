@@ -137,6 +137,26 @@ try {
   assert.equal(await frame.locator('.bili-header').isHidden(), true);
   assert.equal(await frame.locator('#commentapp p').textContent(), '测试评论');
   assert.equal(await frame.locator('.video-pod button').count(), 2);
+  // A 4K display at 150% still gives the modal a 1320 CSS pixel viewport (#333).
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const geometry = await modalVideo.evaluate(v => {
+    const css = document.createElement('style');
+    css.textContent = '.video-container-v1{display:flex;gap:30px}.left-container,.bpx-player-container{width:858px}.right-container{width:350px}#commentapp{height:1700px}';
+    document.head.append(css);
+    const right = document.querySelector('.right-container');
+    const up = document.createElement('div');
+    up.className = 'up-panel-container'; up.textContent = 'UP'; right.prepend(up);
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const result = [box('.left-container').width - box('.bpx-player-container').width,
+      box('.up-panel-container').top, box('.video-pod').top, box('.right-container').right, innerWidth];
+    document.querySelector('.video-pod').remove();
+    result.push(up.offsetHeight);
+    up.remove(); css.remove();
+    return result;
+  });
+  assert.equal(geometry[0], 0);
+  assert.ok(geometry[1] < 200 && geometry[2] < 300 && geometry[3] <= geometry[4] && geometry[5] > 0, JSON.stringify(geometry));
+  await page.setViewportSize({ width: 1440, height: 900 });
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).overflowY), 'hidden');
   assert.ok(await isolated('modalListeners.size >= 4'), 'message and focus listeners were installed during open');
   await frame.locator('#primary').evaluate(v => v.play());

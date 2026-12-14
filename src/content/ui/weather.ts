@@ -1,3 +1,7 @@
+/**
+ * Home weather card: the left side is a dot-matrix sky that evolves with local time (sun arcing, moon phases and stars, cloud / rain / snow / fog / wind animations), the right side shows the city + local clock + the next 6 time slots and a 3-day forecast.
+ * Click the city name to change it; animations run only while the card is visible, the page is not scrolling, and "reduce motion" is off; weather data refreshes every 30 minutes.
+ */
 import { every } from '../sched';
 import { introActive } from '../intro-gate';
 import { appendMarkup, h } from '../dom';
@@ -135,8 +139,9 @@ export function createWeather(onPrivacy?: () => void) {
     const span = Math.max(1, Math.min(20, hi - lo));
     const bar = (low: number, high: number, now?: number) => {
       let off = '', lit = '', cur = '';
-      for (let t = lo; t <= lo + span; t++) {
-        const d = `M${(t - lo) * 8 + 1} 0h6v6h-6Z`;
+      for (let i = 0; i <= span; i++) {
+        const t = lo + i;
+        const d = `M${i * 8 + 1} 0h6v6h-6Z`;
         if (now !== undefined && t === Math.round(now)) cur += d;
         else if (t >= Math.round(low) && t <= Math.round(high)) lit += d;
         else off += d;

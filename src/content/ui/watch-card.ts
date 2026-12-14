@@ -1,3 +1,8 @@
+/**
+ * Watch page "one card": the player + action bar + description + tags composed into a single surface card; since these nodes are Vue-managed and
+ * cannot be moved into a new container, an absolutely positioned backplate is padded into .left-container and aligned to their extent; started by watch.ts on the watch page,
+ * recomputed only when the left column resizes, and degraded or hidden in widescreen / web fullscreen / fullscreen.
+ */
 import { every } from '../sched';
 
 /**
@@ -15,10 +20,11 @@ export function startWatchCard(): void {
   let ro: ResizeObserver | null = null;
   let startup: MutationObserver | null = null;
   let bindFrame = 0, startupTimer = 0;
-  const watched = new WeakSet<Element>();
+  let disposed = false;
+  const watched = new Set<Element>();
 
   const place = () => {
-    if (!host || !card) return;
+    if (disposed || !host || !card) return;
     const de = document.documentElement;
     const screen = document.querySelector('.bpx-player-container')?.getAttribute('data-screen') ?? 'normal';
     const ws = screen === 'web' && de.classList.contains('margin-webscroll');
@@ -50,6 +56,7 @@ export function startWatchCard(): void {
   };
 
   const bind = () => {
+    if (disposed) return;
     const lc = document.querySelector<HTMLElement>('.left-container, .playlist-container--left');
     if (!lc) return;
     // v0.48 修复（评论区 K-aloy：打开视频开头 1 秒会播两遍）：B 站 SSR 页面水合前往 .left-container 里插节点，
@@ -66,30 +73,51 @@ export function startWatchCard(): void {
       card.setAttribute('aria-hidden', 'true');
       lc.append(card);
       ro?.disconnect();
+      watched.clear();
       // ResizeObserver 在布局之后回调，这时读位置不会强制布局；不再绕一圈 rAF（v0.44）
       ro = new ResizeObserver(() => place());
     }
     if (card && !card.isConnected) lc.append(card);
     // 新挂上的元素 observe 时 ResizeObserver 会先回调一次，不用每 1.5 秒主动量一遍（那会在 B 站页面变化时强制布局）
-    for (const sel of ['.left-container, .playlist-container--left', '#playerWrap, .bpx-player-container', '.video-toolbar-container', '.video-desc-container', '.video-tag-container']) {
+    const current = new Set<Element>([lc]);
+    for (const sel of ['#playerWrap, .bpx-player-container', '.video-toolbar-container', '.video-desc-container', '.video-tag-container']) {
       const el = document.querySelector(sel);
-      if (el && !watched.has(el)) { watched.add(el); ro!.observe(el); }
+      if (el) current.add(el);
+    }
+    for (const el of watched) {
+      if (!current.has(el)) { ro!.unobserve(el); watched.delete(el); }
+    }
+    for (const el of current) {
+      if (!watched.has(el)) { watched.add(el); ro!.observe(el); }
     }
   };
 
   let q = 0;
-  const soon = () => { if (!q) q = requestAnimationFrame(() => { q = 0; place(); }); };
-  new MutationObserver(soon).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  const soon = () => { if (!disposed && !q) q = requestAnimationFrame(() => { q = 0; place(); }); };
+  const classObserver = new MutationObserver(soon);
+  classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   window.addEventListener('resize', soon, { passive: true });
   bind();
   // 首次挂载前按帧等待左栏与 SSR 水合；成功或 10 秒后停止全树观察，迟到页面由轮询兜底。
   if (!host) {
     startup = new MutationObserver(() => {
-      if (!bindFrame) bindFrame = requestAnimationFrame(() => { bindFrame = 0; bind(); });
+      if (!disposed && !bindFrame) bindFrame = requestAnimationFrame(() => { bindFrame = 0; bind(); });
     });
     startup.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-server-rendered'] });
     startupTimer = window.setTimeout(stopStartup, 10_000);
     addEventListener('pagehide', stopStartup, { once: true });
   }
-  every(1500, bind);
+  const stopBind = every(1500, bind);
+  document.addEventListener('margin:page-dispose', () => {
+    disposed = true;
+    stopBind();
+    stopStartup();
+    classObserver.disconnect();
+    ro?.disconnect();
+    watched.clear();
+    window.removeEventListener('resize', soon);
+    cancelAnimationFrame(q);
+    card?.remove();
+    document.documentElement.classList.remove('margin-wcard');
+  }, { once: true });
 }

@@ -1,3 +1,8 @@
+/**
+ * Provides two URL checks with different scopes. trustedBiliOrigin matches an allowlist of Bilibili
+ * page origins for trusted messaging. httpUrl accepts credential-free HTTP(S) targets, including
+ * external domains, and callers can apply narrower destination rules.
+ */
 const PAGE_ORIGINS = new Set([
   'https://www.bilibili.com', 'https://search.bilibili.com', 'https://space.bilibili.com',
   'https://t.bilibili.com', 'https://message.bilibili.com', 'https://live.bilibili.com',

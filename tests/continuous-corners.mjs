@@ -29,7 +29,7 @@ try{
   check('footprint panel uses continuous corners',squircle(await shape(page.locator('#margin-root .fp-card'))));
   check('collapsed hero search stays a capsule',round(await shape(page.locator('#margin-root .hero-search'))));
   check('theme track stays round',round(await shape(page.locator('#margin-root .ts'))));
-  check('theme thumb stays circular',round(await shape(page.locator('#margin-root .ts-sm'))));
+  check('theme lens keeps round corners',round(await shape(page.locator('#margin-root .ts-sm'))));
   await page.locator('#margin-root .hd-settings').click();
   check('settings panel uses continuous corners',squircle(await shape(page.locator('#margin-root .sheet.stg'))));
   check('settings search stays a capsule',round(await shape(page.locator('#margin-root .stg-search'))));

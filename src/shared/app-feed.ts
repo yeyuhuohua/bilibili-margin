@@ -7,7 +7,6 @@
  */
 import { positiveId, type BiliId } from './json';
 import { md5 } from './md5';
-import { parseCount } from './parse';
 
 export const APP_AUTH_KEY = 'margin:app-auth';
 

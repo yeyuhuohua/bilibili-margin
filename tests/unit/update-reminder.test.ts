@@ -8,15 +8,12 @@ const mocks = vi.hoisted(() => ({
   clearReminder: vi.fn(async () => {}),
 }));
 
-vi.mock('../../src/shared/releases', () => ({
-  checkRelease: mocks.checkRelease,
-  newerRelease: (tag: string, current: string) => tag !== current,
-}));
-vi.mock('../../src/shared/update-reminder', () => ({
+vi.mock('../../src/background/release-check', () => ({ checkRelease: mocks.checkRelease }));
+vi.mock('../../src/shared/update-reminder', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/shared/update-reminder')>(),
   readReminder: mocks.readReminder,
   writeReminder: mocks.writeReminder,
   clearReminder: mocks.clearReminder,
-  isReleaseUrl: (url: unknown) => typeof url === 'string' && /^https:\/\/github\.com\/jiuyang5354\/bilibili-margin\/releases\/tag\/v\d+(?:\.\d+){1,3}$/.test(url),
 }));
 
 import { claimReminder, initReminder, runCheck, syncSchedule } from '../../src/background/update-reminder';
@@ -100,7 +97,7 @@ describe('更新提醒的检查', () => {
 
   it('发现新版本就记下来并在图标上标「新」', async () => {
     settings['margin:settings'] = { updateInterval: 6, privacyExternal: true };
-    mocks.checkRelease.mockResolvedValue({ tag: '0.60.91', name: 'v0.6.91', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.91' });
+    mocks.checkRelease.mockResolvedValue({ status: 'cached', info: { tag: '0.60.91', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.91' } });
     await runCheck();
     expect(mocks.writeReminder).toHaveBeenCalledWith(expect.objectContaining({ tag: '0.60.91', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.91' }));
     expect(badge.setBadgeText).toHaveBeenCalledWith({ text: '新' });
@@ -108,18 +105,26 @@ describe('更新提醒的检查', () => {
 
   it('发布页地址不合规就不记', async () => {
     settings['margin:settings'] = { updateInterval: 6, privacyExternal: true };
-    mocks.checkRelease.mockResolvedValue({ tag: '0.60.91', name: 'v0.6.91', url: 'https://evil.test/releases/tag/v0.60.91' });
+    mocks.checkRelease.mockResolvedValue({ status: 'current', info: { tag: '0.60.91', url: 'https://evil.test/releases/tag/v0.60.91' } });
     await runCheck();
     expect(mocks.writeReminder).not.toHaveBeenCalled();
   });
 
   it('已经追上最新版本时清掉提醒与角标', async () => {
     settings['margin:settings'] = { updateInterval: 6, privacyExternal: true };
-    mocks.checkRelease.mockResolvedValue({ tag: '0.60.90', name: 'v0.6.90', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.90' });
+    mocks.checkRelease.mockResolvedValue({ status: 'current', info: { tag: '0.60.90', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.90' } });
     mocks.readReminder.mockResolvedValue({ tag: '0.60.89', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.89', at: Date.now() });
     await runCheck();
     expect(mocks.clearReminder).toHaveBeenCalled();
     expect(badge.setBadgeText).toHaveBeenCalledWith({ text: '' });
+  });
+
+  it('失败返回的旧缓存不会发出新提醒或清除已有提醒', async () => {
+    settings['margin:settings'] = { updateInterval: 6, privacyExternal: true };
+    mocks.checkRelease.mockResolvedValue({ status: 'limited', info: { tag: '0.60.99', url: 'https://github.com/jiuyang5354/bilibili-margin/releases/tag/v0.60.99' } });
+    await runCheck();
+    expect(mocks.writeReminder).not.toHaveBeenCalled();
+    expect(mocks.clearReminder).not.toHaveBeenCalled();
   });
 
   it('后台重启恢复未读更新角标，认领后清除角标', async () => {

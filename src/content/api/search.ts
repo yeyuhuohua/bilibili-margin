@@ -1,3 +1,9 @@
+/**
+ * Search suggestions, trending searches (WBI-signed endpoints + 5-minute cache),
+ * and Watch Later (add/remove/query) — all endpoints used by Bilibili's own
+ * web client; search history lives in ./search-history.
+ * Consumed by the command palette, hero search, Watch Later drawer, and card menus.
+ */
 import { readJson, positiveId, type BiliId } from '../../shared/json';
 import { csrf, getJSON, getWbi, https } from './http';
 export { searchHistory, rememberSearch, forgetSearch } from './search-history';
@@ -27,14 +33,16 @@ export function peekHotSearch(): Hot[] | null {
 export function hotSearch(): Promise<Hot[]> {
   if (hotCache && Date.now() - hotAt < HOT_TTL) return hotCache;
   hotAt = Date.now();
-  hotCache = getWbi<TrendResp>('/x/web-interface/wbi/search/square', { limit: 10, platform: 'web' })
+  hotValue = null;
+  const pending = getWbi<TrendResp>('/x/web-interface/wbi/search/square', { limit: 10, platform: 'web' })
     .then(toHot)
     .then((l) => (l.length ? l : Promise.reject(new Error('empty'))))
     .catch(() => fetch('https://api.bilibili.com/x/web-interface/search/square?limit=10', { credentials: 'include' })
       .then((r) => readJson(r)).then((b) => toHot(b?.data)))
-    .then((l) => { if (l.length) hotValue = l; return l; })
-    .catch(() => { hotCache = null; return []; });
-  return hotCache;
+    .then((l) => { if (hotCache === pending && l.length) hotValue = l; return l; })
+    .catch(() => { if (hotCache === pending) hotCache = null; return []; });
+  hotCache = pending;
+  return pending;
 }
 
 

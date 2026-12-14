@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** Message center: msgfeed unread counts and reply/@/like/system-notification lists, session_svr private-message conversations, message history, send and recall, plus emotes, image upload, and cross-tab read broadcasts; requests carry a _t param to vary the URL and bypass caches keyed by URL */
 import { postForm } from './http';
 import { decimalId, parseJson, readJson, type BiliId as Id } from '../../shared/json';
 import { httpUrl } from '../../shared/url';
@@ -66,7 +67,7 @@ export interface Notice {
   liked?: boolean;
   quoteId?: string;
 }
-export interface Page { list: Notice[]; cursor: { id: Id; time: number } | null; top?: string }
+export interface Page { list: Notice[]; cursor: { id: Id; time: number; pendingAnnouncements?: Notice[] } | null; top?: string }
 export interface Unread { reply: number; at: number; like: number; system: number; chat: number }
 
 /** 通知的裸链接从消息字段或客户端链接补评论锚点。 */
@@ -197,14 +198,13 @@ export async function system(csrf: string, c: Page['cursor']): Promise<Page> {
   });
   const own: Notice[] = (d.system_notify_list ?? []).map((x: any) => conv(x, false));
   const last = own[own.length - 1];
-  const cursor = own.length >= 20 && last ? { id: last.id, time: last.time } : null;
-  let list = own;
-  if (u?.system_notify_list?.length) {
-    // 只并入落在这一页时间范围内的公告（更早的留到翻到那一页之前一并显示，避免插到最前面）
-    const floor = cursor ? last.time : 0;
-    list = [...own, ...u.system_notify_list.map((x: any) => conv(x, true)).filter((n: Notice) => n.time >= floor)].sort((a, b) => b.time - a.time);
-  }
-  return { list, cursor, top: latestSystemCursor([...(d.system_notify_list ?? []),...(u?.system_notify_list ?? [])]) };
+  const announcements: Notice[] = c?.pendingAnnouncements ?? (u?.system_notify_list ?? []).map((x: any) => conv(x, true));
+  const cursor: Page['cursor'] = own.length >= 20 && last ? {
+    id: last.id, time: last.time, pendingAnnouncements: announcements.filter(n => n.time < last.time),
+  } : null;
+  const visible = cursor ? announcements.filter(n => n.time >= cursor.time) : announcements;
+  const list = visible.length ? [...own, ...visible].sort((a, b) => b.time - a.time) : own;
+  return { list, cursor, top: latestSystemCursor([...(d.system_notify_list ?? []), ...(u?.system_notify_list ?? [])]) };
 }
 
 /** 系统通知标为已读（v0.46，与 B 站消息中心同一个接口：把已读游标推到最新一条） */

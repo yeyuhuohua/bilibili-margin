@@ -17,7 +17,7 @@ const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir()
   channel: 'chromium', headless: true, viewport: { width: 1440, height: 900 },
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
 });
-const results = [], errors = [], requests = [];
+const results = [], errors = [], requests = [], diagnostics = [];
 try {
   context.on('request', r => requests.push(r.url()));
   await installMocks(context);
@@ -26,12 +26,20 @@ try {
     return route.fulfill({ status: range ? 206 : 200, contentType: 'audio/wav', headers: { 'accept-ranges': 'bytes', ...(range ? { 'content-range': `bytes ${start}-${end}/${wav.length}` } : {}) }, body: wav.subarray(start, end + 1) });
   });
   await context.route('https://www.bilibili.com/video/BV1mock00001/', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><html><head><meta charset="utf-8"><meta property="og:image" content="https://i0.hdslb.com/bfs/mock/cover.jpg"></head><body>
-    <div class="video-container-v1"><div class="left-container"><h1 class="video-title">当前作品 · 双视图安装回归</h1><p class="up-name">测试作者</p>
+    <div class="video-container-v1"><div class="left-container"><h1 class="video-title">当前作品 · 三视图安装回归</h1><p class="up-name">测试作者</p>
     <div class="bpx-player-container" data-screen="normal"><div class="bpx-player-video-wrap"><video id="native-video" src="/tone.wav" controls></video></div><div class="bpx-player-row-dm-wrap"><span class="bili-danmaku-x-dm">保留原生弹幕</span></div></div></div></div>
     <button id="native-play">原生播放</button><script>window.nativeVideo=document.querySelector('video');window.nativeFrame=document.querySelector('.bpx-player-container');window.nativeParent=nativeFrame.parentElement;window.nativeDM=document.querySelector('.bpx-player-row-dm-wrap');document.querySelector('#native-play').onclick=()=>nativeVideo.play();</script></body></html>` }));
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': { intro: false, theme: 'dark', glass: 'liquid', bg: { mode: 'fixed', shader: 'ice', intensity: .8 }, weather: false, footprint: false, wide: false, autoWeb: false } }));
   const page = await context.newPage(); page.setDefaultTimeout(6000); page.on('pageerror', error => errors.push(error.message));
+  context.on('console', message => {
+    if (message.type() === 'error' || message.type() === 'warning') diagnostics.push(message.text());
+  });
+  const cdp = await context.newCDPSession(page);
+  const worlds = new Set();
+  cdp.on('Runtime.executionContextCreated', ({ context }) => worlds.add(context.id));
+  cdp.on('Runtime.executionContextsCleared', () => worlds.clear());
+  await cdp.send('Runtime.enable');
   await page.goto('https://www.bilibili.com/video/BV1mock00001/');
   const entry = page.locator('#margin-watch-top').getByRole('button', { name: '听歌', exact: true });
   await entry.waitFor(); assert(chunk); assert(!requests.some(u => u.endsWith('/pages/' + chunk)));
@@ -60,22 +68,103 @@ try {
   const ordinaryBefore = await shaderTime('#margin-bg'); await page.waitForTimeout(180); const ordinaryAfter = await shaderTime('#margin-bg');
   await entry.click();
   const panel = page.locator('#margin-music');
-  const activeGlassFilters = () => panel.locator('filter').evaluateAll(filters => filters.filter(filter => /^lg-\d+$/.test(filter.id)).length);
-  const waitForGlassFilters = expected => page.waitForFunction(expected => {
-    const filters = document.querySelector('#margin-music')?.shadowRoot?.querySelectorAll('filter') ?? [];
-    return [...filters].filter(filter => /^lg-\d+$/.test(filter.id)).length === expected;
-  }, expected);
-  await panel.getByRole('tab', { name: '视频视图', exact: true }).waitFor({ timeout: 3000 });
-  await panel.getByRole('tab', { name: '聆听视图', exact: true }).waitFor();
-  await waitForGlassFilters(2);
-  assert.equal(await activeGlassFilters(), 2, 'dock and view indicator each own one glass filter');
+  const tab = name => panel.getByRole('tab', { name, exact: true });
+  const lyricsView = () => tab('歌词视图').click();
+  const filterIds = () => panel.locator('filter').evaluateAll(filters => filters.map(filter => filter.id).filter(id => /^lg-\d+$/.test(id)).sort());
+  const glassState = () => panel.evaluate(host => {
+    const root = host.shadowRoot;
+    const filterId = node => getComputedStyle(node).backdropFilter.match(/url\("#?(lg-\d+)"\)/)?.[1] ?? null;
+    const dock = filterId(root.querySelector('.fv-dock-lens'));
+    const indicator = filterId(root.querySelector('.lv-tab-indicator'));
+    const studio = [...root.querySelectorAll('#picker .fv-dock-lens, #caseActions .fv-dock-lens, #controls .fv-dock-lens')].map(filterId).filter(Boolean);
+    const filters = [...root.querySelectorAll('filter[id]')].map(filter => filter.id).filter(id => /^lg-\d+$/.test(id));
+    const track = getComputedStyle(root.querySelector('.fv-app > .ts .ts-c, .fv-app .ts-c'));
+    const thumb = getComputedStyle(root.querySelector('.fv-app .ts-sm'));
+    return { dock, indicator, studio, filters, track: track.backdropFilter, position: track.position, thumb: thumb.backdropFilter };
+  });
+  async function checkGlass(previous) {
+    const state = await glassState();
+    assert(state.dock && state.indicator, 'the listening dock and tab indicator each reference an SVG displaced backdrop');
+    assert.equal(state.position, 'absolute');
+    assert.match(state.track, /^blur\(.+\) saturate\(/, 'the stationary eclipse track uses a CSS backdrop');
+    assert.equal(state.thumb, 'none', 'the moving eclipse thumb does not sample the backdrop');
+    const owners = [state.dock, state.indicator, ...state.studio];
+    assert.equal(new Set(owners).size, owners.length, 'visible glass surfaces use distinct filters');
+    assert.deepEqual(state.filters.sort(), owners.sort(), 'every dynamic filter belongs to the listening shell or record studio');
+    if (previous) assert.deepEqual([state.dock, state.indicator], [previous.dock, previous.indicator]);
+    return state;
+  }
+  await tab('视频视图').waitFor({ timeout: 3000 });
+  assert.equal(await tab('唱片视图').getAttribute('aria-selected'), 'true');
+  await panel.locator('#picker').waitFor({state:'attached'});
+  await tab('视频视图').click();
+  await lyricsView();
+  await page.waitForFunction(() => {
+    const root = document.querySelector('#margin-music')?.shadowRoot;
+    return [root?.querySelector('.fv-dock-lens'), root?.querySelector('.lv-tab-indicator')]
+      .every(node => node && getComputedStyle(node).backdropFilter.includes('url('));
+  });
+  await checkGlass();
   assert.equal(await panel.locator('.mm-grid').count(), 0);
   assert(requests.some(u => u.endsWith('/pages/' + chunk)));
-  results.push('the installed entry loads the new dual-view module, not the old cover/lyrics layout');
+  results.push('the installed entry opens the record studio and exposes video and lyrics tabs with correctly scoped glass');
   await panel.getByText('原生视频与弹幕 · 实时音频频谱', { exact: true }).waitFor();
   const canvas = panel.locator('canvas[aria-label="实时音频频谱"]'), first = await canvas.evaluate(el => el.toDataURL());
   await page.waitForTimeout(180); assert.notEqual(await canvas.evaluate(el => el.toDataURL()), first);
   results.push('playing native media automatically enables real spectrum without an enable click');
+  let world;
+  for (const contextId of worlds) {
+    const probe = await cdp.send('Runtime.evaluate', { contextId,
+      expression: 'typeof chrome?.runtime?.id === "string" && !!document.querySelector("#margin-music")',
+      returnByValue: true }).catch(() => undefined);
+    if (probe?.result.value) { world = contextId; break; }
+  }
+  assert(world, 'listening content script isolated world');
+  async function spectrumProbe(fn) {
+    const probe = await cdp.send('Runtime.evaluate', { contextId: world,
+      expression: '(' + fn.toString() + ')()', awaitPromise: true, returnByValue: true });
+    if (probe.exceptionDetails) throw new Error(probe.exceptionDetails.exception?.description || probe.exceptionDetails.text);
+    return probe.result.value;
+  }
+  const frames = await spectrumProbe(async () => {
+    let reads = 0, paints = 0;
+    const original = AnalyserNode.prototype.getByteFrequencyData;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    const resize = () => dispatchEvent(new Event('resize'));
+    const visibility = () => document.dispatchEvent(new Event('visibilitychange'));
+    AnalyserNode.prototype.getByteFrequencyData = function (data) { reads++; original.call(this, data); };
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.getAttribute('aria-label') === '实时音频频谱') paints++;
+      clear.apply(this, args);
+    };
+    try {
+      resize();
+      const visible = { reads, paints };
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      visibility();
+      for (let i = 0; i < 4; i++) resize();
+      const hidden = { reads: reads - visible.reads, paints: paints - visible.paints };
+      delete document.hidden;
+      visibility();
+      const beforeResume = { reads, paints };
+      await new Promise(resolve => {
+        const until = performance.now() + 500;
+        const check = () => {
+          if ((reads > beforeResume.reads && paints > beforeResume.paints) || performance.now() >= until) resolve();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      });
+      return { visible, hidden, resumed: { reads: reads - beforeResume.reads, paints: paints - beforeResume.paints } };
+    } finally {
+      delete document.hidden;
+      AnalyserNode.prototype.getByteFrequencyData = original;
+      CanvasRenderingContext2D.prototype.clearRect = clear;
+    }
+  });
+  console.log('SPECTRUM_VISIBILITY', JSON.stringify(frames));
+  assert(frames.visible.reads > 0 && frames.visible.paints > 0 && frames.resumed.reads > 0 && frames.resumed.paints > 0);
+  assert.deepEqual(frames.hidden, { reads: 0, paints: 0 }, 'hidden listening view must not sample or paint for synthetic resize events');
   assert.equal(await panel.getByRole('tab', { name: '点阵样式', exact: true }).getAttribute('aria-selected'), 'true');
   const shapeNames = ['频谱样式', '环形样式', '点阵样式', '声波样式', '圆点样式'];
   const shapeFrames = new Set();
@@ -126,7 +215,11 @@ try {
   results.push('all 13 home shader choices and intensity update live without replacing the renderer');
   await setBg({mode:'random',shader:'ice',pool:['grain'],intensity:.65});
   assert.equal(await page.locator('#margin-bg').locator('.bg').getAttribute('data-shader'),'grain');
-  await panel.getByRole('button',{name:'返回普通播放',exact:true}).click();await entry.click();
+  await panel.getByRole('button',{name:'返回普通播放',exact:true}).click();
+  // Reopening the studio is an in-page transition. Check its actual state after cycling shaders.
+  await entry.click({ noWaitAfter: true, timeout: 30000 });
+  await panel.getByRole('tab', { name: '唱片视图', selected: true }).waitFor({ timeout: 30000 });
+  await lyricsView();
   assert.equal(await page.locator('#margin-bg').locator('.bg').getAttribute('data-shader'),'grain');
   results.push('random background uses the selected pool and is not rerolled on entering or exiting listening mode');
   await worker.evaluate(()=>chrome.storage.local.set({'margin:bg-image':'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><path fill="teal" d="M0 0h4v4H0z"/></svg>')}));
@@ -137,23 +230,34 @@ try {
   assert.equal(await page.locator('#margin-bg').locator('.bg').evaluate(el=>getComputedStyle(el).display),'none');
   assert.equal(await page.locator('#margin-bg').evaluate(el=>getComputedStyle(el).display),'block');
   results.push('image and off modes stay in sync, with an opaque base so native page content cannot bleed through');
-  await panel.getByRole('button',{name:'切换明暗主题',exact:true}).click();
+  await page.evaluate(async () => { nativeVideo.currentTime = 2; await nativeVideo.play(); });
+  const themeSwitch = panel.getByRole('switch', { name: '暗色主题', exact: true });
+  await themeSwitch.click();
+  await page.waitForFunction(() => {
+    const control = document.querySelector('#margin-music').shadowRoot.querySelector('.ts');
+    return Number(control.dataset.progress) > .34 && Number(control.querySelector('.ts-ring').style.opacity) === 1;
+  });
+  assert.equal(await page.locator('html').getAttribute('data-margin-theme'), 'dark');
   await page.waitForFunction(()=>document.documentElement.dataset.marginTheme==='light');
-  assert(await panel.locator('.fv-app').evaluate(el=>el.classList.contains('fv-light')));
+  await panel.locator('.fv-app.fv-light').waitFor();
   // The theme paints optimistically. Wait for its pending write before updating the fixture settings.
   const waitStoredTheme = theme => worker.evaluate(async theme => {
     const key = 'margin:settings', deadline = Date.now() + 5000;
-    while ((await chrome.storage.local.get(key))[key]?.theme !== theme) {
-      if (Date.now() > deadline) throw new Error('Theme was not saved: ' + theme);
+    for (;;) {
+      const actual = (await chrome.storage.local.get(key))[key]?.theme;
+      if (actual === theme) break;
+      if (Date.now() > deadline) throw new Error('Theme was not saved: ' + theme + '; stored: ' + actual);
       await new Promise(resolve => setTimeout(resolve, 30));
     }
   }, theme);
   await waitStoredTheme('light');
-  await panel.getByRole('button',{name:'切换明暗主题',exact:true}).click();
+  await themeSwitch.click();
   await page.waitForFunction(()=>document.documentElement.dataset.marginTheme==='dark');
+  await panel.locator('.fv-app:not(.fv-light)').waitFor();
   await waitStoredTheme('dark');
+  assert(await page.evaluate(() => document.querySelector('video') === nativeVideo && !nativeVideo.paused && nativeVideo.currentTime > 2));
   await setBg({mode:'fixed',shader:'ice',intensity:.8});
-  results.push('the listening theme control updates the same persisted theme used by the home page');
+  results.push('the listening eclipse switch preserves active native playback and saves the same theme used by the home page');
   await page.evaluate(() => { const area=document.createElement('div');area.className='bpx-player-sending-area';area.textContent='晚挂载的原生弹幕发送栏';nativeFrame.append(area); });
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.bpx-player-sending-area')).display === 'none', undefined, { timeout: 2500 });
   await panel.getByRole('button', { name: '展开弹幕输入', exact: true }).click();
@@ -167,7 +271,13 @@ try {
   await page.evaluate(() => { nativeVideo.currentTime = 12; nativeVideo.volume = .4; nativeVideo.playbackRate = 1.25; });
   const media = () => page.evaluate(() => ({ time: nativeVideo.currentTime, paused: nativeVideo.paused, volume: nativeVideo.volume, rate: nativeVideo.playbackRate }));
   const before = await media();
-  for (const name of Array(4).fill(['视频视图', '聆听视图']).flat()) { await panel.getByRole('tab', { name, exact: true }).click(); assert.deepEqual(await media(), before); assert.deepEqual(await identity(), original); }
+  const roundtripGlass = await checkGlass();
+  for (const name of Array(4).fill(['唱片视图', '视频视图', '歌词视图']).flat()) {
+    await tab(name).click();
+    assert.deepEqual(await media(), before);
+    assert.deepEqual(await identity(), original);
+    await checkGlass(roundtripGlass);
+  }
   results.push('view switches preserve the same player, video, parent, danmaku, time, pause, volume and rate');
   await panel.getByLabel('本地歌词文件').setInputFiles({ name: 'local.lrc', mimeType: 'text/plain', buffer: Buffer.from('[00:00]第一句\n[00:12]当前句\n[00:24]跳转目标') });
   await panel.locator('button.lv-line').filter({ hasText: '跳转目标' }).click();
@@ -219,7 +329,7 @@ try {
   assert(frame.width > 1000 && frame.height > 400);
   await page.screenshot({ path: join(out, 'video-view.png'), animations: 'disabled' });
   results.push('desktop video view fills the main stage with the original video and native danmaku');
-  await panel.getByRole('tab', { name: '聆听视图', exact: true }).click();
+  await panel.getByRole('tab', { name: '歌词视图', exact: true }).click();
   await panel.locator('.lv-cover:not([hidden])').waitFor();
   await panel.locator('.lv-lyrics').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
   await page.screenshot({ path: join(out, 'listening-view.png'), animations: 'disabled' });
@@ -268,17 +378,23 @@ try {
   assert(await panel.isVisible());
   results.push('material control follows all home choices, long press moves cards and arrows fine-tune');
 
+  const beforeCloseGlass = await checkGlass(roundtripGlass);
   await panel.getByRole('button', { name: '返回普通播放', exact: true }).click();
   assert(await panel.isHidden()); assert.deepEqual(await identity(), original);
-  assert.equal(await activeGlassFilters(), 0, 'closing disposes listening glass filters');
+  assert.equal(await panel.locator('#picker').count(), 0, 'the record studio detaches during its warm hold');
+  assert.deepEqual(await filterIds(), beforeCloseGlass.studio.sort(), 'closing releases both shell filters and retains only the paused studio optics');
   assert.equal(await page.locator('#margin-bg').evaluate(el=>getComputedStyle(el).zIndex),'-1');
   assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('margin-listening-bg')),false);
   const resumed = await shaderTime('#margin-bg'); await page.waitForTimeout(180);
   if (ordinaryBefore !== null && ordinaryAfter > ordinaryBefore) assert((await shaderTime('#margin-bg')) > resumed);
   assert.notEqual(await page.locator('.bpx-player-container').evaluate(el => getComputedStyle(el).position), 'fixed');
   await entry.click(); assert(await page.evaluate(() => nativeVideo.paused));
-  await waitForGlassFilters(2);
-  assert.equal(await activeGlassFilters(), 2, 'reopening does not accumulate glass filters');
+  assert.equal(await tab('唱片视图').getAttribute('aria-selected'), 'true');
+  await lyricsView();
+  const reopenedGlass = await checkGlass();
+  assert.notEqual(reopenedGlass.dock, beforeCloseGlass.dock, 'reopening installs a fresh dock backdrop after teardown');
+  assert.notEqual(reopenedGlass.indicator, beforeCloseGlass.indicator);
+  assert.deepEqual(reopenedGlass.studio.sort(), beforeCloseGlass.studio.sort(), 'a short close and reopen reuses the record optics without accumulating filters');
   await page.waitForFunction(() => {
     const node=document.getElementById('margin-music').shadowRoot.querySelector('[data-layout-card="cover"]');
     return parseFloat(getComputedStyle(node).getPropertyValue('--move-x')) > 100;
@@ -293,7 +409,13 @@ try {
   await panel.getByRole('button', { name: '播放', exact: true }).click();
   await panel.getByText('原生视频与弹幕 · 实时音频频谱', { exact: true }).waitFor();
   await page.keyboard.press('Escape'); assert(await panel.isHidden());
-  results.push('exit restores native layout; reopening keeps pause state and restarts analysis on playback');
+  await spectrumProbe(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    try { document.dispatchEvent(new Event('visibilitychange')); }
+    finally { delete document.hidden; }
+  });
+  assert.deepEqual(await filterIds(), [], 'hiding a closed listening view releases the parked record optics');
+  results.push('exit restores native layout; reopening keeps pause state, reuses the parked studio without growing filters, and restarts analysis');
   await context.route(/https:\/\/www\.bilibili\.com\/video\/BV1queue\d{4}\//, route => {
     const id = new URL(route.request().url()).pathname.split('/')[2];
     const player = id.endsWith('0003') ? '<p>不可播放</p>' :
@@ -302,7 +424,9 @@ try {
   });
   const originalUrl = page.url();
   await entry.click();
-  await panel.locator('.lv-queue summary').click();
+  await lyricsView();
+  const queueMenu = panel.locator('.lv-queue');
+  await queueMenu.locator('summary').click();
   const other = await context.newPage();
   for (const id of ['BV1queue0001','BV1queue0002','BV1queue0003']) {
     await other.goto('https://www.bilibili.com/video/'+id+'/');
@@ -329,8 +453,10 @@ try {
   }
   await choose('BV1queue0001'); await track('BV1queue0001');
   assert.deepEqual(await child().locator('video').evaluate(v=>[v.volume,v.muted]),[inherited,true]);
-  await panel.getByRole('tab',{name:'视频视图',exact:true}).click();
+  await tab('视频视图').click();
   assert(await child().locator('.dm').isVisible());
+  assert.equal(await queueMenu.evaluate(menu => menu.open), false);
+  await queueMenu.locator('summary').click();
   const seek = panel.locator('.fv-progress input');
   await seek.evaluate(e => { e.value='19'; e.dispatchEvent(new Event('input')); });
   assert(Math.abs(await child().locator('video').evaluate(v=>v.currentTime)-19)<2);
@@ -343,9 +469,10 @@ try {
   await end(); await page.waitForFunction(()=>document.querySelector('iframe[src*="autoplay=0"]').contentDocument.querySelector('video').currentTime<2);
   await choose('移除 BV1queue0001');
   await panel.getByLabel('播放模式').selectOption('list');
-  await end(); await panel.getByText('列表只有一首，播放完毕',{exact:true}).waitFor();
+  const queueStatus = panel.getByRole('region', { name: '音乐播放控制' }).getByRole('status');
+  await end(); await queueStatus.getByText('列表只有一首，播放完毕',{exact:true}).waitFor();
   await other.keyboard.press('Alt+q'); await choose('BV1queue0003');
-  await panel.getByText(/无法播放 BV1queue0003/).waitFor({timeout:22000});
+  await queueStatus.getByText(/无法播放 BV1queue0003/).waitFor({timeout:22000});
   await panel.getByRole('button',{name:'返回普通播放',exact:true}).click();
   assert.equal(await page.locator('iframe[src*="autoplay=0"]').count(),0);
   assert(await page.evaluate(()=>nativeVideo.paused && Math.abs(nativeVideo.currentTime-11)<1 && nativeVideo.muted));
@@ -353,6 +480,6 @@ try {
   assert.deepEqual(errors, []);
   console.log(`PASS ${results.length} installed listening-mode groups`);
 } finally {
-  writeFileSync(join(out, 'report.json'), JSON.stringify({ results, errors, scope: 'Actual built/installed extension with offline native-media fixtures and a generated test tone; no account actions.' }, null, 2));
+  writeFileSync(join(out, 'report.json'), JSON.stringify({ results, errors, diagnostics, scope: 'Actual built/installed extension with offline native-media fixtures and a generated test tone; no account actions.' }, null, 2));
   await context.close();
 }

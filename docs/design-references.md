@@ -26,7 +26,7 @@
 
 阴影（Smooth Shadows 的分层合成与 0.5px 发丝环）和嵌套圆角规则（Perfect Corner Radius）也来自 movements.dev。足迹热力图的玻璃透镜算法移植自 movements.dev「Refractive Glass」（@movements/react-glass，MIT）。背景「流光」用 [vgpu](https://vgpu.sh)（vercel-labs，MIT）写 WebGPU 计算着色器：2.4 万颗粒子沿旋度噪声流场漂移，只在选中这款背景时才加载；浏览器不支持 WebGPU 时自动退回 WebGL 近似版。首页开场动画移植自 21st.dev「Glass Reveal」（引擎源自 zanwei/glass-icon-reveal，MIT），图标为 Simple Icons 的 B 站小电视。头像卡片移植自 21st.dev「User Profile Dropdown Menu」（shadcnspace）。个人空间与消息中心的版式参考了 21st.dev 的 Editorial Image Hero、Editorial service list、Activity Timeline、Notification Panel、Conversation List；历史记录页参考 Activity Timeline（olewandowski1），动态首页的作者行参考 SocialPostCard（ruixen.ui），足迹卡片的月视图参考 Glass Calendar。标题里的西文与英文眉标用 Instrument Serif（OFL）。
 
-收藏夹的玻璃文件夹按 21st.dev「Glass Folder Cards」的公开源码移植（React → 原生 TS，含液态纹理生成算法、扇形展开、··· 菜单与入场组装），并接入 B 站收藏数据：后板是收藏夹封面，口袋里是最近收藏的 4 个视频。
+收藏夹的玻璃文件夹移植自 Kedhareswer Naidu 的 [Glassmorphism Folder Cards](https://21st.dev/@kedhareswer/components/glass-folder-cards)（MIT）。项目保留了 [React → 原生 TypeScript 的初版移植](https://github.com/jiuyang5354/bilibili-margin/blob/f36baa0041118cb7dc8f81ed38bcf951c369e178/src/content/ui/glass-folder.ts)，以及同一版本的 `src/content/styles.css` 和 `src/content/ui/folder-art.ts`。抽屉使用透色磨砂前袋，后板优先显示收藏夹封面，其次取可用的视频缩略图。最多四张卡片显示各自的视频封面，并链接到对应视频。
 
 昼夜切换按用户提供的 Uiverse「theme-switch」移植（太阳滑入月亮、云沉星落），配色改为跟随站点调色板。
 

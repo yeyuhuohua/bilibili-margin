@@ -27,6 +27,10 @@ interface Prefs {
   'use strict';
   if (new URLSearchParams(location.search).get('margin') === 'off' || sessionStorage.getItem('margin:off')) return;
 
+  const PROFILE_KEY = 'bpx_player_profile';
+  const AUTO = 0;
+  const PAUSE = 2;
+
   const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   async function waitFor<T>(fn: () => T | null | undefined | false, opts?: { timeout?: number; interval?: number }): Promise<T | null> {
@@ -48,6 +52,7 @@ interface Prefs {
     off?(name: string, fn: () => void): void;
     setHandoff?(value: number): void;
     getHandoff?(): number;
+    mediaElement?(): HTMLMediaElement | null;
   }
 
   const getPlayer = (): PlayerLike | null =>
@@ -111,10 +116,10 @@ interface Prefs {
   };
   let extEnabled = readExtEnabled();
 
-  /** 读官方「播放方式」：0=自动切集 2=播完暂停。只读，一次都不写 */
+  /** 读官方「播放方式」：0=自动切集 2=播完暂停。 */
   function readOfficialMode(): number | null {
     try {
-      const raw = JSON.parse(localStorage.getItem('bpx_player_profile') ?? '{}') as {
+      const raw = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? '{}') as {
         media?: { handoff?: unknown };
       };
       return typeof raw.media?.handoff === 'number' ? raw.media.handoff : null;
@@ -172,7 +177,7 @@ interface Prefs {
    */
   function shouldBlock(): boolean {
     if (!extEnabled) return false;
-    if (readOfficialMode() !== 0) return false;
+    if (readOfficialMode() !== AUTO) return false;
     return AutoPlay.want() === false;
   }
 
@@ -294,52 +299,90 @@ interface Prefs {
 
     // 视频元素的 ended 早于播放器自己的 Player_Ended：这段窗口里把内存设成
     // 「播完暂停」，B 站会走完整暂停路径——结束页照常渲染、不跳下一集。
-    // 持久配置全程保持用户的选择；接管结束或被停用时把内存恢复回去。
-    let genSeq = 0;
-    let takeover: { gen: number; baseline: number; player: PlayerLike } | null = null;
+    // setHandoff 会同步保存播放器配置，且原生结束逻辑也可能再保存一次。
+    // 接管结束前只过滤本页写入的临时值，让其他标签始终读到用户的选择。
+    let takeover: (() => void) | null = null;
     let settleTimer = 0;
-    // 用户在本轮接管期间动过播放方式设置。改值必然经过设置面板，
-    // 用它区分「用户选的 2」和「我们临时设的 2」。
-    let userTouchedMode = false;
-
-    // 只有仍持有接管的代次才能释放；用户动过设置就让位
-    const release = (mine: number): void => {
-      if (!takeover || takeover.gen !== mine) return;
-      const { baseline, player: p } = takeover;
-      takeover = null;
-      if (userTouchedMode) return;
-      if (getPlayer() !== p || !p.getHandoff || !p.setHandoff || readOfficialMode() !== baseline) return;
+    let finishedVideo: HTMLVideoElement | null = null;
+    const mainVideo = (target: EventTarget | null, p: PlayerLike | null): target is HTMLVideoElement => {
+      if (!(target instanceof HTMLVideoElement)) return false;
+      const container = target.closest('.bpx-player-container');
+      if (!container || !p) return false;
       try {
-        // 内存被别的东西改过就别碰；还是 2 才说明仍是我们设的
-        if (p.getHandoff() !== 2) return;
-        try { p.setHandoff(baseline); } catch { /* 忽略 */ }
-      } catch { /* 忽略 */ }
+        const media = p.mediaElement?.();
+        if (media) return target === media;
+      } catch { return false; }
+      // Older players expose no media accessor. Infer the owner only if it is unambiguous.
+      return document.querySelectorAll('.bpx-player-container').length === 1 && target === container.querySelector('video');
     };
 
     const onEnded = (e: Event): void => {
       const t = e.target;
-      if (!(t instanceof HTMLVideoElement)) return;
-      if (!t.closest('.bpx-player-container')) return;   // 只认主播放器的视频
-      if (takeover || !shouldBlock()) return;
       const p = getPlayer();
-      const baseline = readOfficialMode();
-      if (!p?.setHandoff || baseline === null) return;
+      if (!mainVideo(t, p) || takeover || finishedVideo === t || !shouldBlock()) return;
+      if (!p?.getHandoff || !p.setHandoff) return;
+
+      const storage = Storage.prototype;
+      const setItem = storage.setItem;
+      let settingMode: number | undefined;
+      let temporaryProfile: string | null = null;
+      const save: Storage['setItem'] = function (this: Storage, key, value) {
+        if (this === localStorage && key === PROFILE_KEY && (settingMode !== undefined || (takeover === release && getPlayer() === p))) {
+          if (value === temporaryProfile) return;
+          try {
+            const profile = JSON.parse(value) as { media?: { handoff?: unknown } };
+            if (profile?.media?.handoff === (settingMode ?? PAUSE)) {
+              const mode = readOfficialMode();
+              if (mode === null) return;
+              if (profile.media.handoff !== mode) {
+                if (settingMode !== undefined) temporaryProfile = value;
+                profile.media.handoff = mode;
+                value = JSON.stringify(profile);
+                if (value === localStorage.getItem(key)) return;
+              }
+            }
+          } catch { /* 保留播放器原始写入 */ }
+        }
+        setItem.call(this, key, value);
+      };
+      const setTemporaryMode = (mode: number): void => {
+        settingMode = mode;
+        try { p.setHandoff?.(mode); } finally { settingMode = undefined; }
+      };
+      const release = (): void => {
+        if (takeover !== release) return;
+        takeover = null;
+        clearTimeout(settleTimer);
+        try {
+          if (getPlayer() !== p || p.getHandoff?.() !== PAUSE) return;
+          const mode = readOfficialMode();
+          if (mode !== PAUSE) setTemporaryMode(mode ?? AUTO);
+        } catch { /* 播放器可能已经销毁 */ }
+        finally {
+          if (storage.setItem === save) storage.setItem = setItem;
+        }
+      };
       try {
-        p.setHandoff(2);
+        if (p.getHandoff() !== AUTO) return;
+        storage.setItem = save;
       } catch {
         return;
       }
-      genSeq += 1;
-      const mine = genSeq;
-      takeover = { gen: mine, baseline, player: p };
-      userTouchedMode = false;   // 新一轮接管，重新计
+      takeover = release;
+      try {
+        setTemporaryMode(PAUSE);
+      } catch {
+        release();
+        return;
+      }
+      finishedVideo = t;
 
       const settle = (left: number): void => {
-        if (!takeover || takeover.gen !== mine) return;   // 已停用
+        if (takeover !== release) return;
         const wrap = document.querySelector('.bpx-player-ending-wrap');
         const len = wrap ? (wrap.textContent ?? '').replace(/\s+/g, '').length : 0;
         if (len > 0 || left <= 0) {
-          release(mine);
+          release();
           return;
         }
         settleTimer = window.setTimeout(() => settle(left - 1), 16);
@@ -348,27 +391,25 @@ interface Prefs {
     };
     document.addEventListener('ended', onEnded, true);
 
-    // 切集时播放器实例复用，若内存里还留着 2，纠正回用户设置
-    const onMeta = (): void => {
-      if (takeover) return;
-      const p = getPlayer();
-      const off = readOfficialMode();
-      if (!p?.getHandoff || !p.setHandoff || off === null) return;
-      try {
-        if (p.getHandoff() !== off) p.setHandoff(off);
-      } catch { /* 忽略 */ }
+    // 只关心主视频换源、换集或重播，忽略预览视频的事件。
+    const onMediaStart = (e: Event): void => {
+      if (!mainVideo(e.target, getPlayer())) return;
+      takeover?.();
+      finishedVideo = null;
     };
-    document.addEventListener('loadedmetadata', onMeta, true);
+    document.addEventListener('loadedmetadata', onMediaStart, true);
+    document.addEventListener('playing', onMediaStart, true);
 
-    // 换页后播放器可能带着上一页的内存值，而 loadedmetadata 早于这里注册，
-    // onMeta 来不及纠正；启动时先对齐一次，避免这一页第一次播完不连播
-    try {
-      const p0 = getPlayer();
-      const off0 = readOfficialMode();
-      if (p0?.getHandoff && p0.setHandoff && off0 !== null && p0.getHandoff() !== off0) {
-        p0.setHandoff(off0);
-      }
-    } catch { /* 忽略 */ }
+    // 离开页面（点推荐视频、刷新、关标签）时兜底收尾
+    const onHide = (): void => { takeover?.(); };
+    window.addEventListener('pagehide', onHide);
+
+    const onStorage = (e: StorageEvent): void => {
+      if (e.storageArea !== localStorage || (e.key !== PROFILE_KEY && e.key !== null)) return;
+      if (readOfficialMode() !== AUTO) takeover?.();
+      syncSwitchUsability();
+    };
+    window.addEventListener('storage', onStorage);
 
     // 齿轮悬停、点击或键盘聚焦时才等待面板挂载，避开弹幕和列表的高频 DOM 变化。
     let menuTimer = 0;
@@ -385,27 +426,30 @@ interface Prefs {
     };
     for (const type of ['pointerover', 'focusin', 'click']) document.addEventListener(type, onSettings, true);
 
-    // 官方「播放方式」变了：记下用户动过设置，并刷新开关灰度
-    const onModeChange = (e: Event): void => {
+    // 在原生控件应用选择前释放，用户主动选「播完暂停」也能正常触发保存。
+    const onModeInput = (e: Event): void => {
+      if (!e.isTrusted) return;
       const t = e.target;
       if (!(t instanceof Element)) return;
       if (!t.closest('.bpx-player-ctrl-setting-handoff')) return;
-      userTouchedMode = true;
+      if (e instanceof PointerEvent && e.button !== 0) return;
+      if (e instanceof KeyboardEvent && (e.isComposing || ![' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key))) return;
+      takeover?.();
       window.setTimeout(() => syncSwitchUsability(), 150);
     };
-    document.addEventListener('change', onModeChange, true);
-    document.addEventListener('click', onModeChange, true);
+    const modeEvents = ['pointerdown', 'keydown', 'click'];
+    for (const type of modeEvents) window.addEventListener(type, onModeInput, true);
 
     disposers.push(() => {
       document.removeEventListener('ended', onEnded, true);
-      document.removeEventListener('loadedmetadata', onMeta, true);
+      document.removeEventListener('loadedmetadata', onMediaStart, true);
+      document.removeEventListener('playing', onMediaStart, true);
       for (const type of ['pointerover', 'focusin', 'click']) document.removeEventListener(type, onSettings, true);
       clearTimeout(menuTimer);
-      document.removeEventListener('change', onModeChange, true);
-      document.removeEventListener('click', onModeChange, true);
-      // 停用时若仍在接管中，恢复用户自己的值；用户动过设置就不动
-      clearTimeout(settleTimer);
-      if (takeover) release(takeover.gen);
+      for (const type of modeEvents) window.removeEventListener(type, onModeInput, true);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('storage', onStorage);
+      takeover?.();
     });
   }
 

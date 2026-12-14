@@ -1,3 +1,9 @@
+/**
+ * Top-bar account info source: profile (level/coins/B-coins/premium membership),
+ * following/follower/dynamic counts, unread messages and dynamic updates
+ * (baseline polling), and logout — all endpoints used by Bilibili's web client.
+ * Consumed by the top bar, user menu, feed home, and space page.
+ */
 import { readJson, positiveId, type BiliId } from '../../shared/json';
 import { csrf, getJSON, getWbi, https, nav } from './http';
 import { unread } from './msg';
@@ -50,10 +56,22 @@ export async function dynamicUpdates(): Promise<number> {
 export const resetDynamicBaseline = () => localStorage.removeItem(BASE_KEY);
 
 
+// 只广播随机失效信号。个人面板随旧身份结束，播放器和页面设置保留。
+export const LOGOUT_KEY = 'margin:logout';
+export const sessionEvents = new EventTarget();
+export function onPersonalDispose(stop: () => void, options: AddEventListenerOptions): void {
+  document.addEventListener('margin:page-dispose', stop, options);
+  sessionEvents.addEventListener('end', stop, options);
+}
+
 /** 退出登录：和 B 站顶栏同一个接口 */
 export async function logout(): Promise<boolean> {
   const body = new URLSearchParams({ biliCSRF: csrf(), gourl: location.href });
-  const r = await fetch('https://passport.bilibili.com/login/exit/v2', { method: 'POST', credentials: 'include', body }).then(readJson).catch(() => null);
-  if (r?.code === 0) await chrome.runtime.sendMessage({ margin: 'app', op: 'revoke' }).catch(() => {});
+  const r = await fetch('https://passport.bilibili.com/login/exit/v2', { method: 'POST', credentials: 'include', body })
+    .then(response => response.ok ? readJson(response) : null).catch(() => null);
+  if (r?.code === 0) await Promise.allSettled([
+    chrome.runtime.sendMessage({ margin: 'app', op: 'revoke' }),
+    chrome.storage.local.set({ [LOGOUT_KEY]: crypto.randomUUID() }),
+  ]);
   return r?.code === 0;
 }

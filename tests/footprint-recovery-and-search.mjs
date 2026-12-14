@@ -124,10 +124,10 @@ try {
   await heroInput.focus();
   await heroOptIn.getByRole('button', { name: '开启记录' }).click();
   await heroOptIn.waitFor({ state: 'detached' });
-  await hero.locator('.hs-chip').getByText('本机旧搜索').waitFor();
+  assert.equal(await hero.locator('.hs-chip').getByText('本机旧搜索').count(), 0);
   assert.equal((await local('margin:settings')).searchHistory, true);
   assert.equal(await heroInput.evaluate(el => el.getRootNode().activeElement === el), true);
-  await page.waitForFunction(key => localStorage.getItem(key) === null, legacyKey);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), legacyKey), legacy);
 
   await heroInput.press('Escape');
   await patch({ searchHistory: false });
@@ -136,6 +136,8 @@ try {
   await paletteOptIn.waitFor({ state: 'detached' });
   assert.equal((await local('margin:settings')).searchHistory, true);
   assert.equal(await paletteInput.evaluate(el => el.getRootNode().activeElement === el), true);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), legacyKey), legacy);
+  assert.equal(await local('margin:private-search-history'), undefined);
   console.log('PASS both search-history opt-in buttons preserve focus and default privacy');
 
   await patch({ hideHotSearch: false });

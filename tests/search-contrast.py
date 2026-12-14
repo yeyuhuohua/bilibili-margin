@@ -1,15 +1,12 @@
 """Loaded-extension contrast regression, using the native filter structure."""
 import json
 import os
-import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT.parent / 'bilibili-margin-search-lite-preview-20261109/.python-deps'))
 from playwright.sync_api import sync_playwright
 
-OUT = ROOT / os.environ.get('CONTRAST_OUT', 'delivery/search-contrast')
+OUT = ROOT / (os.environ.get('CONTRAST_OUT') or os.environ.get('SMOKE_OUT') or 'delivery/search-contrast')
 OUT.mkdir(parents=True, exist_ok=True)
 EXT = str(Path(os.environ.get('SMOKE_EXT', ROOT / 'dist')).resolve())
 FIXTURE = '''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
@@ -27,7 +24,7 @@ body{margin:0}.search-tabs,.search-conditions,.search-page-video{max-width:1280p
 MEASURE = '''selector => {
  const el=document.querySelector(selector), canvas=document.createElement('canvas');
  canvas.width=canvas.height=1; const ctx=canvas.getContext('2d',{willReadFrequently:true});
- const rgba=color=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data].map((v,i)=>i===3?v/255:v/255)};
+ const rgba=color=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data].map(v=>v/255)};
  let bg=[1,1,1]; const ancestors=[]; for(let n=el;n;n=n.parentElement) ancestors.push(n);
  for(const n of ancestors.reverse()){const c=rgba(getComputedStyle(n).backgroundColor);bg=bg.map((v,i)=>c[i]*c[3]+v*(1-c[3]));}
  const s=getComputedStyle(el),c=rgba(s.color); const fg=bg.map((v,i)=>c[i]*c[3]+v*(1-c[3]));
@@ -38,8 +35,8 @@ MEASURE = '''selector => {
 
 results = []
 with sync_playwright() as p:
-    context = p.chromium.launch_persistent_context(tempfile.mkdtemp(prefix='margin-search-contrast-'),
-        executable_path=r'C:\Users\asus\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe',
+    context = p.chromium.launch_persistent_context('',
+        **({'executable_path': os.environ['CHROMIUM_PATH']} if os.environ.get('CHROMIUM_PATH') else {'channel': 'chromium'}),
         headless=True, args=[f'--disable-extensions-except={EXT}', f'--load-extension={EXT}'],
         viewport={'width':1440,'height':900}, locale='zh-CN')
     try:

@@ -1,0 +1,56 @@
+<canvas id="land" aria-hidden="true"></canvas>
+
+ <div id="shade"></div>
+ <div id="shadow"></div>
+ <canvas id="room" aria-label="点击两侧唱片切歌，拖动中央唱片盒旋转，点击碟面翻面" tabindex="0"></canvas>
+ <section id="caption" hidden>
+  <div id="identity"><strong id="name"></strong><em id="english"></em></div>
+  <div id="credit"><canvas id="meter" width="112" height="48" aria-label="实时频谱"></canvas><span id="singer"></span><i></i><span id="number"></span></div>
+ </section>
+ <section id="picker" class="glass" aria-label="唱片目录" hidden>
+  <nav id="directory" aria-label="选择目录">
+   <button id="parts" aria-expanded="false" aria-controls="catalog"></button>
+   <button id="chapters" aria-expanded="false" aria-controls="catalog" data-icon="lyrics"></button>
+  </nav>
+  <section id="catalog" aria-label="曲目选择" hidden>
+   <div id="lookup">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.7"/><path d="m13 13 4.5 4.5"/></svg>
+    <input type="search" role="combobox" aria-expanded="true" aria-controls="entries" aria-autocomplete="list" aria-label="搜索曲目" autocomplete="off">
+    <button id="dismiss" type="button" aria-label="收起目录" title="收起目录">Esc</button>
+   </div>
+   <div id="entries" role="listbox" aria-label="曲目"></div>
+   <div id="noMatch" role="status" hidden>没有匹配的曲目</div>
+  </section>
+ </section>
+ <div id="hoverTitle" hidden></div>
+ <div id="fallback" hidden></div>
+ <section id="recordTools" hidden aria-label="唱片操作">
+  <div class="glass" id="caseActions">
+   <button id="reverse" data-icon="reverse" hidden>翻面</button>
+   <button id="flip" data-icon="book"><span>开盒</span></button>
+   <button id="eject" data-icon="tray" hidden><span>取出唱片</span></button>
+  </div>
+ </section>
+ <footer class="glass" id="controls">
+  <div class="transport">
+   <button id="prev" data-icon="prev" aria-label="上一首"></button>
+   <button id="play" data-icon="play" aria-label="播放"></button>
+   <button id="next" data-icon="next" aria-label="下一首"></button>
+  </div>
+  <div id="progress">
+   <time id="time">00:00</time>
+   <div id="wave">
+    <canvas id="shape" width="1800" height="100"></canvas>
+    <div id="ticks"></div><div id="needle"></div>
+    <div id="previewTick" hidden></div>
+    <input id="seek" type="range" min="0" max="16" value="0" step="0.01" aria-label="播放进度">
+    <output id="bubble" hidden></output>
+   </div>
+   <time id="end">00:16</time>
+  </div>
+  <div class="mixer">
+   <button id="repeat" aria-label="单曲循环" aria-pressed="false" data-icon="repeat"></button>
+   <button id="mute" aria-label="静音" data-icon="sound"></button>
+   <input id="volume" type="range" aria-label="音量" min="0" max="1" value=".6" step=".01">
+  </div>
+ </footer>

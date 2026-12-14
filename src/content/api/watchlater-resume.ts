@@ -1,3 +1,7 @@
+/**
+ * Resumes multipart videos and UGC seasons from recent Bilibili watch history on eligible Watch Later
+ * navigations. Explicit playback positions and page interaction take precedence over the lookup.
+ */
 import { decimalId, type BiliId } from '../../shared/json';
 import { getJSON } from './http';
 

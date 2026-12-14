@@ -1,3 +1,7 @@
+/**
+ * Base styles for the Shadow DOM UI. styles/index.ts concatenates this sheet first so component
+ * styles can build on its host reset, fixed layout, and shared design tokens.
+ */
 :host { all: initial; }
 /* 接管页宿主固定在视口，防止 scroll-bridge 同步 html.scrollTop 时 Chromium 合成层把 Shadow DOM 内的 .app 瞬时带偏；
  * 内部 .app 改用 absolute 贴满宿主，避免嵌套 fixed + 吸顶 backdrop-filter 触发 Chromium 合成器掉帧 */
@@ -17,7 +21,6 @@
  * 间距：4px 网格——小于 12px 的内距可用 2/6/10 半步，12px 以上只用 12/16/20/24/28/32/40/48/56/64/80。
  * 圆角：内圆角 = 外圆角 − 间距（Perfect Corner Radius）。
  */
-@media (min-resolution: 2dppx) { .app { --hair: .5px; } }
 .app {
   /* movements.dev「Smooth Shadows」：size+intensity 合成的 6 层软阴影 + 0.5px 发丝环；「Perfect Corner Radius」：内圆角 = 外圆角 − 间距 */
   --shadow-rgb: 24 22 20; --hair: 1px; --ring: 0 0 0 var(--hair) rgb(0 0 0 / .06);
@@ -47,6 +50,7 @@
   --canvas: #111112; --surface: #1a1a1c; --ink: #ededee; --muted: #b0b1b6; --faint: #8a8b90; --accent-text: var(--margin-accent-dark,#00aeec);
   --line: rgb(255 255 255 / .08); --chip: rgb(255 255 255 / .06); color-scheme: dark;
 }
+@media (min-resolution: 2dppx) { .app { --hair: .5px; } }
 * { box-sizing: border-box; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }

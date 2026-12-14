@@ -1,4 +1,20 @@
+/**
+ * Merger for theme CSS variable writes: coalesces the multiple theme saves produced by rapid clicks into the last write,
+ * keeping the user's current choice until the write is confirmed and not letting storage-sync read-backs overwrite it;
+ * used by the day-night toggle (toggleTheme) in app.ts and shell.ts.
+ */
 import { loadSettings, saveSettings, type Settings } from '../../shared/settings';
+
+const fades = new WeakMap<HTMLElement, number>();
+
+export function fadeTheme(element: HTMLElement, duration: number): void {
+  clearTimeout(fades.get(element));
+  element.classList.toggle('theme-fading', duration > 0);
+  if (duration > 0) {
+    element.style.setProperty('--fade', `${duration}ms`);
+    fades.set(element, window.setTimeout(() => element.classList.remove('theme-fading'), duration + 60));
+  }
+}
 
 /** 合并连续点击的主题写入，在最后一次保存确认前保留用户当前选择。 */
 export class ThemeWriter {

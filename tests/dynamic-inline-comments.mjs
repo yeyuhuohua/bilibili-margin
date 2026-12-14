@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { installMocks } from './mocks.mjs';
 
-const ext = resolve(process.env.SMOKE_EXT || 'dist'), out = resolve('delivery/dynamic-inline-comments');
+const ext = resolve(process.env.SMOKE_EXT || 'dist'), out = resolve(process.env.SMOKE_OUT || 'delivery/dynamic-inline-comments');
 mkdirSync(out, { recursive: true });
 const results = [], errors = [], requests = [];
 let failures = 1, posts = 0;

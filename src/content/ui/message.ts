@@ -1,9 +1,14 @@
+/**
+ * Message center page (MessageApp): five views — private chats + replies / @ / likes / system notifications — taking over Bilibili's message page (forwarded by pages/message.ts, loaded on demand by main.ts).
+ * All data goes through Bilibili's official API (api/msg), supporting emoji / image messages, recall, read-state sync and content filtering.
+ */
 import type { Settings } from '../../shared/settings';
 import { decimalId } from '../../shared/json';
 import { httpUrl } from '../../shared/url';
 import { parseVideoUrl } from '../../shared/video-modal';
 import { nav } from '../api/http';
 import { canRecallMessage, recallMessage, removeSession, ackSession, ats, fillPeople, likes, markMsgRead, onMsgRead, maxSeq, mergeMessages, messages, readAllMessages, readAllSessions, replies, replyNotice, sessions, system, systemRead, unread, type MessageEmote, type Msg, type MsgCard, type Notice, type Page, type ReplyTarget, type Session, type Unread } from '../api/msg';
+import { onPersonalDispose } from '../api/account';
 import { dayBucket, fmtAgo, h, icon, ICONS } from '../dom';
 import { openLightbox } from './lightbox';
 import { toast } from './controls';
@@ -107,6 +112,7 @@ export class MessageApp {
 
   constructor(settings: Settings) {
     this.shell = new PageShell(settings, 'msg');
+    onPersonalDispose(() => this.lifetime.abort(), { once: true, signal: this.lifetime.signal });
     const m = location.hash.match(/^#\/?(\w+)/);
     this.view = HASH[m?.[1] ?? ''] ?? 'reply';
     // 预渲染防护：Chrome 会对「可能要访问的页面」提前预渲染（悬停链接 / 地址栏联想），取数发生在激活前，
@@ -117,7 +123,7 @@ export class MessageApp {
     const act = nav0?.activationStart ?? 0;
     if (doc.prerendering === true) {
       // 事件 fire 在 document 上且不冒泡，挂在 window 上永远收不到（会停在挂起分支不渲染）
-      document.addEventListener('prerenderingchange', () => this.boot(), { once: true });
+      document.addEventListener('prerenderingchange', () => this.boot(), { once: true, signal: this.lifetime.signal });
       return;
     }
     this.boot(act);
@@ -136,7 +142,7 @@ export class MessageApp {
       location.reload();
       return;
     }
-    this.shell.filter.onChange(() => this.applyFilters());
+    const stopFilters = this.shell.filter.onChange(() => this.applyFilters());
     this.render();
     const signal = this.lifetime.signal;
     const stopRead = onMsgRead(() => { if (this.me) void this.refreshUnread(); });
@@ -151,9 +157,14 @@ export class MessageApp {
     addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted) void this.hardRefresh('manual'); }, { signal });
     addEventListener('focus', () => { void this.hardRefresh(this.view === 'whisper' ? 'return' : 'poll'); }, { signal });
     const timer = setInterval(() => { if (!document.hidden) void this.hardRefresh('poll'); }, 15_000);
+    signal.addEventListener('abort', () => {
+      clearInterval(timer);
+      stopRead();
+      stopFilters();
+      this.leaveView();
+    }, { once: true });
     addEventListener('pagehide', e => {
-      if ((e as PageTransitionEvent).persisted) return;
-      this.lifetime.abort(); clearInterval(timer); stopRead(); this.leaveView();
+      if (!(e as PageTransitionEvent).persisted) this.lifetime.abort();
     }, { signal });
   }
 
@@ -264,8 +275,9 @@ export class MessageApp {
   }
 
   private async refreshUnread(): Promise<Unread | null> {
+    if (this.lifetime.signal.aborted) return null;
     const u = await unread().catch(() => null);
-    if (!u) return null;
+    if (!u || this.lifetime.signal.aborted) return null;
     const n: Record<View, number> = { whisper: u.chat, reply: u.reply, at: u.at, like: u.like, system: u.system };
     this.nav.querySelectorAll<HTMLElement>('.ms-item[data-view]').forEach((b) => { const c = n[b.dataset.view as View]; b.querySelector('.ms-n')!.textContent = c ? (c > 99 ? '99+' : String(c)) : ''; });
     // 顶栏角标同步：直接带上本次取到的未读总数，避免顶栏另发一次请求拿到不同口径的数字

@@ -1,3 +1,11 @@
+/**
+ * Listening Mode: lifts the page's existing Bilibili player in place into an immersive music interface — video / listening views, lyrics, spectrum visualizer, cover art, and the play queue.
+ * Key constraint: only wraps the existing player in place; never remounts, clones, or replaces the native video / danmaku nodes.
+ */
+import {createStudio} from './records/studio.js'
+import deckStyle from './records/binding.css?raw'
+import {icon as localIcon} from './records/icons.js'
+import {appendMarkup} from '../dom'
 import { findPrimaryVideo } from '../modal-media';
 import { addCurrentTrack, editQueue, nextTrack, queueKey, readQueue, type QueueMode } from '../listening-queue';
 import { parseVideoUrl, type VideoPosition } from '../../shared/video-modal';
@@ -8,7 +16,8 @@ import { saveSettings } from '../../shared/settings';
 import { h, icon, guardTyping } from '../dom';
 import { parseLrc, lyricIndex, type LyricLine } from '../music-lyrics';
 import css from './music-mode.css?inline';
-import { getJSON } from '../api/http';
+import {partsOf,chaptersOf} from './records/directory.js'
+import { getJSON,getWbi } from '../api/http';
 import { createVisualizer, type VisualizerMode } from './music-visualizer';
 import { MUSIC_ICONS } from './music-icons';
 import { attachGlass, glassFilters } from './liquid-glass';
@@ -19,17 +28,31 @@ const findPlayer=()=>document.querySelector<HTMLElement>('.bpx-player-container'
 type StyleState={value:string;priority:string;applied:string};
 
 /** Listening surface: lift the existing player in place, never reparent, clone or replace its video/danmaku. */
-export function createMusicMode(onOpenChange?: (active: boolean) => void, onThemeToggle?: () => void){
+import eclipseCss from '../styles/eclipse-switch.css?inline';
+import { createSunMoon, type BinaryTheme } from './sun-moon';
+import { fadeTheme } from './theme-writer';
+export function createMusicMode(onOpenChange: (active: boolean) => void, onThemeSelect: (theme: BinaryTheme) => void, onThemeReveal: (fade: number) => void, onRecord: (visible: boolean) => void){
   const host=h('div',{id:'margin-music',hidden:''}),root=host.attachShadow({mode:'open'});
   const app=h('div',{class:'fv-app',role:'dialog','aria-modal':'true','aria-label':'聆听模式',tabindex:'-1','data-view':'listen'});
   const button=(label:string,className='fv-button')=>h('button',{type:'button',class:className,'aria-label':label,title:label});
   const back=button('返回普通播放','fv-button fv-back');back.append(icon(MUSIC_ICONS.back),'返回视频');
-  const theme=button('切换明暗主题','fv-button fv-theme');theme.append(icon(MUSIC_ICONS.sun));
-  const videoView=button('视频视图'),listenView=button('聆听视图');
-  for(const tab of [videoView,listenView]){tab.textContent=tab===videoView?'视频':'聆听';tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(tab===listenView));}
-  videoView.prepend(icon(MUSIC_ICONS.video));listenView.prepend(icon(MUSIC_ICONS.headphones));
+  const theme=createSunMoon(onThemeSelect, fade => {
+    fadeTheme(app, fade);
+    // The opaque shelf covers the native page. Sync its theme without animating it behind the shelf.
+    onThemeReveal(extra ? 0 : fade);
+  });
+  theme.el.classList.add('fv-theme');
+  const videoView=button('视频视图'),listenView=button('歌词视图'),recordTab=button('唱片视图')
+  videoView.append(icon(MUSIC_ICONS.video),'视频')
+  appendMarkup(listenView,localIcon('lyrics'));listenView.append('歌词')
+  appendMarkup(recordTab,localIcon('disc'));recordTab.append('唱片')
+  const views=['record','video','listen'] as const
+  const choices=[recordTab,videoView,listenView]
+  for(const tab of choices)tab.setAttribute('role','tab')
+  let extra:''|'record'=''
+  let studio:ReturnType<typeof createStudio>|undefined
   const indicator=h('span',{class:'lv-tab-indicator','aria-hidden':'true'});
-  const tabs=h('div',{class:'lv-tabs',role:'tablist','aria-label':'播放视图'},indicator,videoView,listenView);
+  const tabs=h('div',{class:'lv-tabs',role:'tablist','aria-label':'播放视图'},indicator,...choices);
   const stage=h('div',{class:'fv-stage','aria-label':'原生视频和弹幕区域'});
   const cover=h('img',{class:'lv-cover',draggable:'false',alt:'当前视频封面',hidden:''}),coverNote=h('span',{class:'lv-cover-note'},'正在读取视频封面');
   const artwork = h('img', { class: 'fv-artwork', alt: '', 'aria-hidden': 'true', hidden: '' });
@@ -169,10 +192,10 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     applyPresentation();
   });
   dock.append(queueNotice);
-  app.append(artwork,h('header',{class:'fv-head'},h('div',{class:'fv-brand'},'映间',h('small',{},'聆听')),tabs,h('div',{class:'fv-tools'},queueMenu,toolsMenu,theme,back)),
+  app.append(artwork,h('header',{class:'fv-head'},h('div',{class:'fv-brand'},'映间',h('small',{},'聆听')),tabs,h('div',{class:'fv-tools'},queueMenu,toolsMenu,theme.el,back)),
     h('main',{class:'fv-main'},h('div',{class:'fv-scene'},h('section',{class:'fv-left','aria-label':'当前作品'},stage,h('div',{class:'fv-meta'},h('div',{class:'fv-info'},title,author,retryCover),spectrumPanel)),lyricsPanel),
       dock,status));
-  root.append(h('style',{},css),app);document.documentElement.append(host);guardTyping(host);
+  root.append(h('style',{},css,eclipseCss,deckStyle),app);document.documentElement.append(host);guardTyping(host);
   const filters=glassFilters();root.append(filters);
   const cardLayout = listeningLayout(app, { cover: stage, info: app.querySelector<HTMLElement>('.fv-info')!,
     spectrum: spectrumPanel, lyrics: lyricsPanel }, edit, reset, scheduleLayout, text => { status.textContent = text; });
@@ -210,6 +233,7 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   const queuedPlayer = new ListeningPlayer();
   const mediaDocument = () => queuedPlayer.frame?.contentDocument || document;
   const currentId = () => queuedPlayer.item?.bvid || parseVideoUrl(location.href)?.bvid || '';
+  const currentPage=()=>parseVideoUrl(mediaDocument().URL)?.p||queuedPlayer.item?.p||1
   const heard = new Set<string>();
   let switchId = 0;
   let originalPlayback: { video: HTMLVideoElement; playing: boolean } | null = null;
@@ -233,7 +257,7 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     tracks.replaceChildren(...queue.map(item => {
       const select = button(item.title || item.bvid);
       select.textContent = item.title || item.bvid;
-      select.setAttribute('aria-current', String(item.bvid === currentId()));
+      select.setAttribute('aria-current', String(item.bvid === currentId()&&item.p===currentPage()));
       select.onclick = () => void switchTrack(item);
       const remove = button('移除 ' + select.textContent);
       remove.textContent = '移除';
@@ -241,11 +265,12 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
       return h('div', {class:'lv-queue-row'}, select, remove);
     }));
     repeat.hidden = queue.length > 0;
+    studio?.syncTracks()
   }
   async function switchTrack(item: VideoPosition) {
     const own = ++switchId;
     if (!originalPlayback && video && !queuedPlayer.frame) originalPlayback = {video, playing: !video.paused};
-    const previous = video;
+    const previous = video, resume=previous&&!previous.paused;
     previous?.pause();
     queueNotice.textContent = '正在加载 ' + (item.title || item.bvid);
     try {
@@ -254,6 +279,7 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
       refreshQueue();
       queueNotice.textContent = '';
     } catch {
+      if(own===switchId&&resume&&previous===video)void previous.play().catch(()=>{})
       if (own === switchId) queueNotice.textContent = '无法播放 ' + (item.title || item.bvid) + '，可重试或选择其他歌曲';
     }
   }
@@ -307,7 +333,7 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     setStyle(document.documentElement,'overflow','hidden');
     setStyle(frame,'position','fixed');setStyle(frame,'z-index','2147483100');setStyle(frame,'margin','0');setStyle(frame,'max-width','none');setStyle(frame,'min-width','0');setStyle(frame,'max-height','none');setStyle(frame,'min-height','0');setStyle(frame,'transform','none');setStyle(frame,'box-sizing','border-box');setStyle(frame,'border-radius','18px');setStyle(frame,'overflow','hidden');setStyle(frame,'clip-path','inset(0 round 18px)');
   }
-  function layout(){layoutFrame=0;positionQueue();if(lyricOptions.open)positionOptions();if(!opened||!frame||document.fullscreenElement)return;const target=picking?selectionStage:view==='listen'&&sourceKind==='original'?original:stage;const box=target.getBoundingClientRect();setStyle(frame,'left',`${box.left}px`);setStyle(frame,'top',`${box.top}px`);setStyle(frame,'width',`${box.width}px`);setStyle(frame,'height',`${box.height}px`);const dock=app.querySelector('.fv-dock')!.getBoundingClientRect();setStyle(frame,'clip-path',picking?'inset(0 round 18px)':`inset(${Math.max(0,76-box.top)}px 0 ${Math.max(0,box.bottom-dock.top+12)}px 0 round 18px)`);}
+  function layout(){layoutFrame=0;positionQueue();if(lyricOptions.open)positionOptions();if(!opened||!frame||document.fullscreenElement||extra&&!picking)return;const target=picking?selectionStage:view==='listen'&&sourceKind==='original'?original:stage;const box=target.getBoundingClientRect();setStyle(frame,'left',`${box.left}px`);setStyle(frame,'top',`${box.top}px`);setStyle(frame,'width',`${box.width}px`);setStyle(frame,'height',`${box.height}px`);const dock=app.querySelector('.fv-dock')!.getBoundingClientRect();setStyle(frame,'clip-path',picking?'inset(0 round 18px)':`inset(${Math.max(0,76-box.top)}px 0 ${Math.max(0,box.bottom-dock.top+12)}px 0 round 18px)`);}
   function scheduleLayout(){if(!layoutFrame&&opened)layoutFrame=requestAnimationFrame(layout);}
   function onFullscreen(){
     if(!opened||!frame)return;
@@ -321,8 +347,10 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   const rangeFill=(input:HTMLInputElement)=>input.style.setProperty('--fill',`${Number(input.value)/Number(input.max)*100}%`);
   function sync(){
     if(!video)return;
+    if(extra)studio?.sync()
     app.classList.toggle('lv-reduce',reduced());
     if(reduced()){viewAnimations.forEach(animation=>animation.cancel());viewAnimations=[];}
+    if(!extra){
     const label=video.paused?'播放':'暂停';if(play.getAttribute('aria-label')!==label){play.setAttribute('aria-label',label);play.title=label;play.replaceChildren(icon(video.paused?MUSIC_ICONS.play:MUSIC_ICONS.pause));}
     app.classList.toggle('is-playing',!video.paused);
     elapsed.textContent=format(video.currentTime);duration.textContent=Number.isFinite(video.duration)?format(video.duration):'--:--';progress.max=String(Number.isFinite(video.duration)?video.duration:1);progress.value=String(video.currentTime);progress.disabled=!Number.isFinite(video.duration);rangeFill(progress);
@@ -338,12 +366,15 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
       rateBtn.title = `播放倍速：${rateText}（点击切换，Shift+点击重置 1×）`;
     }
     syncLyrics();
+    }
     if(video.paused||reduced()){cancelAnimationFrame(spectrumFrame);spectrumFrame=0;drawSpectrum();}else if(analyser&&!spectrumFrame&&!document.hidden)spectrumFrame=requestAnimationFrame(tick);
   }
   function drawSpectrum(){
+    if(document.hidden)return;
     const active=!!(analyser&&bins&&video&&!video.paused&&!reduced());
     if(active)analyser!.getByteFrequencyData(bins!);
-    visual.draw(bins,active);
+    if(extra)studio?.spectrum(active?bins:null)
+    else visual.draw(bins,active);
     const label=active?'实时':video?.paused?'已暂停':analyser?'静止':'待播放';
     if(signal.textContent!==label)signal.textContent=label;
     if(signal.dataset.live!==String(active))signal.dataset.live=String(active);
@@ -386,13 +417,25 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   function cancelCover(){clearTimeout(coverTimer);if(coverProbe){coverProbe.onload=coverProbe.onerror=null;coverProbe.removeAttribute('src');coverProbe=null;}}
   async function requestMetadata(){
     metadataAbort?.abort();const own=new AbortController();metadataAbort=own;const ownKey=metadataKey;
-    const bvid=currentId();if(!bvid)return;
+    studio?.syncTracks()
+    studio?.directory([],[],'loading')
+    const bvid=currentId();if(!bvid){studio?.directory([],[],'failed');return}
+    const page=currentPage()
+    let parts:ReturnType<typeof partsOf>=[]
+    const valid=()=>opened&&metadataKey===ownKey&&metadataAbort===own&&bvid===currentId()&&page===currentPage()
     const timer=window.setTimeout(()=>own.abort(),8000);
     try{
-      const data=await getJSON<{pic?:string;owner?:{name?:string}}>('/x/web-interface/view',{bvid},own.signal);
-      if(!opened||metadataKey!==ownKey||metadataAbort!==own)return;
+      const data=await getJSON<{pic?:string;owner?:{name?:string};pages?:unknown[]}>('/x/web-interface/view',{bvid},own.signal);
+      if(!valid())return;
       metadataCover=data.pic||'';metadataAuthor=data.owner?.name||'';if(!mediaDocument().querySelector('.up-name, .up-info-container .name')?.textContent?.trim()&&metadataAuthor)author.textContent=metadataAuthor;loadCover();
-    }catch{/* Native metadata and explicit retry remain available. */}finally{clearTimeout(timer);}
+      parts=partsOf(data,bvid)
+      const part=parts.find(item=>item.p===page)
+      studio?.syncTracks()
+      if(!part)throw Error('分 P 不可用')
+      studio?.directory(parts,[],'loading')
+      const player=await getWbi('/x/player/wbi/v2',{bvid,cid:part.cid},own.signal)
+      if(valid())studio?.directory(parts,chaptersOf(player,part),'ready')
+    }catch{if(valid())studio?.directory(parts,[],'failed')}finally{clearTimeout(timer);}
   }
   function loadCover(){
     if(!opened||coverReady||coverProbe)return;
@@ -402,15 +445,29 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     if(!candidate){coverNote.textContent='封面暂不可用';retryCover.hidden=false;return;}
     coverTried.add(candidate);const ownKey=metadataKey,probe=new Image();coverProbe=probe;probe.referrerPolicy='no-referrer';
     retryCover.hidden=true;
-    probe.onload=()=>{if(!opened||coverProbe!==probe||metadataKey!==ownKey)return;if(!probe.naturalWidth){failed();return;}cover.src=candidate;cover.hidden=false;artwork.src=candidate;artwork.hidden=false;coverNote.hidden=true;retryCover.hidden=true;stage.style.setProperty('--cover-ratio',`${probe.naturalWidth}/${probe.naturalHeight}`);coverReady=true;cancelCover();scheduleLayout();};
+    probe.onload=()=>{if(!opened||coverProbe!==probe||metadataKey!==ownKey)return;if(!probe.naturalWidth){failed();return;}cover.src=candidate;cover.hidden=false;artwork.src=candidate;artwork.hidden=false;coverNote.hidden=true;retryCover.hidden=true;stage.style.setProperty('--cover-ratio',`${probe.naturalWidth}/${probe.naturalHeight}`);coverReady=true;cancelCover();studio?.syncTracks();scheduleLayout();};
     const failed=()=>{if(coverProbe!==probe)return;cancelCover();loadCover();};probe.onerror=failed;coverTimer=window.setTimeout(failed,4000);probe.src=candidate;
   }
   function applyPresentation(){
     restoreStyles(viewStyles);
-    queuedPlayer.frame?.contentDocument?.documentElement.toggleAttribute('data-margin-listen-cover',view==='listen' && sourceKind!=='original' && !picking);
+    queuedPlayer.frame?.contentDocument?.documentElement.toggleAttribute('data-margin-listen-cover',view==='listen' && (!!extra || sourceKind!=='original') && !picking);
     document.documentElement.classList.toggle('margin-listening-mode',opened&&(view==='listen'||picking));
     document.documentElement.classList.toggle('margin-listening-input',opened&&view==='listen'&&composeDm&&!picking);
-    app.dataset.view=view;videoView.setAttribute('aria-selected',String(view==='video'));listenView.setAttribute('aria-selected',String(view==='listen'));videoView.tabIndex=view==='video'?0:-1;listenView.tabIndex=view==='listen'?0:-1;
+    app.dataset.view=view
+    if(extra)app.dataset.atelier=extra
+    else delete app.dataset.atelier
+    const index=views.indexOf(extra||view)
+    choices.forEach((tab,i)=>{tab.ariaSelected=String(i===index);tab.tabIndex=i===index?0:-1})
+    indicator.style.transform='translateX('+index*100+'%)'
+    studio?.show(extra)
+    onRecord(!!extra)
+    if(extra&&frame){
+      setStyle(frame,'opacity','0',viewStyles)
+      setStyle(frame,'pointer-events','none',viewStyles)
+      setStyle(frame,'visibility','hidden',viewStyles)
+      scheduleLayout()
+      return
+    }
     original.hidden=sourceKind!=='original';adjust.hidden=resetCrop.hidden=sourceKind!=='original';
     if(sourceKind==='original'){lyricWindow.hidden=emptyLyrics.hidden=offsetLabel.hidden=true;app.classList.add('lv-has-lyrics');}
     if(!frame||!video){scheduleLayout();return;}
@@ -428,7 +485,41 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     }
     scheduleLayout();if(following)centerLine();
   }
-  function switchView(next:'video'|'listen'){if(next===view)return;lyricOptions.open=false;if(picking)finishCrop(false);view=next;applyPresentation();cardLayout.viewChanged();layout();scheduleLayout();drawSpectrum();animateView();}
+  function switchView(next:typeof views[number]){
+    if(next===(extra||view))return
+    lyricOptions.open=false;toolsMenu.open=false;queueMenu.open=false
+    if(picking)finishCrop(false)
+    cardLayout.leaveEdit()
+    extra=next==='record'?'record':''
+    view=next==='video'?'video':'listen'
+    applyPresentation();cardLayout.viewChanged();layout();scheduleLayout();drawSpectrum()
+    if(!extra){visual.refresh();sync();animateView()}
+  }
+  // Keep only this player's paused scene while the user briefly returns to the video.
+  let releaseTimer=0
+  function releaseStudio(){
+    clearTimeout(releaseTimer)
+    studio?.dispose();studio=undefined
+  }
+  window.addEventListener('pagehide',()=>{if(!opened)releaseStudio()})
+  document.addEventListener('margin:page-dispose',()=>{if(opened)close();releaseStudio()},{once:true})
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&!opened)releaseStudio()})
+  function mountStudio(){
+    extra='record';view='listen'
+    clearTimeout(releaseTimer)
+    if(studio){
+      if(!studio.resume()||!coverReady)metadataKey=''
+      return
+    }
+    metadataKey=''
+    studio=createStudio(app,filters,{
+      video:()=>video,queue:()=>queue,notice:queueNotice,open:()=>switchView('record'),
+      current:()=>({bvid:currentId(),p:currentPage(),title:title.textContent||'当前视频',author:author.textContent||'',cover:coverReady?cover.src:''}),
+      play:()=>play.click(),repeat:()=>repeat.click(),seek,retry:requestMetadata,
+      track:(item:VideoPosition)=>void switchTrack(item),
+      spectrum:()=>spectrumWanted&&analyser?bins:null
+    })
+  }
   const selectionHost=h('div',{id:'margin-listen-crop',role:'dialog','aria-modal':'true','aria-label':'调整原画歌词',hidden:''}),selectionRoot=selectionHost.attachShadow({mode:'open'});
   const selectionStage=h('div',{class:'lv-crop-stage','aria-label':'原画歌词选区编辑区域'});
   const cropArea=h('div',{class:'lv-crop-area',role:'group',tabindex:'0','aria-label':'移动歌词选区'});
@@ -459,8 +550,15 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   file.addEventListener('change',async()=>{const chosen=file.files?.[0],revision=mediaRevision,key=metadataKey,ownImport=++importRevision;if(!chosen)return;try{if(chosen.size>1_000_000)throw new Error('歌词文件需小于 1 MB');const text=await chosen.text();if(!opened||revision!==mediaRevision||ownImport!==importRevision||key!==metadataKey||key!==contentKey())return;const parsed=parseLrc(text),plain=parsed.length?[]:text.split(/\r?\n/).map(s=>s.trim().slice(0,500)).filter(Boolean).slice(0,1000);if(!parsed.length&&!plain.length)throw new Error('文件没有可显示的文字');imported=parsed;importedStatic=plain;importedName=chosen.name;sourceKind='import';sourceSelect.value='import';setLyrics(parsed,`本地文件 · ${chosen.name}${parsed.length?'':' · 静态文本，无时间轴'}`,plain);}catch(error){if(opened&&ownImport===importRevision)sourceNote.textContent=`导入失败：${(error as Error).message}`;}finally{if(ownImport===importRevision)file.value='';}});
   offset.addEventListener('input',syncLyrics);follow.addEventListener('click',()=>{following=true;follow.hidden=true;centerLine();});
   lyricWindow.addEventListener('wheel',()=>{following=false;follow.hidden=false;},{passive:true});lyricWindow.addEventListener('keydown',event=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key)){following=false;follow.hidden=false;}});
-  videoView.addEventListener('click',()=>switchView('video'));listenView.addEventListener('click',()=>switchView('listen'));
-  tabs.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?'video':event.key==='End'?'listen':view==='video'?'listen':'video';switchView(next);(next==='video'?videoView:listenView).focus();});
+  choices.forEach((tab,i)=>tab.onclick=()=>switchView(views[i]));
+  tabs.addEventListener('keydown',event=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    const enabled=choices.filter(tab=>!tab.disabled);
+    const i=enabled.indexOf(choices[views.indexOf(extra||view)]);
+    const dest=event.key==='Home'?0:event.key==='End'?enabled.length-1:(i+(event.key==='ArrowRight'?1:-1)+enabled.length)%enabled.length;
+    enabled[dest].click();enabled[dest].focus();
+  });
   function findTrackStep(dir: -1 | 1): HTMLElement | null {
     const ctrl = document.querySelector<HTMLElement>(dir < 0 ? '.bpx-player-ctrl-prev' : '.bpx-player-ctrl-next');
     if (ctrl && !ctrl.classList.contains('bpx-state-disabled')) return ctrl;
@@ -561,7 +659,6 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     const idx = SLEEP_STEPS.indexOf(sleepMode);
     setSleep(SLEEP_STEPS[(idx + 1) % SLEEP_STEPS.length]);
   });
-
   function bind(){
     const nextFrame=queuedPlayer.frame || findPlayer();
     const frameChanged=nextFrame!==frame;
@@ -573,12 +670,16 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     syncTrackButtons();
     const key=contentKey();
     if(key!==metadataKey){metadataKey=key;mediaRevision++;if(picking)finishCrop(false);cancelCover();coverTried.clear();metadataCover=metadataAuthor='';author.textContent=mediaDocument().querySelector('.up-name, .up-info-container .name')?.textContent?.trim()||'B 站原生播放器';coverReady=false;cover.hidden=true;artwork.hidden=true;artwork.removeAttribute('src');coverNote.hidden=false;retryCover.hidden=true;coverNote.textContent='正在读取视频封面';imported=[];importedStatic=[];importedName='';crop={x:0,y:0,w:1,h:1};readCaptions();void requestMetadata();}
-    else if(frameChanged||videoChanged)applyPresentation();
+    else if(frameChanged||videoChanged){if(sourceKind==='captions')readCaptions();applyPresentation();}
     syncQueueLoop();
-    loadCover();
-    if(!frame)status.textContent='等待原生播放器加载…';sync();
+    loadCover();studio?.syncTracks()
+    if(!frame)status.textContent='等待原生播放器加载…';
+    if(frameChanged||videoChanged||video?.paused)sync();
   }
   function close(){if(!opened)return;if(picking)finishCrop(false);clearSleep();opened=false;
+    studio?.suspend();onRecord(false);extra='';delete app.dataset.atelier
+    if(document.hidden)releaseStudio()
+    else releaseTimer=window.setTimeout(releaseStudio,15000)
     ++switchId;
     queueEvents?.abort();
     queueMenu.open = false;
@@ -588,17 +689,19 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     if (originalPlayback?.playing) void originalPlayback.video.play().catch(() => {});
     originalPlayback = null;
     heard.clear();
-    cardLayout.close();toolsMenu.open=false;lyricOptions.open=false;viewAnimations.forEach(animation=>animation.cancel());viewAnimations=[];disposeGlass.forEach(dispose=>dispose());disposeGlass=[];document.documentElement.classList.remove('margin-listening-bg');onOpenChange?.(false);mediaRevision++;metadataAbort?.abort();cancelCover();themeObserver.disconnect();clearInterval(poll);cancelAnimationFrame(layoutFrame);layoutFrame=0;ro.disconnect();mediaEvents?.abort();stopSpectrum();restoreStyles(viewStyles);restoreStyles();document.documentElement.classList.remove('margin-listening-mode','margin-listening-input');frame=null;video=null;host.hidden=true;document.removeEventListener('keydown',onKey,true);returnFocus?.isConnected&&returnFocus.focus({preventScroll:true});}
+    cardLayout.close();toolsMenu.open=false;lyricOptions.open=false;viewAnimations.forEach(animation=>animation.cancel());viewAnimations=[];disposeGlass.forEach(dispose=>dispose());disposeGlass=[];document.documentElement.classList.remove('margin-listening-bg');onOpenChange?.(false);mediaRevision++;metadataAbort?.abort();cancelCover();themeObserver.disconnect();cancelAnimationFrame(themeFrame);themeFrame=0;clearInterval(poll);cancelAnimationFrame(layoutFrame);layoutFrame=0;ro.disconnect();mediaEvents?.abort();stopSpectrum();restoreStyles(viewStyles);restoreStyles();document.documentElement.classList.remove('margin-listening-mode','margin-listening-input');frame=null;video=null;host.hidden=true;document.removeEventListener('keydown',onKey,true);returnFocus?.isConnected&&returnFocus.focus({preventScroll:true});}
   retryCover.addEventListener('click',()=>{cancelCover();coverTried.clear();loadCover();void requestMetadata();});
   function onKey(event:KeyboardEvent){
     if(!opened||document.fullscreenElement)return;
     if(spectrumWanted&&context?.state==='suspended')void context.resume().catch(()=>{});
+    if(studio?.keydown(event))return
     const origin=event.composedPath()[0];
     if(picking){if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();finishCrop(false);}else if(event.key==='Tab'){const nodes=[cropArea,...selectionRoot.querySelectorAll<HTMLElement>('button')],current=selectionRoot.activeElement;if(event.shiftKey&&current===nodes[0]){event.preventDefault();nodes.at(-1)?.focus();}else if(!event.shiftKey&&current===nodes.at(-1)){event.preventDefault();nodes[0].focus();}}return;}
     if(event.key==='Escape'&&event.composedPath().includes(sourceSelect))return;
     if(event.key==='Escape'&&lyricOptions.open){event.preventDefault();event.stopImmediatePropagation();lyricOptions.open=false;lyricOptions.querySelector('summary')?.focus();return;}
     if(event.key==='Escape'){
       event.preventDefault();event.stopPropagation();
+      if(origin instanceof HTMLInputElement&&origin.type==='search'&&origin.value){origin.value='';origin.dispatchEvent(new Event('input'));return}
       if(queueMenu.open){queueMenu.open=false;queueCount.focus();return;}
       if(toolsMenu.open){toolsMenu.open=false;toolsMenu.querySelector('summary')?.focus();return;}
       if(cardLayout.leaveEdit())return;
@@ -644,14 +747,20 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   const seek=(time:number)=>{if(video&&Number.isFinite(video.duration))video.currentTime=Math.max(0,Math.min(video.duration,time));};
   rewind.addEventListener('click',()=>seek((video?.currentTime||0)-10));forward.addEventListener('click',()=>seek((video?.currentTime||0)+10));progress.addEventListener('input',()=>seek(Number(progress.value)));
   repeat.addEventListener('click',()=>{if(video){video.loop=!video.loop;sync();}});mute.addEventListener('click',()=>{if(video){video.muted=!video.muted;sync();}});volume.addEventListener('input',()=>{if(video){video.volume=Number(volume.value);video.muted=false;sync();}});
-  theme.addEventListener('click',()=>{if(onThemeToggle)onThemeToggle();else{const isLight=app.classList.toggle('fv-light');app.dataset.theme=isLight?'light':'dark';selectionHost.dataset.theme=app.dataset.theme;theme.replaceChildren(icon(isLight?MUSIC_ICONS.moon:MUSIC_ICONS.sun));visual.refresh();drawSpectrum();}});spectrumButton.addEventListener('click',()=>{spectrumWanted=!spectrumWanted;spectrumLabel();if(spectrumWanted){status.textContent='原生视频与弹幕 · 播放时自动启用频谱';void startSpectrum();}else{stopSpectrum();status.textContent='原生视频与弹幕 · 频谱已关闭';}});back.addEventListener('click',close);
+  spectrumButton.addEventListener('click',()=>{spectrumWanted=!spectrumWanted;spectrumLabel();if(spectrumWanted){status.textContent='原生视频与弹幕 · 播放时自动启用频谱';void startSpectrum();}else{stopSpectrum();status.textContent='原生视频与弹幕 · 频谱已关闭';}});back.addEventListener('click',close);
   dmComposer.addEventListener('click',()=>{if(view==='video'){(queuedPlayer.frame?.contentDocument || frame)?.querySelector<HTMLElement>('.bpx-player-sending-area input:not([type=checkbox]),.bpx-player-sending-area textarea')?.focus();return;}composeDm=!composeDm;dmComposer.setAttribute('aria-expanded',String(composeDm));dmComposer.setAttribute('aria-label',composeDm?'收起弹幕输入':'展开弹幕输入');applyPresentation();});
   const syncTheme=()=>{
     const de=document.documentElement;
     const isLight=de.dataset.marginTheme==='light';
     const glass=de.dataset.marginGlass||'liquid';
     const preset=de.dataset.marginGlassPreset||'clear';
-    app.classList.toggle('fv-light',isLight);
+    const cs=getComputedStyle(de);
+    const accent=cs.getPropertyValue(isLight?'--margin-accent-light':'--margin-accent-dark').trim()
+      ||cs.getPropertyValue('--margin-primary').trim()
+      ||cs.getPropertyValue('--brand').trim();
+    const primary=cs.getPropertyValue('--margin-primary').trim();
+    const primaryFg=cs.getPropertyValue('--margin-primary-fg').trim();
+    app.classList.toggle('fv-light',isLight);studio?.theme(isLight)
     app.dataset.theme=isLight?'light':'dark';
     material.value = glassChoiceOf({glass: glass as 'liquid'|'soft'|'flat', glassPreset: preset as 'clear'|'prism'|'frost'});
     app.dataset.glass=glass;
@@ -659,23 +768,19 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
     selectionHost.dataset.theme=app.dataset.theme;
     selectionHost.dataset.glass=glass;
     selectionHost.dataset.glassPreset=preset;
-    theme.replaceChildren(icon(isLight?MUSIC_ICONS.moon:MUSIC_ICONS.sun));
-    const cs=getComputedStyle(de);
-    const accent=cs.getPropertyValue(isLight?'--margin-accent-light':'--margin-accent-dark').trim()
-      ||cs.getPropertyValue('--margin-primary').trim()
-      ||cs.getPropertyValue('--brand').trim();
     if(accent&&CSS.supports('color',accent))app.style.setProperty('--accent',accent);
     else app.style.removeProperty('--accent');
-    const primary=cs.getPropertyValue('--margin-primary').trim();
-    const primaryFg=cs.getPropertyValue('--margin-primary-fg').trim();
     if(primary&&CSS.supports('color',primary))app.style.setProperty('--margin-primary',primary);
     else app.style.removeProperty('--margin-primary');
     if(primaryFg&&CSS.supports('color',primaryFg))app.style.setProperty('--margin-primary-fg',primaryFg);
     else app.style.removeProperty('--margin-primary-fg');
-    visual.refresh();
+    if(!extra)visual.refresh();
     drawSpectrum();
   };
-  const themeObserver=new MutationObserver(syncTheme);
+  let themeFrame=0;
+  const themeObserver=new MutationObserver(()=>{
+    if(!themeFrame)themeFrame=requestAnimationFrame(()=>{themeFrame=0;if(opened)syncTheme()})
+  });
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(opened)sync();});document.addEventListener('margin:motion',()=>{if(opened)sync();});
   document.addEventListener('pointerdown',event=>{
     if(!opened)return;
@@ -684,11 +789,11 @@ export function createMusicMode(onOpenChange?: (active: boolean) => void, onThem
   },true);
   for(const el of [host,selectionHost])for(const event of ['keydown','keyup','keypress'])el.addEventListener(event,e=>e.stopPropagation());
   app.addEventListener('scroll',scheduleLayout,{passive:true});addEventListener('resize',()=>{scheduleLayout();drawSpectrum();},{passive:true});document.addEventListener('fullscreenchange',onFullscreen);document.addEventListener('visibilitychange',()=>{cancelAnimationFrame(spectrumFrame);spectrumFrame=0;if(opened&&!document.hidden)sync();});addEventListener('pagehide',close);
-  return {open(){if(opened)return;if(document.fullscreenElement)return;returnFocus=(document.activeElement?.shadowRoot?.activeElement||document.activeElement) as HTMLElement;spectrumWanted=true;spectrumLabel();status.textContent='原生视频与弹幕 · 播放时自动启用频谱';opened=true;
+  return {theme,open(){if(opened)return;if(document.fullscreenElement)return;returnFocus=(document.activeElement?.shadowRoot?.activeElement||document.activeElement) as HTMLElement;spectrumWanted=true;spectrumLabel();status.textContent='原生视频与弹幕 · 播放时自动启用频谱';opened=true;
     queueEvents = new AbortController();
     window.addEventListener('storage', e => { if (e.key === queueKey || !e.key) refreshQueue(); }, {signal:queueEvents.signal});
     window.addEventListener(queueKey, refreshQueue, {signal:queueEvents.signal});
     refreshQueue();
     queueNotice.textContent = '';
-    host.hidden=false;cardLayout.open();document.documentElement.classList.add('margin-listening-bg');onOpenChange?.(true);app.scrollTop=0;syncTheme();themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-margin-theme','data-margin-glass','data-margin-glass-preset','style']});bind();for(const target of [stage,original,selectionStage,optionsPanel])ro.observe(target);layout();drawSpectrum();disposeGlass=[attachGlass(dockLens,filters,{profile:'panel'}),attachGlass(indicator,filters,{profile:'lens'}),attachGlassInteraction(dock,{ripple:false,large:true}),attachGlassInteraction(spectrumPanel,{ripple:false})];animateView();back.focus();poll=window.setInterval(bind,1000);document.addEventListener('keydown',onKey,true);},close,state:()=>({opened,video,frame,spectrum:!!analyser,view,source:sourceKind,lines:lyrics.length,crop:{...crop},picking,visualizer:spectrumShape})};
+    host.hidden=false;mountStudio();cardLayout.open();document.documentElement.classList.add('margin-listening-bg');onOpenChange?.(true);app.scrollTop=0;syncTheme();themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-margin-theme','data-margin-glass','data-margin-glass-preset','style']});bind();applyPresentation();for(const target of [stage,original,selectionStage,optionsPanel])ro.observe(target);layout();drawSpectrum();disposeGlass=[attachGlass(dockLens,filters,{profile:'panel'}),attachGlass(indicator,filters,{profile:'lens'}),attachGlassInteraction(dock,{ripple:false,large:true}),attachGlassInteraction(spectrumPanel,{ripple:false})];if(extra)app.focus();else{animateView();back.focus()}poll=window.setInterval(bind,1000);document.addEventListener('keydown',onKey,true);},close,state:()=>({opened,video,frame,spectrum:!!analyser,view,source:sourceKind,lines:lyrics.length,crop:{...crop},picking,visualizer:spectrumShape})};
 }

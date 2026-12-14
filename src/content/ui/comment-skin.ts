@@ -1,3 +1,9 @@
+/**
+ * Comment section reskin (content script). Bilibili's native bili-comments is a lit component with nested open shadow roots, so
+ * outer CSS cannot reach in: after locating key components, a constructed stylesheet is appended to each shadowRoot (--m-* variables inherited from html).
+ * Also includes: nested reply conversation trees (sorted via CSS order, DOM untouched, compatible with the legacy comment section),
+ * reply collapsing, Enter-to-send, and comment detail iframe theme sync.
+ */
 import { every } from '../sched';
 import { loadSettings, onSettingsChange } from '../../shared/settings';
 import { decorateSendButton } from './send-button';
@@ -91,10 +97,19 @@ const detailFrames = new Set<HTMLIFrameElement>();
 const detailBound = new WeakSet<HTMLIFrameElement>();
 const pendingShadow = new Map<Element, { depth: number; tries: number }>();
 let pendingShadowFrame = 0;
-let locationSyncHooked = false;
+let lifetime: AbortController | undefined;
+// 使用弱引用，页面销毁时统一断开仍存活的子观察器，不延长离屏节点的生命周期。
+const children = new Set<WeakRef<MutationObserver>>();
+function observeChild(callback: MutationCallback): MutationObserver {
+  const observer = new MutationObserver(callback);
+  children.add(new WeakRef(observer));
+  return observer;
+}
+const disposed = () => lifetime?.signal.aborted === true;
 
 function flushPendingShadow(): void {
   pendingShadowFrame = 0;
+  if (disposed()) { pendingShadow.clear(); return; }
   for (const [el, state] of [...pendingShadow]) {
     if (!el.isConnected) { pendingShadow.delete(el); continue; }
     if (el.shadowRoot) {
@@ -108,7 +123,7 @@ function flushPendingShadow(): void {
 }
 
 function queueShadowRetry(el: Element, depth: number): void {
-  if (!el.localName.includes('-') || pendingShadow.has(el)) return;
+  if (disposed() || !el.localName.includes('-') || pendingShadow.has(el)) return;
   pendingShadow.set(el, { depth, tries: 0 });
   if (!pendingShadowFrame) pendingShadowFrame = requestAnimationFrame(flushPendingShadow);
 }
@@ -192,9 +207,7 @@ function syncSailing(el: Element, sr: ShadowRoot, pull: boolean): void {
   host.append(card);
 }
 
-function hookLocationSync(): void {
-  if (locationSyncHooked) return;
-  locationSyncHooked = true;
+function hookLocationSync(signal: AbortSignal): void {
   document.addEventListener('margin:comment-location-sync', (event) => {
     const target = event.composedPath()[0];
     if (!(target instanceof Element) || target.localName !== 'bili-comment-action-buttons-renderer') return;
@@ -202,7 +215,7 @@ function hookLocationSync(): void {
     if (!sr) return;
     if (!done.has(sr)) skinElement(target, 4, false);
     else syncLocation(target, sr, false);
-  }, true);
+  }, { capture: true, signal });
   document.addEventListener('margin:comment-sailing-sync', (event) => {
     const target = event.composedPath()[0];
     if (!(target instanceof Element) || target.localName !== 'bili-comment-renderer') return;
@@ -210,11 +223,12 @@ function hookLocationSync(): void {
     if (!sr) return;
     if (!done.has(sr)) skinElement(target, 3, false);
     else syncSailing(target, sr, false);
-  }, true);
+  }, { capture: true, signal });
 }
 
 /** Native comment details are a same-origin iframe, outside the comment shadow tree. */
 function syncDetailFrames(): void {
+  if (disposed()) return;
   const theme = getComputedStyle(document.documentElement);
   for (const frame of detailFrames) {
     if (!frame.isConnected) { detailFrames.delete(frame); continue; }
@@ -243,7 +257,7 @@ function bindDetailPopup(el: Element): void {
     if (url.origin !== location.origin || url.pathname !== '/blackboard/comment-detail.html') continue;
     if (!el.hasAttribute('data-margin-comment-detail')) el.setAttribute('data-margin-comment-detail', '');
     if (detailBound.has(frame)) continue;
-    detailBound.add(frame); detailFrames.add(frame); frame.addEventListener('load', syncDetailFrames);
+    detailBound.add(frame); detailFrames.add(frame); frame.addEventListener('load', syncDetailFrames, { signal: lifetime?.signal });
     syncDetailFrames();
   }
 }
@@ -275,7 +289,8 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
   if (!watched.has(sr)) {
     watched.add(sr);
     // 只扫描新插入的子树；迟延挂载的 shadow root 由 queueShadowRetry 与定时补扫补齐。
-    new MutationObserver((records) => {
+    observeChild((records) => {
+      if (disposed()) return;
       if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
       let resyncLocation = false;
       let resyncSailing = false;
@@ -309,15 +324,19 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
 }
 
 function skin(root: ParentNode, depth = 0): void {
-  if (depth > 6) return;
+  if (disposed() || depth > 6) return;
   if (root instanceof Element) skinElement(root, depth);
   for (const el of root.querySelectorAll<HTMLElement>('*')) skinElement(el, depth);
 }
 
 /** extra：按页面追加到某个组件皮肤后面的样式（详情页隐藏评论区重复的大标题） */
 export function skinComments(more: Record<string, string> = {}): void {
-  enterToSend();
-  hookLocationSync();
+  if (lifetime) return;
+  const current = lifetime = new AbortController();
+  const { signal } = current;
+  const rootObservers = new Set<MutationObserver>();
+  enterToSend(signal);
+  hookLocationSync(signal);
   extra = more;
   let locationOn = true;
   let sailingOn = true;
@@ -330,12 +349,13 @@ export function skinComments(more: Record<string, string> = {}): void {
     document.documentElement.classList.toggle('margin-hide-comment-sailing', !enabled);
   };
   loadSettings().then((st) => {
+    if (signal.aborted) return;
     treeOn = st.replyTree;
     applyLocationFlag(st.commentLocation !== false);
     applySailingFlag(st.commentSailing !== false);
     run();
   }).catch(() => {});
-  onSettingsChange((st) => {
+  const stopSettings = onSettingsChange((st) => {
     if (st.replyTree !== treeOn) { treeOn = st.replyTree; retreeAll(); }
     if (typeof st.commentLocation === 'boolean' && st.commentLocation !== locationOn) {
       applyLocationFlag(st.commentLocation);
@@ -349,14 +369,18 @@ export function skinComments(more: Record<string, string> = {}): void {
   const containers = new WeakSet<Element>();
   let updateFrame = 0;
   const run = () => {
+    if (signal.aborted) return;
     document.querySelectorAll('bili-comments, bili-comments-popup').forEach(bc => skin(bc));
+    for (const ref of children) if (!ref.deref()) children.delete(ref);
     treeOld();
     const container = document.querySelector('#commentapp, .comment-container');
     if (container && !containers.has(container)) {
       containers.add(container);
-      new MutationObserver(() => {
+      const mo = new MutationObserver(() => {
         if (!updateFrame) updateFrame = requestAnimationFrame(() => { updateFrame = 0; run(); });
-      }).observe(container, { childList: true, subtree: true });
+      });
+      mo.observe(container, { childList: true, subtree: true });
+      rootObservers.add(mo);
     }
   };
   const portals = new MutationObserver(records => {
@@ -368,13 +392,25 @@ export function skinComments(more: Record<string, string> = {}): void {
   });
   const observePortals = () => { if (document.body) portals.observe(document.body, { childList: true }); };
   if (document.body) observePortals();
-  else document.addEventListener('DOMContentLoaded', observePortals, { once: true });
-  new MutationObserver(syncDetailFrames).observe(document.documentElement, { attributes: true, attributeFilter: ['data-margin-theme'] });
+  else document.addEventListener('DOMContentLoaded', observePortals, { once: true, signal });
+  const appearance = new MutationObserver(syncDetailFrames);
+  appearance.observe(document.documentElement, { attributes: true, attributeFilter: ['data-margin-theme'] });
   // 前 90 秒每秒补一次（评论区是懒加载的 Web Components）；页面隐藏时暂停
   let n = 0;
   const stop = every(1000, () => { run(); if (++n > 90) stop(); });
   let pending = 0;
-  addEventListener('scroll', () => { if (pending) return; pending = window.setTimeout(() => { pending = 0; run(); }, 250); }, { passive: true });
+  addEventListener('scroll', () => { if (pending) return; pending = window.setTimeout(() => { pending = 0; run(); }, 400); }, { passive: true, signal });
+  document.addEventListener('margin:page-dispose', () => {
+    current.abort();
+    stopSettings(); stop();
+    clearTimeout(pending); cancelAnimationFrame(updateFrame); cancelAnimationFrame(pendingShadowFrame);
+    pendingShadowFrame = 0; pendingShadow.clear();
+    for (const ref of children) ref.deref()?.disconnect();
+    children.clear();
+    portals.disconnect(); appearance.disconnect();
+    for (const mo of rootObservers) mo.disconnect();
+    rootObservers.clear(); detailFrames.clear(); treeRoots.clear(); treeLists.clear();
+  }, { once: true, signal });
 }
 
 /**
@@ -399,6 +435,7 @@ const treeSeen = new WeakSet<ShadowRoot>();
 const retry = new WeakMap<ShadowRoot, number>();
 
 function layout(sr: ShadowRoot): void {
+  if (disposed() || !sr.host.isConnected) return;
   const reps = [...sr.querySelectorAll<HTMLElement & { data?: any }>('#expander-contents > bili-comment-reply-renderer')];
   if (!treeOn || reps.length < 2) {
     for (const r of reps) {
@@ -476,8 +513,8 @@ function treeOld(): void {
     oldSeen.add(l);
     treeLists.add(l);
     let raf = 0;
-    const kick = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; layoutOld(l); replyCollapse(l); }); };
-    new MutationObserver(kick).observe(l, { childList: true });
+    const kick = () => { if (!raf && !disposed()) raf = requestAnimationFrame(() => { raf = 0; if (!disposed()) { layoutOld(l); replyCollapse(l); } }); };
+    observeChild(kick).observe(l, { childList: true });
     kick();
   }
 }
@@ -506,12 +543,14 @@ function watchReplies(sr: ShadowRoot): void {
   if (!treeSheet) { treeSheet = new CSSStyleSheet(); treeSheet.replaceSync(TREE_CSS); }
   sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, treeSheet];
   let raf = 0;
-  const kick = () => { if (!raf) raf = requestAnimationFrame(() => {
-    raf = 0; layout(sr);
+  const kick = () => { if (!raf && !disposed()) raf = requestAnimationFrame(() => {
+    raf = 0;
+    if (disposed()) return;
+    layout(sr);
     const contents = sr.querySelector<HTMLElement>('#expander-contents');
     if (contents) replyCollapse(contents);
   }); };
-  new MutationObserver(kick).observe(sr, { childList: true, subtree: true });
+  observeChild(kick).observe(sr, { childList: true, subtree: true });
   kick();
 }
 
@@ -533,6 +572,7 @@ function replyCollapse(list: HTMLElement): void {
     button.style.cssText = 'display:block;position:static;margin:8px 0;padding:6px 12px;border:0;border-radius:999px;'
       + 'background:var(--m-surface,#fff);color:var(--m-muted,#666);font:500 12px/1.5 var(--m-sans,system-ui);cursor:pointer;scroll-margin-top:88px';
     button.addEventListener('click', (e) => {
+      if (disposed()) return;
       e.preventDefault(); e.stopPropagation();
       const control = e.currentTarget as HTMLButtonElement;
       const target = control.nextElementSibling;
@@ -580,10 +620,7 @@ function retreeAll(): void {
  * 改成：回车发送，Shift+回车换行；输入法选字中（isComposing / keyCode 229）、正在打 @ 某人时不发送，交给原生处理。
  * 评论框在多层 shadow root 里，用 composedPath 找到所在的 bili-comment-box，再点它自己的发布按钮。
  */
-let enterHooked = false;
-export function enterToSend(): void {
-  if (enterHooked) return;
-  enterHooked = true;
+function enterToSend(signal: AbortSignal): void {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) return;
     const path = e.composedPath();
@@ -602,5 +639,5 @@ export function enterToSend(): void {
     e.preventDefault();
     e.stopPropagation();
     btn.click();
-  }, true);
+  }, { capture: true, signal });
 }

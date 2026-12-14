@@ -10,9 +10,10 @@ const bundle = await build({ configFile: false, publicDir: false, logLevel: 'err
 const code = (Array.isArray(bundle) ? bundle[0] : bundle).output.find(x => x.type === 'chunk').code;
 const browser = await chromium.launch({ headless: true, channel: 'chromium' });
 const results = [], errors = [];
-let login = false, navCalls = 0;
+let login = false, navCalls = 0, folderCalls = 0;
 const context = await browser.newContext({ viewport: { width: 1280, height: 850 } });
 await installMocks(context, async url => {
+  if (url.includes('/x/v3/fav/folder/created/list')) folderCalls++;
   if (url.includes('/x/web-interface/nav')) {
     navCalls++; return { code: 0, data: { isLogin: login, mid: login ? 1 : 0, wbi_img: {} } };
   }
@@ -91,8 +92,13 @@ try {
     await page.evaluate(() => api.open());
     await page.locator('.gf-root').first().waitFor({ timeout: 2500 });
     assert.equal(navCalls, before + 1, 'auth was not revalidated on login retry');
-    const after = navCalls; await page.evaluate(() => { api.close(); api.open(); });
-    await page.waitForTimeout(100); assert.equal(navCalls, after, 'successful cache was needlessly refetched');
+    const after = navCalls, folders = folderCalls;
+    assert.ok(folders > 0, 'expected an initial folder list request');
+    const cached = await page.locator('.gf-root').first().elementHandle();
+    await page.evaluate(() => { api.close(); api.open(); });
+    await cached.waitForElementState('visible', { timeout: 2500 });
+    assert.equal(navCalls, after + 1, 'reopening must verify the cached owner exactly once');
+    assert.equal(folderCalls, folders, 'successful folder list was needlessly refetched');
     await page.close();
   });
   for (const mode of ['reject', 'disconnect', 'settings-fail', 'ok']) await check(`import: ${mode} reports actual saved state`, async () => {

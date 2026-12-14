@@ -6,12 +6,45 @@ const nav = { code: 0, data: { isLogin: true, wbi_img: { img_url: 'https://i0.hd
 beforeEach(() => { vi.resetModules(); vi.unstubAllGlobals(); setGuard.mockReset(); });
 
 describe('API 错误与重试恢复', () => {
+  it.each(['postForm', 'postJSON'] as const)('%s 统一处理 HTTP 错误、非 JSON 响应和风控', async (method) => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response('blocked', { status: 412 }))
+      .mockResolvedValueOnce(new Response('<html>temporary</html>'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 0, data: 'unavailable' }), { status: 503 }))
+      .mockResolvedValueOnce(json({ code: -352, message: '需要验证' }))
+      .mockResolvedValueOnce(json({ code: 0, data: 'ok' }));
+    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('document', { cookie: '' });
+    const api = await import('../../src/content/api/http');
+    const post = () => api[method]('/test', {});
+    await expect(post()).rejects.toThrow('HTTP 412');
+    await expect(post()).rejects.toThrow('非 JSON');
+    await expect(post()).rejects.toThrow('HTTP 503');
+    await expect(post()).rejects.toThrow('需要验证');
+    await expect(post()).resolves.toBe('ok');
+    expect(setGuard.mock.calls).toEqual([[false], [false]]);
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+
   it('HTML 响应提供可理解错误，下一次 GET 可以恢复', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response('<!DOCTYPE html><html>blocked</html>')).mockResolvedValueOnce(json({ code: 0, data: ['ok'] }));
     vi.stubGlobal('fetch', fetcher);
     const { getJSON } = await import('../../src/content/api/http');
     await expect(getJSON('/test')).rejects.toThrow('非 JSON');
     await expect(getJSON('/test')).resolves.toEqual(['ok']);
+  });
+  it('登录探测拒绝临时业务错误，保留明确登出的签名信息', async () => {
+    const guest = { ...nav.data, isLogin: false };
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json({ code: -500, message: '服务异常', data: guest }))
+      .mockResolvedValueOnce(json({ code: -101, data: guest }))
+      .mockResolvedValueOnce(json(nav));
+    vi.stubGlobal('fetch', fetcher);
+    const api = await import('../../src/content/api/http');
+    await expect(api.nav()).rejects.toThrow('服务异常');
+    await expect(api.nav()).resolves.toEqual(guest);
+    await expect(api.nav(true)).resolves.toEqual(nav.data);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
   it('签名信息请求失败不会永久缓存失败 Promise', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(new Response('<html>temporary</html>')).mockResolvedValueOnce(json(nav)).mockResolvedValueOnce(json({ code: 0, data: ['video'] }));
@@ -59,7 +92,7 @@ describe('API 错误与重试恢复', () => {
     await expect(getWbi('/wbi-retry', {})).resolves.toBe('retried-ok');
     expect(fetcher).toHaveBeenCalledTimes(5);
   });
-  it('已中止的 signal 在请求 /nav 前立即拒绝，并发 -403 不破坏已刷新的新密钥', async () => {
+  it.each([true, false])('已中止的 signal 立即拒绝，并发 -403 共享刷新（密钥变化：%s）', async (keyChanges) => {
     const controller = new AbortController();
     controller.abort();
     const abortedFetch = vi.fn();
@@ -75,7 +108,7 @@ describe('API 错误与重试恢复', () => {
     let resolveSecond403!: (r: Response) => void;
     const wbiUrls: string[] = [];
     vi.stubGlobal('fetch', vi.fn((url: string) => {
-      if (url.includes('/x/web-interface/nav')) return Promise.resolve(json(++navCount === 1 ? navOld : navFresh));
+      if (url.includes('/x/web-interface/nav')) return Promise.resolve(json(++navCount === 1 || !keyChanges ? navOld : navFresh));
       wbiUrls.push(url);
       if (wbiUrls.length === 1) return Promise.resolve(json({ code: -403, message: 'expired' }));
       if (wbiUrls.length === 2) return new Promise<Response>((r) => { resolveSecond403 = r; });

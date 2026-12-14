@@ -1,3 +1,7 @@
+/**
+ * Finds the native video element, including inside the player's Shadow DOM, and manages pause and
+ * resume when the modal is minimized or restored. Shared by features that use native playback.
+ */
 function mediaIn(root: ParentNode, scanShadowHosts: boolean): HTMLVideoElement | null {
   for (const video of root.querySelectorAll<HTMLVideoElement>('video, bwp-video')) {
     if (typeof video.pause === 'function' && typeof video.play === 'function' && typeof video.paused === 'boolean') return video;

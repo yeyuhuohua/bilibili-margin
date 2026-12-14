@@ -1,3 +1,7 @@
+/**
+ * Matches explicit sponsor and ad chapter labels and validates their time intervals. Chapters from
+ * multiple sources can merge when the CID and durations agree within the allowed tolerance.
+ */
 export interface SponsorSegment { cid: string; start: number; end: number; duration: number }
 export interface SponsorRange { start: number; end: number }
 // Match the entire chapter title so discussions about ads play normally.

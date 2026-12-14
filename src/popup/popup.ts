@@ -1,6 +1,11 @@
-import { loadSettings, onSettingsChange, saveSettings, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type SettingsWrite, type Theme } from '../shared/settings';
+/**
+ * Renders the extension popup settings, version and release history. Manual installs can check for
+ * new GitHub releases. The #release-check view requests the optional permission for a release-page
+ * check and then runs that check.
+ */
+import { loadSettings, onSettingsChange, saveSettings, setSettingsMembership, REDESIGN_PAGES, REDESIGN_LABELS, type Settings, type SettingsWrite, type Theme } from '../shared/settings';
 import { BUILTIN_PRESETS } from '../shared/presets';
-import { checkRelease, checkViaReleasePage, RELEASE_PERMISSION, newerRelease } from '../shared/releases';
+import { RELEASE_LATEST, RELEASE_MIRROR, RELEASE_PERMISSION, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../shared/releases';
 import { BG_WALLPAPER_SUMMARY_KEY, type WallpaperSummary } from '../shared/wallpaper';
 import { releaseHistory } from '../content/ui/release-history';
 
@@ -23,6 +28,15 @@ function presetMatches(s: Settings, patch: SettingsWrite['patch']): boolean {
   return true;
 }
 
+function releaseLink(url: string, label: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.href = url;
+  link.textContent = label;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
 function paint(s: Settings): void {
   const root = document.documentElement;
   root.dataset.theme = s.theme === 'auto' ? '' : s.theme;
@@ -32,6 +46,10 @@ function paint(s: Settings): void {
   $('#watch').setAttribute('aria-checked', String(s.watch));
   $('#watchHdLayout').setAttribute('aria-checked', String(s.watchHdLayout));
   $('#hideHotSearch').setAttribute('aria-checked', String(s.hideHotSearch));
+  const hours = s.updateInterval;
+  $('#cycle').textContent = hours
+    ? `更新提醒：${hours === 24 ? '每天' : hours === 168 ? '每周' : hours < 24 ? `每 ${hours} 小时` : `每 ${hours / 24} 天`}`
+    : '更新提醒已关闭，可在设置里开启';
   document.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(b => b.setAttribute('aria-checked', String(!s.pageOff.includes(b.dataset.page as typeof REDESIGN_PAGES[number]))));
   document.querySelectorAll<HTMLButtonElement>('#theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === s.theme)));
   document.querySelectorAll<HTMLButtonElement>('#presets button').forEach((b) => {
@@ -43,15 +61,13 @@ function paint(s: Settings): void {
 (async () => {
   if (location.hash === '#release-check') {
     const title = document.createElement('h1'), status = document.createElement('p'), button = document.createElement('button');
-    const manual = document.createElement('a');
+    const manual = releaseLink(RELEASE_LATEST, '直接查看官方发布页');
     title.textContent = '检查映间更新';
-    manual.href = 'https://github.com/jiuyang5354/bilibili-margin/releases/latest';
-    manual.textContent = '直接查看官方发布页';
     status.setAttribute('role', 'status');
     status.textContent = 'GitHub 更新接口已限流。可授权映间读取官方发布页的版本号。';
     button.textContent = '授权并检查';
     button.disabled = true;
-    document.body.replaceChildren(title, status, button, document.createElement('hr'), manual);
+    document.body.replaceChildren(title, status, button, document.createElement('hr'), manual, ' · ', releaseLink(RELEASE_MIRROR, 'Gitee 镜像'));
     const settings = await loadSettings();
     if (!settings.enabled || !settings.privacyExternal) {
       status.textContent = '可选外部服务已关闭。';
@@ -67,11 +83,13 @@ function paint(s: Settings): void {
           status.textContent = '未授权，可直接查看官方发布页。';
           return;
         }
-        const release = await checkViaReleasePage();
-        manual.href = release.url;
-        status.textContent = newerRelease(release.tag, chrome.runtime.getManifest().version)
-          ? '有新版本，可前往官方发布页下载。' : '当前已安装此版本或更新版本。';
-      } catch (error) { status.textContent = (error as Error).message || '检查失败，请重试。'; }
+        const result = await requestReleaseCheck('page');
+        status.textContent = releaseCheckMessage(result, chrome.runtime.getManifest().version);
+        manual.href = result.status === 'current' || result.status === 'cached' ? result.info.url : RELEASE_LATEST;
+        if ((result.status === 'limited' || result.status === 'unavailable') && result.info) {
+          status.append(' ', releaseLink(result.info.url, '上次确认的发布页'));
+        }
+      } catch { status.textContent = '检查失败，可直接查看官方发布页。'; }
       finally { button.disabled = false; }
     };
     return;
@@ -80,10 +98,6 @@ function paint(s: Settings): void {
   $('#release-history').append(releaseHistory());
   $('#ver').textContent = manifest.version_name || manifest.version;
   let s = await loadSettings();
-  const hours = s.updateInterval;
-  (document.getElementById('cycle') as HTMLElement).textContent = hours
-    ? `更新提醒：${hours === 24 ? '每天' : hours === 168 ? '每周' : hours < 24 ? `每 ${hours} 小时` : `每 ${hours / 24} 天`}`
-    : '更新提醒已关闭，可在设置里开启';
   for (const page of REDESIGN_PAGES) {
     const row = document.createElement('div'); row.className = 'row';
     const label = document.createElement('span'); label.textContent = REDESIGN_LABELS[page];
@@ -92,10 +106,10 @@ function paint(s: Settings): void {
     button.onclick = async () => {
       button.disabled = true;
       try {
-        s = await loadSettings();
-        s = await saveSettings({ pageOff: s.pageOff.includes(page) ? s.pageOff.filter(p => p !== page) : [...s.pageOff, page] });
+        s = await setSettingsMembership({ key: 'pageOff', item: page, included: button.getAttribute('aria-checked') === 'true' });
         paint(s);
-      } finally { button.disabled = false; }
+      } catch (error) { console.error('[MARGIN] 保存页面开关失败', error); }
+      finally { button.disabled = false; }
     };
     row.append(label, button); $('#pages').append(row);
   }
@@ -177,14 +191,24 @@ function paint(s: Settings): void {
 // 从 Edge 加载项商店安装的版本带 update_url，由浏览器自动更新，不显示提示。
 void (async () => {
   const mf = chrome.runtime.getManifest() as chrome.runtime.Manifest & { update_url?: string };
-  if (location.hash === '#release-check' || mf.update_url || !(await loadSettings()).privacyExternal) return;
-  let info;
-  try { info = await checkRelease(); } catch { return; }
-  if (newerRelease(info.tag, mf.version)) {
+  if (location.hash === '#release-check' || mf.update_url) return;
+  const result = await requestReleaseCheck('popup');
+  if (result.status === 'disabled') return;
+  if (result.status === 'current' || result.status === 'cached') {
+    const { info } = result;
+    if (!newerRelease(info.tag, mf.version)) return;
     const a = document.getElementById('upd') as HTMLAnchorElement;
-    if (!/^https:\/\/github\.com\/jiuyang5354\/bilibili-margin\/releases\//.test(info.url)) return;
     a.href = info.url;
     document.getElementById('updv')!.textContent = info.name || 'v' + info.tag;
     a.classList.add('on');
+    return;
   }
+  const status = $('#upd-status');
+  status.replaceChildren(releaseCheckMessage(result, mf.version), ' ', releaseLink(RELEASE_LATEST, 'GitHub 最新正式版'), ' · ',
+    releaseLink(RELEASE_MIRROR, 'Gitee 镜像'));
+  if ('info' in result && result.info) status.append(' · ', releaseLink(result.info.url, '上次确认的发布页'));
+  if (result.status === 'limited') {
+    status.append(' · ', releaseLink(chrome.runtime.getURL('popup.html') + '#release-check', '通过官方发布页检查'));
+  }
+  status.hidden = false;
 })();

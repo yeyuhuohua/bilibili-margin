@@ -82,6 +82,171 @@ try {
     assert.equal(await ended(), 0, 'disabled control must release the player');
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.bpx_player_profile).media.handoff), 0);
   });
+  await check('325-autoplay-profile', async page => {
+    await seed({ autoplayExt: true });
+    const url = 'https://www.bilibili.com/video/BV1mdxN68E7F/?handoff-fixture';
+    const blank = 'https://www.bilibili.com/handoff-fixture';
+    await context.route(blank, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>handoff</title>' }));
+    await page.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
+      <div class="bpx-player-container">
+        <video></video><div class="bpx-player-ending-wrap"></div>
+        <div class="bpx-player-ctrl-setting-menu-right bpx-player-ctrl-setting">
+          <div class="bpx-player-ctrl-setting-handoff">
+            <label><input id="auto" type="radio" name="handoff" value="0">Auto</label>
+            <label><input id="pause" type="radio" name="handoff" value="2">Pause</label>
+          </div>
+        </div>
+      </div>
+      <div class="video-pod__list section"><span class="list-count">3/3</span></div>
+      <script>
+        const key = 'bpx_player_profile';
+        const read = () => JSON.parse(localStorage.getItem(key));
+        const video = document.querySelector('video');
+        const finish = document.querySelector('.bpx-player-ending-wrap');
+        const options = [...document.querySelectorAll('input[type=radio]')];
+        const makePlayer = initial => {
+          let mode = initial;
+          return {
+            calls: [],
+            getHandoff: () => mode,
+            setHandoff(next) {
+              this.calls.push(next);
+              if (mode === next) return;
+              mode = next;
+              this.persist();
+            },
+            persist() {
+              const profile = read();
+              profile.media.handoff = mode;
+              localStorage.setItem(key, JSON.stringify(profile));
+            },
+          };
+        };
+        window.player = makePlayer(read().media.handoff);
+        options.find(option => Number(option.value) === player.getHandoff()).checked = true;
+        for (const option of options) option.addEventListener('change', () => {
+          if (option.checked) player.setHandoff(Number(option.value));
+        });
+        video.addEventListener('ended', () => player.persist());
+        window.handoffFixture = { makePlayer, video, finish, read };
+      </script>` }));
+    const other = await context.newPage();
+    try {
+      await other.goto(blank);
+      const writeMode = mode => other.evaluate(mode => localStorage.setItem('bpx_player_profile', JSON.stringify({
+        media: { handoff: mode, volume: 0.7 }, marker: 'keep',
+      })), mode);
+      const open = async mode => {
+        await writeMode(mode);
+        await page.goto(url);
+        await page.locator('.margin-patch-group').waitFor({ state: 'attached' });
+        // The main-world script starts 300 ms after discovering the player.
+        await page.waitForFunction(() => localStorage.getItem('margin:autoplay-ext') === '1');
+        await page.waitForTimeout(400);
+      };
+      const snapshot = () => page.evaluate(() => ({
+        memory: player.getHandoff(), disk: handoffFixture.read(), calls: [...player.calls],
+      }));
+      const ended = () => page.evaluate(() => handoffFixture.video.dispatchEvent(new Event('ended')));
+      const finish = async () => {
+        await page.evaluate(() => { handoffFixture.finish.textContent = '结束'; });
+        await page.waitForFunction(() => player.getHandoff() === 0, null, { timeout: 1500 });
+      };
+
+      await open(0);
+      await ended();
+      const temporary = await snapshot();
+      assert.equal(temporary.memory, 2);
+      assert.deepEqual(temporary.disk, { media: { handoff: 0, volume: 0.7 }, marker: 'keep' }, 'temporary pause must not be visible in shared storage');
+      await page.locator('#pause').dispatchEvent('click');
+      await page.locator('#pause').dispatchEvent('change');
+      assert.equal((await snapshot()).memory, 2, 'synthetic controls cannot release takeover');
+      await finish();
+      const afterFinish = await snapshot();
+      await ended();
+      assert.deepEqual(await snapshot(), afterFinish, 'duplicate ended must not retake control');
+      await page.evaluate(() => {
+        document.querySelector('.video-pod__list').remove();
+        handoffFixture.finish.textContent = '';
+        handoffFixture.video.dispatchEvent(new Event('loadedmetadata'));
+      });
+      await ended();
+      assert.equal((await snapshot()).memory, 2, 'single video is eligible after a source change');
+      await page.reload();
+      assert.equal((await snapshot()).memory, 0, 'reload reads original mode');
+
+      await open(0);
+      await ended();
+      const replacement = await page.evaluate(() => {
+        const oldPlayer = player;
+        window.player = handoffFixture.makePlayer(1);
+        window.player.setHandoff(0);
+        window.player.setHandoff(1);
+        handoffFixture.video.dispatchEvent(new Event('loadedmetadata'));
+        return { old: oldPlayer.calls, current: player.getHandoff(), disk: handoffFixture.read().media.handoff };
+      });
+      assert.deepEqual(replacement, { old: [2], current: 1, disk: 1 });
+
+      await open(0);
+      await ended();
+      await writeMode(2);
+      await page.goto(blank);
+      assert.equal(await other.evaluate(() => JSON.parse(localStorage.bpx_player_profile).media.handoff), 2, 'an explicit pause in another tab survives navigation');
+
+      for (const activate of [radio => radio.click(), radio => radio.press('Space')]) {
+        await open(0);
+        await ended();
+        await activate(page.locator('#pause'));
+        assert.deepEqual((await snapshot()).calls, [2, 0, 2]);
+        assert.equal((await snapshot()).disk.media.handoff, 2);
+      }
+
+      await open(2);
+      await ended();
+      assert.deepEqual(await snapshot(), { memory: 2, disk: { media: { handoff: 2, volume: 0.7 }, marker: 'keep' }, calls: [] });
+
+      await open(0);
+      const unrelated = await page.evaluate(() => {
+        const preview = document.createElement('div');
+        preview.className = 'bpx-player-container';
+        const video = preview.appendChild(document.createElement('video'));
+        document.body.append(preview);
+        video.dispatchEvent(new Event('ended'));
+        const mode = player.getHandoff();
+        preview.remove();
+        return mode;
+      });
+      assert.equal(unrelated, 0, 'an unrelated player cannot trigger the native player handoff');
+
+      await open(0);
+      const recovered = await page.evaluate(() => {
+        const key = 'bpx_player_profile';
+        const originalSetItem = Storage.prototype.setItem;
+        const persist = player.persist.bind(player);
+        player.persist = () => {
+          if (player.getHandoff() !== 2) { persist(); return; }
+          const profile = handoffFixture.read();
+          profile.media = { handoff: 2, volume: 0.45 };
+          localStorage.setItem(key, JSON.stringify(profile));
+          localStorage.setItem('handoff-other-key', 'local');
+          sessionStorage.setItem(key, 'session');
+          throw new Error('fixture player failed after saving');
+        };
+        handoffFixture.video.dispatchEvent(new Event('ended'));
+        return {
+          mode: player.getHandoff(), disk: handoffFixture.read(), restored: Storage.prototype.setItem === originalSetItem,
+          otherKey: localStorage.getItem('handoff-other-key'), session: sessionStorage.getItem(key),
+        };
+      });
+      assert.deepEqual(recovered, {
+        mode: 0, disk: { media: { handoff: 0, volume: 0.45 }, marker: 'keep' }, restored: true,
+        otherKey: 'local', session: 'session',
+      });
+      return { temporary, reload: true, replacement, otherTab: true, mouseAndKeyboard: true, alreadyPaused: true, unrelated, recovered };
+    } finally {
+      await other.close();
+    }
+  });
   await check('214-native-paste', async page => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://www.bilibili.com' });
     await page.goto('https://www.bilibili.com/video/BV1mdxN68E7F/');

@@ -18,7 +18,7 @@
   isolation: isolate;
 }
 
-.gf-root:hover, .gf-root:focus-within { --gf-hinge: .86; --gf-lift: -96px; --gf-spread: 16px; --gf-fan: 3.2deg; --gf-stack: 30px; }
+.gf-root:hover, .gf-root:focus-within { --gf-hinge: .95; --gf-lift: -34px; --gf-spread: 8px; --gf-fan: 1.4deg; --gf-stack: 10px; }
 /* 扇形收窄：最外侧那张转完也不越过文件夹左右边，不压到旁边的卡 */
 .gf-root[data-open] { --gf-hinge: .86; --gf-lift: -96px; --gf-spread: 16px; --gf-fan: 3.2deg; --gf-stack: 30px; }
 
@@ -67,6 +67,8 @@
 }
 canvas.gf-art { opacity: 0; filter: blur(14px) saturate(.6); }
 canvas.gf-art[data-ready] { opacity: 1; filter: none; }
+img.gf-art:not([data-ready]),
+img.gf-sheet-art:not([data-ready]) { visibility: hidden; }
 .gf-back-sheen {
   position: absolute;
   inset: 0;
@@ -149,6 +151,7 @@ canvas.gf-art[data-ready] { opacity: 1; filter: none; }
 }
 canvas.gf-sheet-art { opacity: 0; filter: blur(10px); }
 canvas.gf-sheet-art[data-ready] { opacity: 1; filter: none; }
+.gf-lines:has(+ img[data-ready]) { display: none; }
 .gf-sheet--art::after {
   content: "";
   position: absolute;
@@ -236,6 +239,37 @@ canvas.gf-sheet-art[data-ready] { opacity: 1; filter: none; }
   70% { scale: .996 1.006; }
   100% { scale: 1; }
 }
+/* The drawer's continuous glass face samples the back and paper layers. */
+.gf-frost {
+  position: absolute;
+  inset: 0;
+  mask: url(#gf-frost-mask);
+  backdrop-filter: blur(22px) saturate(1.5);
+  background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .5) 42%, rgb(252 252 252 / .93));
+}
+.app[data-theme="dark"] .gf-frost {
+  background: linear-gradient(180deg, rgb(18 18 20 / .18), rgb(14 14 16 / .62) 46%, rgb(8 8 10 / .94));
+}
+.gf-spec {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(260px 200px at 50% 30%, rgb(255 255 255 / .5), transparent 70%);
+  mix-blend-mode: soft-light;
+  opacity: .9;
+}
+.app[data-theme="dark"] .gf-spec { mix-blend-mode: screen; opacity: .16; }
+.gf-frost-rim path { stroke: url(#gf-frost-edge); stroke-width: 2.4; }
+.app[data-theme="dark"] .gf-frost-rim { opacity: .55; }
+.gf-front:has(.gf-hit:focus-visible) .gf-frost-rim path { stroke: var(--accent-text); stroke-width: 4; }
+.gf-front:has(.gf-hit:focus-visible) .gf-frost-rim { opacity: 1; }
+.app[data-glass="flat"] .gf-front .gf-frost,
+.app.margin-ui-still .gf-front .gf-frost { background: var(--surface); backdrop-filter: none; }
+.app:is([data-glass="flat"],.margin-ui-still) .gf-spec { display: none; }
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .app .gf-front .gf-frost { background: var(--surface); backdrop-filter: none; }
+  .gf-spec { display: none; }
+}
+
 /* A 14-unit transparent bevel follows the die-cut. Keep its backdrop root open:
    clipping/filtering the parent would isolate it from the actual photo and fan. */
 .gf-lip {

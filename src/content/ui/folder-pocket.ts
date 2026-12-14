@@ -1,10 +1,15 @@
+/**
+ * Defines the folder silhouettes and decorative layers used by the favorites drawer and space grid.
+ * Installs shared SVG clips and masks in each root and enables prism refraction in compatible Chromium
+ * engines. The folder skin is separate from preview content and interaction in glass-folder.ts.
+ */
 import { h, setMarkup } from '../dom';
 
 // The drawer's 340 × 272 silhouette. The space grid uses the same outlines at its own aspect ratio.
 export const FOLDER_BACK = 'M0 56A22 22 0 0 1 22 34H146C170 34 172 0 198 0H318A22 22 0 0 1 340 22V250A22 22 0 0 1 318 272H22A22 22 0 0 1 0 250Z';
 const edge = 'M0 22A22 22 0 0 1 22 0H118C144 0 146 32 172 32H318A22 22 0 0 1 340 54';
 const foot = 'V176A22 22 0 0 1 318 198H22A22 22 0 0 1 0 176Z';
-const face = edge + foot;
+export const FOLDER_FACE = edge + foot;
 const lip = edge + 'v14a22 22 0 0 0-22-22H172c-26 0-28-32-54-32H22A22 22 0 0 0 0 36Z';
 const paper = 'M0 36A22 22 0 0 1 22 14H118C144 14 146 46 172 46H318A22 22 0 0 1 340 68' + foot;
 const NS = 'http://www.w3.org/2000/svg';
@@ -24,7 +29,9 @@ export function ensureFolderPocket(node: Node): void {
   // A shallow bevel acts as a prism. The source is the real backdrop (including an unfolded file), not a second image.
   setMarkup(defs, `<defs>
     <clipPath id="gf-pocket-back" clipPathUnits="objectBoundingBox"><path transform="scale(${1 / 340} ${1 / 272})" d="${FOLDER_BACK}"/></clipPath>
-    <clipPath id="gf-pocket-face" clipPathUnits="objectBoundingBox"><path transform="scale(${1 / 340} ${1 / 198})" d="${face}"/></clipPath>
+    <clipPath id="gf-pocket-face" clipPathUnits="objectBoundingBox"><path transform="scale(${1 / 340} ${1 / 198})" d="${FOLDER_FACE}"/></clipPath>
+    <mask id="gf-frost-mask" x="0" y="0" width="1" height="1" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox"><path transform="scale(${1 / 340} ${1 / 198})" fill="white" d="${FOLDER_FACE}"/></mask>
+    <linearGradient id="gf-frost-edge" x2="0" y2="1"><stop stop-color="white" stop-opacity=".95"/><stop offset=".35" stop-color="white" stop-opacity=".35"/><stop offset="1" stop-color="white" stop-opacity=".12"/></linearGradient>
     <mask id="gf-pocket-mask" x="0" y="0" width="1" height="1" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox"><path transform="scale(${1 / 340} ${1 / 68})" fill="white" d="${lip}"/></mask>
     <linearGradient id="gf-pocket-density" x2="0" y2="1"><stop stop-color="white" stop-opacity=".4"/><stop offset=".17" stop-color="white" stop-opacity=".8"/><stop offset=".34" stop-color="white"/></linearGradient>
     <mask id="gf-pocket-shoulder" maskContentUnits="objectBoundingBox"><rect width="1" height="1" fill="url(#gf-pocket-density)"/></mask>
@@ -41,7 +48,7 @@ export function folderPocketLayers(): Node[] {
     skin.setAttribute('class', 'gf-rim gf-front-rim'); skin.setAttribute('aria-hidden', 'true');
     skin.setAttribute('viewBox', '0 0 340 198'); skin.setAttribute('preserveAspectRatio', 'none');
     setMarkup(skin, `<path class="gf-edge-tint" d="${lip}"/><g class="gf-plate"><path class="gf-paper" d="${paper}"/><path class="gf-polish" fill="url(#gf-pocket-polish)" d="${paper}"/></g>
-      <path class="gf-hem" transform="translate(0 14)" d="${edge}"/><path class="gf-outline" d="${face}"/>`);
+      <path class="gf-hem" transform="translate(0 14)" d="${edge}"/><path class="gf-outline" d="${FOLDER_FACE}"/>`);
     skinTemplate = skin;
   }
   return [h('span', { class: `gf-lip${canRefract ? ' gf-lip--prism' : ''}`, 'aria-hidden': 'true' }), skinTemplate.cloneNode(true)];

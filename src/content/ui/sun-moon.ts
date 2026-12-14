@@ -1,267 +1,253 @@
-import { h } from '../dom';
+/**
+ * The playhead runs from night (0) through totality to daylight (1). Reversing
+ * keeps the same playhead, so neither the geometry nor the light jumps.
+ */
+import { h, svg } from '../dom';
 import { uiReducedMotion, onUiMotionChange } from '../motion';
 
-type Theme = 'light' | 'dark';
+export type BinaryTheme = 'light' | 'dark';
 export interface SunMoon {
   el: HTMLButtonElement;
-  glass: HTMLElement;
-  set(theme: Theme, animate?: boolean): void;
-  /** 页面颜色淡入时长；滑块弹簧单独计时。 */
-  readonly duration: number;
-  destroy(): void;
-}
-// Generate the glass microtexture once. It is static while the control animates.
-const grain = document.createElement('canvas');
-grain.width = grain.height = 64;
-const grainContext = grain.getContext('2d')!;
-const texture = grainContext.createImageData(64, 64);
-let seed = 74;
-for (let i = 0; i < texture.data.length; i += 4) {
-  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-  texture.data[i] = texture.data[i + 1] = texture.data[i + 2] = seed >>> 24;
-  texture.data[i + 3] = 255;
-}
-grainContext.putImageData(texture, 0, 0);
-const grainUrl = grain.toDataURL();
-const moon: { x: number; y: number }[] = [];
-const sun: { x: number; y: number }[] = [];
-for (let y = -8; y <= 8; y++) {
-  for (let x = -8; x <= 8; x++) {
-    const radius = Math.hypot(x, y);
-    if (radius < 6.4 && Math.hypot(x - 3.1, y + 2.6) > 5.7) moon.push({ x, y });
-    const ray = (x === 0 || y === 0 || Math.abs(x) === Math.abs(y)) && radius > 5.6 && radius < 8.3;
-    if (radius < 3.8 || ray) sun.push({ x, y });
-  }
-}
-moon.push({ x: 4, y: -6 }, { x: 5, y: -6 }, { x: 5, y: -7 }, { x: 5, y: -5 }, { x: 6, y: -6 });
-const byAngle = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.atan2(a.y, a.x) - Math.atan2(b.y, b.x);
-moon.sort(byAngle);
-sun.sort(byAngle);
-const particles = Array.from({ length: Math.max(moon.length, sun.length) }, (_, i) => ({
-  start: moon[i % moon.length], end: sun[i % sun.length],
-  inMoon: i < moon.length, inSun: i < sun.length,
-  phase: Math.sin(i * 1.7), drift: Math.sin(i * 2.4),
-}));
-
-// Analytic damped spring, tuned to a 0.5-second settling envelope and 20% bounce.
-const decay = Math.log(1000) / .5;
-const ratio = -Math.log(.2) / Math.hypot(Math.PI, Math.log(.2));
-const frequency = decay / ratio * Math.sqrt(1 - ratio * ratio);
-function advanceSpring(value: number, velocity: number, target: number, seconds: number): [number, number] {
-  const offset = value - target;
-  const coefficient = (velocity + decay * offset) / frequency;
-  const attenuation = Math.exp(-decay * seconds);
-  const sine = Math.sin(frequency * seconds);
-  const cosine = Math.cos(frequency * seconds);
-  return [
-    target + attenuation * (offset * cosine + coefficient * sine),
-    attenuation * (velocity * cosine - (decay * coefficient + frequency * offset) * sine),
-  ];
+  set(theme: BinaryTheme): BinaryTheme;
+  toggle(): void;
 }
 
-export function createSunMoon(onToggle: () => void, duration = 380): SunMoon {
-  const canvas = h('canvas');
-  const light = h('span', { class: 'ts-glass-light' });
-  const day = h('span', { class: 'ts-edge ts-edge-day' });
-  const nightLayer = h('span', { class: 'ts-edge ts-edge-night' });
-  const track = h('span', { class: 'ts-c lg', 'aria-hidden': 'true' });
-  const thumb = h('span', { class: 'ts-sm', 'aria-hidden': 'true' }, light, nightLayer, day, canvas);
-  const button = h('button', { class: 'ts', type: 'button', role: 'switch' },
-    track, thumb);
-  button.style.setProperty('--glass-grain', `url("${grainUrl}")`);
-  const lightLayers = [light, day];
-  let theme: Theme | null = null;
-  let destroyed = false;
-  let mounted = false;
-  let onScreen = true;
-  const context = canvas.getContext('2d')!;
-  const glyph = document.createElement('canvas');
-  const glyphContext = glyph.getContext('2d')!;
-  let dotBed = new Path2D();
-  let paintedProgress = -1;
-  let position = 0;
-  let velocity = 0;
-  let pressure = 0;
-  let pressureVelocity = 0;
-  let target = 0;
+let sequence = 0;
+const clamp = (value: number) => Math.min(1, Math.max(0, value));
+const smooth = (value: number) => { const x = clamp(value); return x * x * (3 - 2 * x); };
+const between = (value: number, start: number, end: number) => smooth((value - start) / (end - start));
+const daylight = .68;
+
+const directions = Array.from({ length: 8 }, (_, i) => [Math.sin(i * Math.PI / 4), -Math.cos(i * Math.PI / 4)]);
+const rays = Array.from({ length: 8 }, (_, i) => `<line x1="0" x2="0" y1="-11" y2="-15" transform="rotate(${i * 45})"/>`).join('');
+const rayGroup = `<g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">${rays}</g>`;
+const viewBox = 'viewBox="-24 -24 48 48" aria-hidden="true" focusable="false"';
+const restingSun = svg(`<svg class="ts-station ts-station-sun" ${viewBox}><g transform="scale(.82)"><circle r="7" fill="none" stroke="currentColor" stroke-width="1.85"/>${rayGroup}</g></svg>`);
+const restingMoon = svg(`<svg class="ts-station ts-station-moon" ${viewBox}><path d="M 0 -10 A 10 10 0 1 0 10 1 A 7.6 7.6 0 0 1 0 -10 Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>`);
+
+export function createSunMoon(onSelect: (theme: BinaryTheme) => void, onReveal: (fade: number) => void): SunMoon {
+  const id = `margin-eclipse-${++sequence}`;
+  const glyph = svg(`<svg class="ts-glyph" ${viewBox}>
+    <defs><mask id="${id}" x="-24" y="-24" width="48" height="48" maskUnits="userSpaceOnUse">
+      <rect x="-24" y="-24" width="48" height="48" fill="white"/><circle class="ts-occluder" fill="black" r="12"/>
+    </mask></defs>
+    <circle class="ts-corona" r="12.85" fill="none" stroke="#ffce85" stroke-width="1.25"/>
+    <circle class="ts-core" r="12.8" fill="#342d29"/>
+    <circle class="ts-crescent" r="13" fill="#fff8ee" mask="url(#${id})"/>
+    <circle class="ts-ring" r="12.85" fill="none" stroke="#ffdf9e" stroke-width="1.05"/>
+    <circle class="ts-flare" r="1.65" fill="#fff7df"/>
+    <path class="ts-rays" fill="none" stroke="#342d29" stroke-width="1.9" stroke-linecap="round"/>
+  </svg>`) as SVGSVGElement;
+  const occluder = glyph.querySelector<SVGCircleElement>('.ts-occluder')!;
+  const core = glyph.querySelector<SVGCircleElement>('.ts-core')!;
+  const ring = glyph.querySelector<SVGCircleElement>('.ts-ring')!;
+  const corona = glyph.querySelector<SVGCircleElement>('.ts-corona')!;
+  const flare = glyph.querySelector<SVGCircleElement>('.ts-flare')!;
+  const beams = glyph.querySelector<SVGPathElement>('.ts-rays')!;
+  const track = h('span', { class: 'ts-c', 'aria-hidden': 'true' });
+  const bloom = h('span', { class: 'ts-bloom', 'aria-hidden': 'true' });
+  const thumb = h('span', { class: 'ts-sm', 'aria-hidden': 'true' },
+    h('span', { class: 'ts-edge' }), glyph);
+  const sun = restingSun.cloneNode(true) as SVGSVGElement;
+  const moon = restingMoon.cloneNode(true) as SVGSVGElement;
+  const button = h('button', { class: 'ts', type: 'button', role: 'switch', 'aria-label': '暗色主题' },
+    track, bloom, sun, moon, thumb);
+
+  let requested: BinaryTheme | undefined;
+  let presented: BinaryTheme = 'dark';
+  let phase = 0;
   let frame = 0;
   let lastTime = 0;
-  let gesture: { id: number; start: number; position: number; travel: number; moved: boolean } | null = null;
-  let pixels = 64;
+  let gesture: { id: number; x: number; origin: number; distance: number; moved: boolean } | undefined;
+  let suppressClick = false;
+  let destroyed = false;
+  let onScreen = true;
 
+  // Skip steady SVG attributes outside their animation intervals.
+  let previous = NaN;
+  const changes = (a: number, b: number) => !(previous <= a && phase <= a || previous >= b && phase >= b);
   function draw() {
-    const progress = Math.min(1, Math.max(0, position));
-    const overshoot = position - progress;
-    const stretch = uiReducedMotion() ? 0 : Math.min(.16, Math.abs(velocity) * .009) - Math.abs(overshoot) * .5;
-    const scaleX = 1 + stretch + pressure * .075;
-    const scaleY = 1 - stretch * .5 - pressure * .065;
-    thumb.style.transform = `translateX(${(progress + overshoot * .18) * 2.75}em) scale(${scaleX}, ${scaleY})`;
-    // Press and rebound only transform the cached image when the icon is unchanged.
-    if (progress === paintedProgress) return;
-    paintedProgress = progress;
-    button.dataset.progress = progress.toFixed(4);
-    for (const layer of lightLayers) layer.style.opacity = String(progress);
-    nightLayer.style.opacity = String(1 - progress);
-    context.clearRect(0, 0, pixels, pixels);
-    const scale = pixels / 19;
-    const travel = Math.sin(progress * Math.PI);
-    // A dim dot bed behind the moon gives the illuminated particles depth.
-    context.shadowBlur = 0;
-    context.fillStyle = `rgba(193, 211, 222, ${(1 - progress) * .1})`;
-    context.fill(dotBed);
-    glyphContext.clearRect(0, 0, pixels, pixels);
-    glyphContext.fillStyle = `rgb(${Math.round(221 - 79 * progress)}, ${Math.round(236 - 135 * progress)}, ${Math.round(244 - 185 * progress)})`;
-    const opaqueDots = new Path2D();
-    for (const particle of particles) {
-      const { start, end } = particle;
-      const morph = Math.min(1, Math.max(0, progress + particle.phase * travel * .075));
-      const alpha = (particle.inMoon ? 1 - morph : 0) + (particle.inSun ? morph : 0);
-      if (alpha === 0) continue;
-      const drift = particle.drift * travel * 1.3;
-      const x = start.x + (end.x - start.x) * morph + drift;
-      const y = start.y + (end.y - start.y) * morph;
-      const cx = pixels / 2 + x * scale;
-      const cy = pixels / 2 + y * scale;
-      if (alpha === 1) {
-        opaqueDots.moveTo(cx + scale * .35, cy);
-        opaqueDots.arc(cx, cy, scale * .35, 0, Math.PI * 2);
-      } else {
-        glyphContext.globalAlpha = alpha;
-        glyphContext.beginPath();
-        glyphContext.arc(cx, cy, scale * .35, 0, Math.PI * 2);
-        glyphContext.fill();
-      }
+    if (previous === phase) return;
+    button.dataset.progress = phase.toFixed(4);
+    const travel = .46 * between(phase, 0, .23) + .08 * between(phase, .23, .63) + .46 * between(phase, .63, 1);
+    const swell = Math.sin(Math.PI * travel);
+    const sx = 1 + swell * .09, sy = 1 - swell * .04;
+    thumb.style.transform = `translateX(${(1 - travel) * (44 / 38) * 100}%) scale(${sx}, ${sy})`;
+    glyph.style.transform = `translate(-50%, -50%) scale(${1/sx}, ${1/sy})`;
+    if (changes(0, 0.15)) {
+      sun.style.opacity = String(.83 * (1 - between(phase, 0, .15)));
     }
-    glyphContext.globalAlpha = 1;
-    glyphContext.fill(opaqueDots);
-    // Apply the glow once to the complete icon instead of blurring each particle.
-    context.shadowColor = `rgba(198, 225, 241, ${(1 - progress) * .6})`;
-    context.shadowBlur = scale * 1.2 * (1 - progress);
-    context.drawImage(glyph, 0, 0);
+    if (changes(0.76, 1)) {
+      moon.style.opacity = String(.80 * between(phase, .76, 1));
+    }
+    // The same lit disc stays in place as its offset occluder closes over it.
+    const eclipse = between(phase, .08, .28);
+    const offset = 1 - eclipse;
+    const raysOut = between(phase, .61, .82);
+    const shrink = between(phase, .64, .92);
+    const radius = 12.8 - 5.7 * shrink;
+    const totality = between(phase, .15, .29) * (1 - between(phase, .59, .70));
+    const highlight = totality * between(phase, .26, .43) * (1 - between(phase, .49, .61));
+    if (changes(0.08, 0.28)) {
+      occluder.setAttribute('cx', String(6.3 * offset));
+      occluder.setAttribute('cy', String(-6.3 * offset));
+      occluder.setAttribute('r', String(12 + 1.4 * eclipse));
+    }
+    if (changes(0.64, 0.92)) {
+      core.setAttribute('r', String(radius));
+    }
+    if (changes(.16, .30) || changes(.60, .86)) {
+      core.style.opacity = String(.42 * between(phase, .16, .30) + .58 * between(phase, .60, .86));
+    }
+    if (changes(0.15, 0.7)) {
+      ring.style.opacity = String(totality);
+      corona.style.opacity = String(totality * .7 + highlight * .25);
+    }
+    if (changes(0.26, 0.61)) {
+      const angle = (-54 + 29 * between(phase, .27, .58)) * Math.PI / 180;
+      flare.setAttribute('cx', String(12.85 * Math.cos(angle)));
+      flare.setAttribute('cy', String(12.85 * Math.sin(angle)));
+      flare.style.opacity = String(highlight);
+    }
+    if (changes(0.61, 0.92)) {
+      const start = radius + 1.6 + 2.3 * raysOut;
+      const end = start + 4 * raysOut;
+      beams.style.opacity = String(between(phase, .61, .70));
+      beams.setAttribute('d', raysOut ? directions.map(([x, y]) => (
+        `M${x * start},${y * start}L${x * end},${y * end}`
+      )).join('') : '');
+    }
+    if (changes(0.58, 0.96)) {
+      bloom.style.opacity = String(.64 * between(phase, .58, .72) * (1 - between(phase, .72, .96)));
+    }
+    bloom.style.transform = `translateX(${(0.5 - travel) * 18}%) scale(${.63 + .4 * raysOut})`;
+    previous = phase;
   }
 
-  function tick(time: number) {
-    frame = 0;
-    if (destroyed) return;
-    if (!button.isConnected || document.hidden || !onScreen || uiReducedMotion()) { settle(); return; }
-    const elapsed = Math.min(64, time - lastTime || 16) / 1000;
-    lastTime = time;
-    // Slow the travel and particle morph to roughly 0.9 seconds; press feedback uses real time.
-    if (!gesture) [position, velocity] = advanceSpring(position, velocity, target, elapsed * .55);
-    const pressureTarget = gesture && !uiReducedMotion() ? 1 : 0;
-    [pressure, pressureVelocity] = advanceSpring(pressure, pressureVelocity, pressureTarget, elapsed);
-    const moving = !gesture && (Math.abs(target - position) > .001 || Math.abs(velocity) > .01);
-    const pressing = Math.abs(pressureTarget - pressure) > .001 || Math.abs(pressureVelocity) > .01;
-    if (!moving && !gesture) { position = target; velocity = 0; }
-    if (!pressing) { pressure = pressureTarget; pressureVelocity = 0; }
-    draw();
-    if (moving || pressing) frame = requestAnimationFrame(tick);
-    else button.classList.remove('moving');
-  }
-
-  function settle(): void {
+  const endpoint = () => requested === 'light' ? 1 : 0;
+  function stop() {
     cancelAnimationFrame(frame);
-    frame = 0;
-    gesture = null;
-    position = target;
-    velocity = pressure = pressureVelocity = 0;
-    button.classList.remove('moving', 'pressing', 'dragging');
-    draw();
+    frame = lastTime = 0;
+    button.classList.remove('moving');
   }
-
-  function set(t: Theme, animate = true): void {
+  function settle(reveal: boolean) {
+    stop();
+    phase = endpoint();
+    const changed = requested !== presented;
+    if (requested) presented = requested;
+    draw();
+    if (reveal && changed) onReveal(0);
+  }
+  function tick(now: number) {
+    frame = 0;
     if (destroyed) return;
-    const first = theme === null;
-    theme = t;
-    target = t === 'light' ? 1 : 0;
-    const label = t === 'dark' ? '切换到亮色' : '切换到暗色';
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    button.setAttribute('aria-checked', String(t === 'dark'));
-    button.dataset.state = t;
-    if (first || !animate || uiReducedMotion() || document.hidden || !onScreen) settle();
-    else if (!frame && (position !== target || pressure !== 0)) {
+    if (!button.isConnected || document.hidden || !onScreen || uiReducedMotion()) { settle(true); return; }
+    const target = endpoint();
+    const duration = target ? 2650 : 2320;
+    const elapsed = lastTime ? now - lastTime : 0;
+    lastTime = now;
+    // A pointer reversal keeps the last rendered frame, including the corona.
+    phase = clamp(phase + (target ? 1 : -1) * elapsed / duration);
+    draw();
+    const visible = phase >= daylight ? 'light' : 'dark';
+    if (visible !== presented) {
+      presented = visible;
+      onReveal(target ? 490 : 320);
+    }
+    if (phase === target) stop();
+    else frame = requestAnimationFrame(tick);
+  }
+  function label(theme: BinaryTheme) {
+    button.title = theme === 'dark' ? '切换到亮色' : '切换到暗色';
+    button.setAttribute('aria-checked', String(theme === 'dark'));
+    button.dataset.state = theme;
+  }
+  function activate(theme: BinaryTheme, animate: boolean) {
+    if (destroyed || !requested) return;
+    const changed = requested !== theme;
+    requested = theme;
+    label(theme);
+    if (!animate || uiReducedMotion() || document.hidden || !onScreen) settle(!changed);
+    else if (!frame) {
       button.classList.add('moving');
-      lastTime = 0;
       frame = requestAnimationFrame(tick);
     }
+    if (changed) onSelect(theme);
+  }
+  function toggle(animate = false) {
+    activate(requested === 'dark' ? 'light' : 'dark', animate);
+  }
+  function set(theme: BinaryTheme): BinaryTheme {
+    if (requested !== theme) {
+      gesture = undefined;
+      button.classList.remove('dragging');
+      requested = theme;
+      label(theme);
+      settle(false);
+    }
+    return presented;
   }
 
+  button.addEventListener('click', event => {
+    if (event.detail && suppressClick) { suppressClick = false; return; }
+    toggle(event.detail > 0);
+  });
   button.addEventListener('pointerdown', event => {
-    if (destroyed || event.button !== 0 || !event.isPrimary) return;
+    suppressClick = false;
+    if (!event.isPrimary || event.button !== 0 || uiReducedMotion()) return;
     const rect = button.getBoundingClientRect();
-    gesture = { id: event.pointerId, start: event.clientX, position, travel: rect.width / 2, moved: false };
-    button.classList.add('pressing');
-    if (!uiReducedMotion()) button.classList.add('moving');
-    if (!uiReducedMotion() && !frame) { lastTime = 0; frame = requestAnimationFrame(tick); }
+    gesture = { id: event.pointerId, x: event.clientX, origin: phase, distance: rect.width * .5, moved: false };
     button.setPointerCapture(event.pointerId);
   });
   button.addEventListener('pointermove', event => {
-    if (!gesture || event.pointerId !== gesture.id) return;
-    const distance = event.clientX - gesture.start;
-    if (Math.abs(distance) > 4) gesture.moved = true;
-    if (!gesture.moved) return;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    if (!gesture.moved && Math.abs(event.clientX - gesture.x) <= 4) return;
+    gesture.moved = true;
     button.classList.add('dragging');
-    if (!uiReducedMotion()) button.classList.add('moving');
-    position = Math.min(1, Math.max(0, gesture.position + distance / gesture.travel));
-    velocity = 0;
-    if (!frame) { lastTime = 0; frame = requestAnimationFrame(tick); }
-  });
-  function release(event: PointerEvent) {
-    if (!gesture || event.pointerId !== gesture.id) return;
-    const next = gesture.moved ? (position >= .5 ? 'light' : 'dark') : (theme === 'dark' ? 'light' : 'dark');
-    gesture = null;
-    button.classList.remove('dragging', 'pressing');
-    if (event.type === 'pointerup' && next !== theme) onToggle();
-    else if (theme) set(theme);
-  }
-  button.addEventListener('pointerup', release);
-  button.addEventListener('pointercancel', release);
-  button.addEventListener('lostpointercapture', release);
-  button.addEventListener('click', event => {
-    if (event.detail === 0 && !destroyed) onToggle();
-  });
-  const resize = new ResizeObserver(() => {
-    if (!button.isConnected && mounted) { destroy(); return; }
-    mounted ||= button.isConnected;
-    const size = canvas.clientWidth;
-    if (!size) return;
-    pixels = Math.max(1, Math.round(size * Math.min(devicePixelRatio, 2)));
-    canvas.width = canvas.height = pixels;
-    glyph.width = glyph.height = pixels;
-    dotBed = new Path2D();
-    const scale = pixels / 19;
-    for (let y = -6; y <= 6; y++) {
-      for (let x = -6; x <= 6; x++) {
-        if (Math.hypot(x, y) >= 6.4) continue;
-        const cx = pixels / 2 + x * scale;
-        const cy = pixels / 2 + y * scale;
-        dotBed.moveTo(cx + scale * .32, cy);
-        dotBed.arc(cx, cy, scale * .32, 0, Math.PI * 2);
-      }
-    }
-    paintedProgress = -1;
+    stop();
+    // Let the gesture scrub through the eclipse, with totality in the middle.
+    phase = clamp(gesture.origin + (gesture.x - event.clientX) / gesture.distance);
     draw();
   });
-  resize.observe(canvas);
-  const visibility = () => { if (document.hidden) settle(); };
+  const endGesture = (event: PointerEvent) => {
+    if (gesture?.id !== event.pointerId) return;
+    const moved = gesture.moved;
+    gesture = undefined;
+    button.classList.remove('dragging');
+    if (!moved || !requested) return;
+    suppressClick = true;
+    activate(event.type === 'pointerup' ? (phase >= .5 ? 'light' : 'dark') : requested, true);
+  };
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.addEventListener(event, endGesture);
+  // Blur and page hiding can interrupt a captured drag without a pointerup.
+  const cancelDrag = () => {
+    if (!gesture) return;
+    const { id, moved } = gesture;
+    gesture = undefined;
+    suppressClick = true;
+    button.classList.remove('dragging');
+    if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+    if (moved) settle(true);
+  };
+  const finish = () => { cancelDrag(); if (frame) settle(true); };
+  const visibility = () => { if (document.hidden) finish(); };
+  window.addEventListener('blur', cancelDrag);
   document.addEventListener('visibilitychange', visibility);
-  const stopMotion = onUiMotionChange(() => { if (uiReducedMotion()) settle(); });
-  const intersection = new IntersectionObserver(entries => {
-    onScreen = entries[0]?.isIntersecting ?? false;
-    if (!onScreen) settle();
+  const stopMotion = onUiMotionChange(() => { if (uiReducedMotion()) finish(); });
+  const intersection = new IntersectionObserver(([entry]) => {
+    onScreen = entry.isIntersecting;
+    if (!onScreen) finish();
   });
   intersection.observe(button);
-
-  function destroy(): void {
-    if (destroyed) return;
+  document.addEventListener('margin:page-dispose', () => {
     destroyed = true;
-    cancelAnimationFrame(frame);
-    frame = 0;
-    resize.disconnect();
+    stop();
     intersection.disconnect();
+    window.removeEventListener('blur', cancelDrag);
     document.removeEventListener('visibilitychange', visibility);
     stopMotion();
-  }
-  return { el: button, glass: track, duration, set, destroy };
+  }, { once: true });
+  return {
+    el: button, set, toggle: () => toggle(),
+  };
 }

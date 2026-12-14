@@ -211,6 +211,12 @@ export async function weather(): Promise<Wx> {
     if (!d?.current || typeof d.current.time !== 'string' || !Number.isFinite(d.current.temperature_2m)
       || !['time', 'weather_code', 'temperature_2m'].every(k => Array.isArray(d.hourly?.[k]))
       || !['time', 'weather_code', 'temperature_2m_min', 'temperature_2m_max'].every(k => Array.isArray(d.daily?.[k]))) throw new Error('天气数据不完整，请重试');
+    const validSeries = (series: any, keys: string[]) => series.time.length > 0 &&
+      series.time.every((t: unknown, i: number) => typeof t === 'string' && Number.isFinite(Date.parse(t)) &&
+        keys.every(k => Number.isFinite(series[k][i])));
+    if (!Number.isFinite(d.current.weather_code) || !Number.isFinite(Date.parse(d.current.time))
+      || !validSeries(d.hourly, ['temperature_2m', 'weather_code'])
+      || !validSeries(d.daily, ['temperature_2m_min', 'temperature_2m_max', 'weather_code'])) throw new Error('天气数据不完整，请重试');
     const offset = Number(d.utc_offset_seconds) || 0;
     const nowIso: string = d.current.time; // 当地时间 "2026-10-29T01:15"
     const nowH = new Date(`${nowIso.slice(0, 13)}:00Z`).getTime();
@@ -229,9 +235,10 @@ export async function weather(): Promise<Wx> {
       kind: wmo(d.daily.weather_code[i])[0], low: d.daily.temperature_2m_min[i], high: d.daily.temperature_2m_max[i],
     }));
     const [kind, condition] = wmo(d.current.weather_code);
+    const optional = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
     const wx: Wx = {
-      loc, temp: d.current.temperature_2m, feels: d.current.apparent_temperature, wind: d.current.wind_speed_10m,
-      rainPct: d.hourly.precipitation_probability?.[i0] ?? 0, kind, condition, offset, hours, days, at: Date.now(),
+      loc, temp: d.current.temperature_2m, feels: optional(d.current.apparent_temperature), wind: optional(d.current.wind_speed_10m),
+      rainPct: optional(d.hourly.precipitation_probability?.[i0]), kind, condition, offset, hours, days, at: Date.now(),
     };
     try { localStorage.setItem(CACHE_KEY, JSON.stringify(wx)); } catch { /* Fresh weather remains usable when storage is full. */ }
     return wx;

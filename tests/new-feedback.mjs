@@ -25,9 +25,12 @@ try {
     await worker.evaluate(() => chrome.storage.local.set({
       'margin:activity-migrated-v2': false, 'margin-activity-v1': { '2026-01-05': { s: 120, f: '09:15' } },
     }));
-    const downloaded = page.waitForEvent('download', { timeout: 3000 });
-    await settings.getByRole('button', { name: '导出', exact: true }).click();
-    const file = await downloaded;
+    const exportButton = settings.getByRole('button', { name: '导出', exact: true });
+    await exportButton.click({ trial: true });
+    const [file] = await Promise.all([
+      page.waitForEvent('download', { timeout: 3000 }),
+      exportButton.click(),
+    ]);
     const manifest = JSON.parse(readFileSync(join(ext, 'manifest.json'), 'utf8'));
     const filename = /^margin-backup-(.+)-(\d{4}-\d{2}-\d{2})\.json$/.exec(file.suggestedFilename());
     assert.ok(filename, file.suggestedFilename());

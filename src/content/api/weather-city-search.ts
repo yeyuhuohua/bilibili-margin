@@ -1,3 +1,4 @@
+/** Weather city search: purely local matching — the weather-cities table is loaded and indexed lazily on first call, then entries are scored and ranked across name forms such as exact, prefix, and substring matches */
 import type { Loc } from '../../shared/weather-location';
 
 const trimSuffix = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[\s,，·/]/g, '').replace(/(?:特别行政区|自治区|省|市|区|县)$/, '');
@@ -16,6 +17,8 @@ let cityIndex: IndexedCity[] | null = null;
 async function getIndexedCities(): Promise<IndexedCity[]> {
   if (cityIndex) return cityIndex;
   const { CITIES } = await import('./weather-cities');
+  // 多个首次查询可能同时等待同一份数据模块。
+  if (cityIndex) return cityIndex;
   cityIndex = CITIES.map((row, index) => {
     const [name, province, city, lat, lon, en, capital] = row;
     const place = trimSuffix(name), p = shortProvince(province), c = trimSuffix(city);

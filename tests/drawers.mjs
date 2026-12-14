@@ -87,6 +87,14 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 400));
       return { hidden: hist.el.hidden, overflow: app.style.overflow, transform: hist.el.querySelector('aside').style.transform };
     }), { hidden: true, overflow: 'scroll', transform: 'translateX(102%)' });
+    check(`${theme} permanently disposed history releases the native body and app scroll locks`, await page.evaluate(() => {
+      const app = document.getElementById('test-app').shadowRoot.querySelector('.app');
+      document.body.style.overflow = 'auto';
+      app.style.overflow = 'scroll';
+      hist.open();
+      document.dispatchEvent(new Event('margin:page-dispose'));
+      return { hidden: hist.el.hidden, body: document.body.style.overflow, app: app.style.overflow };
+    }), { hidden: true, body: 'auto', app: 'scroll' });
     await ctx.close();
   }
 } finally { await browser.close(); }

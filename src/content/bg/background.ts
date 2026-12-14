@@ -1,3 +1,7 @@
+/**
+ * Renders the home background using WebGL shaders, custom images, or the live-wallpaper stage.
+ * Coordinates theme transitions, frame scheduling, the glass lens, and custom-image compression.
+ */
 import { introActive, onIntroEnd } from '../intro-gate';
 import { trackWallpaperPointer } from '../../shared/wallpaper-pointer';
 import type { Background, ShaderId } from '../../shared/settings';
@@ -45,26 +49,32 @@ export class BackgroundLayer {
   private lens: GlassLens | null = null;
   private lensEl: HTMLElement | null = null;
   private pending = 0;
+  private frameGeneration = 0;
   private imageRead = 0;
+  private imageReady = false;
+  private lifetime = new AbortController();
+  private cached = false;
 
   constructor() {
+    const { signal } = this.lifetime;
     this.el.append(this.canvas, this.img, h('div', { class: 'bg-scrim' }));
     this.canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       this.disposeShader();
       this.gl = this.lens = null;
       if (this.cfg?.mode === 'fixed' || this.cfg?.mode === 'random') this.el.dataset.mode = 'off';
-    });
+    }, { signal });
     this.canvas.addEventListener('webglcontextrestored', () => {
       if (this.cfg?.mode === 'fixed' || this.cfg?.mode === 'random') {
         void this.apply(this.cfg, this.theme).catch(() => console.warn('[MARGIN] 背景暂时不可用'));
       }
-    });
+    }, { signal });
     // #31：设置没变时 chrome.storage.onChanged 不会触发，换图后得靠这个事件立刻重读到新图
-    addEventListener('margin:bg-image', () => this.reloadImage());
-    chrome.storage.onChanged.addListener((changes, area) => {
+    addEventListener('margin:bg-image', () => this.reloadImage(), { signal });
+    const storageChanged: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
       if (area === 'local' && changes[BG_IMAGE_KEY]) this.reloadImage();
-    });
+    };
+    chrome.storage.onChanged.addListener(storageChanged);
     addEventListener('margin:bg-intensity', (e) => {
       const value = (e as CustomEvent<number>).detail;
       if (!this.cfg || !Number.isFinite(value) || value < 0 || value > 1) return;
@@ -72,29 +82,37 @@ export class BackgroundLayer {
       this.cfg = { ...this.cfg, intensity: value };
       this.el.style.setProperty('--bg-o', String(value));
       if (this.lensEl) this.redraw();
-    });
+    }, { signal });
     addEventListener('margin:bg-blur', (e) => {
       const blur = clampWallpaperBlur((e as CustomEvent<number>).detail);
       if (!this.cfg) return;
       this.cfg = { ...this.cfg, blur };
       this.applyImageOptics(blur);
       this.sendWallConfig();
-    });
-    window.addEventListener('message', this.onWallMessage);
+    }, { signal });
+    window.addEventListener('message', this.onWallMessage, { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.stop();
       else this.loop();
       this.sendWallPause();
-    });
+    }, { signal });
     addEventListener('pagehide', (event) => {
-      this.unmountWall();
-      if (!event.persisted) this.disposeShader();
-    });
+      if (!event.persisted) this.dispose();
+      else {
+        this.cached = true;
+        this.stop();
+        this.unmountWall();
+      }
+    }, { signal });
     addEventListener('pageshow', (event) => {
-      if (event.persisted && this.cfg?.mode === 'wallpaper') this.mountWall();
-    });
-    new ResizeObserver(([e]) => { this.size = { w: e.contentRect.width, h: e.contentRect.height }; this.resize(); }).observe(this.el);
-    onMotionChange(() => {
+      if (!event.persisted) return;
+      this.cached = false;
+      if (this.cfg?.mode === 'wallpaper') this.mountWall();
+      else this.loop();
+    }, { signal });
+    const resize = new ResizeObserver(([e]) => { this.size = { w: e.contentRect.width, h: e.contentRect.height }; this.resize(); });
+    resize.observe(this.el);
+    const stopMotion = onMotionChange(() => {
       this.stop();
       this.syncLens();
       this.sendWallPause();
@@ -104,9 +122,25 @@ export class BackgroundLayer {
         this.loop();
       }
     });
+    signal.addEventListener('abort', () => {
+      chrome.storage.onChanged.removeListener(storageChanged);
+      resize.disconnect();
+      stopMotion?.();
+    }, { once: true });
+    document.addEventListener('margin:page-dispose', () => this.dispose(), { once: true, signal });
   }
-  /** 昼夜切换的调色板插值，时长/缓动和日月按钮一致（1740ms，cubic-bezier(.65,0,.35,1)） */
-  fadeMs = 1740;
+
+  private dispose(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.imageRead++;
+    this.lifetime.abort();
+    this.unmountWall();
+    this.disposeShader();
+    this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    this.gl = null;
+    this.img.style.backgroundImage = '';
+  }
+  private fadeMs = 1740;
   private kFrom = 0; private kTo = 0; private kT0 = 0;
   private kNow(now: number): number {
     if (!this.kT0) return this.kTo;
@@ -116,9 +150,10 @@ export class BackgroundLayer {
     return this.kFrom + (this.kTo - this.kFrom) * e;
   }
 
-  apply(cfg: Background, theme: 'light' | 'dark'): Promise<void> {
+  apply(cfg: Background, theme: 'light' | 'dark', fade = 1740): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
     const imageRead = ++this.imageRead;
-    return this.applyConfig(cfg, theme, imageRead).catch(error => {
+    return this.applyConfig(cfg, theme, imageRead, fade).catch(error => {
       if (imageRead !== this.imageRead) return;
       this.disposeShader();
       this.el.dataset.mode = 'off';
@@ -126,13 +161,24 @@ export class BackgroundLayer {
     });
   }
 
-  private async applyConfig(cfg: Background, theme: 'light' | 'dark', imageRead: number): Promise<void> {
+  private async applyConfig(cfg: Background, theme: 'light' | 'dark', imageRead: number, fade: number): Promise<void> {
     const first = !this.cfg;
     const prevMode = this.cfg?.mode;
     this.cfg = cfg;
+    if (cfg.mode !== 'image') this.imageReady = false;
     const target = theme === 'dark' ? 1 : 0;
-    if (!first && theme !== this.theme && !reducedMotion() && !this.soft) { this.kFrom = this.kNow(performance.now()); this.kTo = target; this.kT0 = performance.now(); }
-    else { this.kFrom = this.kTo = target; this.kT0 = 0; }
+    if (first || theme !== this.theme) {
+      if (!first && fade > 0 && !reducedMotion() && !this.soft) {
+        const now = performance.now();
+        this.kFrom = this.kNow(now);
+        this.kTo = target;
+        this.kT0 = now;
+        this.fadeMs = fade;
+      } else {
+        this.kFrom = this.kTo = target;
+        this.kT0 = 0;
+      }
+    }
     this.theme = theme;
     this.el.dataset.mode = cfg.mode;
     this.el.style.setProperty('--bg-o', String(cfg.intensity));
@@ -147,9 +193,12 @@ export class BackgroundLayer {
     if (cfg.mode === 'off' || cfg.mode === 'image') {
       this.disposeShader();
       if (cfg.mode === 'off') return;
+      // A theme change does not change a loaded local wallpaper.
+      if (this.imageReady) return;
       const r = await chrome.storage.local.get(BG_IMAGE_KEY);
       if (imageRead !== this.imageRead || this.cfg.mode !== 'image') return;
       const url = r[BG_IMAGE_KEY] as string | undefined;
+      this.imageReady = !!url;
       this.img.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
       if (!url) this.el.dataset.mode = 'off';
       return;
@@ -164,9 +213,10 @@ export class BackgroundLayer {
         localStorage.setItem(LAST_KEY, id);
       } else id = this.current;
     }
+    const needsShader = id !== this.current || !this.prog;
     this.use(id);
     this.syncLens();
-    this.draw(performance.now());
+    if (!needsShader) this.draw(performance.now());
     this.loop();
   }
 
@@ -175,10 +225,12 @@ export class BackgroundLayer {
   /** #31：换了背景图但设置没变（mode 本来就是 image）时，重新读一次存储 */
   reloadImage(): void {
     if (this.cfg?.mode !== 'image') return;
+    this.imageReady = false;
     const imageRead = ++this.imageRead;
     void chrome.storage.local.get(BG_IMAGE_KEY).then((r) => {
       if (imageRead !== this.imageRead || this.cfg?.mode !== 'image') return;
       const url = r[BG_IMAGE_KEY] as string | undefined;
+      this.imageReady = !!url;
       this.img.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
       this.el.dataset.mode = url ? 'image' : 'off';
     }).catch(() => { if (imageRead === this.imageRead) this.el.dataset.mode = 'off'; });
@@ -193,8 +245,15 @@ export class BackgroundLayer {
 
   /** 滚动等让透镜位置变化时调用：下一帧立刻重画，不等 30fps 节拍 */
   redraw(): void {
-    if (reducedMotion() || this.pending || !this.lensEl?.hasAttribute('data-lens') || document.hidden) return;
-    this.pending = requestAnimationFrame(() => { this.pending = 0; this.draw(performance.now(), true); });
+    if (this.cached || this.lifetime.signal.aborted || reducedMotion() || this.pending ||
+        !this.lensEl?.hasAttribute('data-lens') || document.hidden) return;
+    const id = requestAnimationFrame(now => {
+      if (this.pending !== id) return;
+      this.pending = 0;
+      // A normal background frame already includes lens placement.
+      if (this.last !== now && !document.hidden && !this.holds.size) this.draw(now, true);
+    });
+    this.pending = id;
   }
 
   /** 没有显卡加速（SwiftShader / llvmpipe 等软件渲染）时：背景只画静止的一帧，不做玻璃透镜。
@@ -275,7 +334,7 @@ export class BackgroundLayer {
   private hadRect = false;
 
   private draw(now: number, moveOnly = false): void {
-    if (!this.gl || !this.prog || this.cfg.mode === 'off' || this.cfg.mode === 'image' || this.cfg.mode === 'wallpaper') return;
+    if (this.cached || this.lifetime.signal.aborted || !this.gl || !this.prog || this.cfg.mode === 'off' || this.cfg.mode === 'image' || this.cfg.mode === 'wallpaper') return;
     const gl = this.gl, w = this.canvas.width, hh = this.canvas.height;
     const still = reducedMotion();
     const t = still ? 12 : (now - this.start) / 1000;
@@ -328,8 +387,6 @@ export class BackgroundLayer {
 
   private disposeShader(): void {
     this.stop();
-    cancelAnimationFrame(this.pending);
-    this.pending = 0;
     this.unmountGate();
     this.disposeFlux();
     this.lens?.dispose();
@@ -486,7 +543,7 @@ export class BackgroundLayer {
   };
 
   private mountWall(): void {
-    if (this.wall) return;
+    if (this.cached || this.wall) return;
     const stageUrl = chrome.runtime?.getURL?.('wallpaper-stage.html');
     if (!stageUrl) { this.el.dataset.mode = 'off'; return; }
     try { this.wallOrigin = new URL(stageUrl).origin; }
@@ -576,10 +633,12 @@ export class BackgroundLayer {
   }
 
   private loop = (): void => {
-    if (this.soft || this.holds.size || this.el.dataset.mode === 'off') return;
+    if (this.cached || this.lifetime.signal.aborted || this.soft || this.holds.size || this.el.dataset.mode === 'off') return;
     if (this.raf || !this.cfg || (this.cfg.mode !== 'random' && this.cfg.mode !== 'fixed') || document.hidden) return;
     if (reducedMotion() && !this.kT0) return;
+    const generation = this.frameGeneration;
     const tick = (now: number) => {
+      if (generation !== this.frameGeneration) return;
       this.raf = 0;
       // 开场盖住整页时不画，开场一结束接着画
       if (introActive()) { this.stop(); onIntroEnd(() => this.loop()); return; }
@@ -591,6 +650,7 @@ export class BackgroundLayer {
       if (now + 0.1 >= this.nextFrame) {
         const gap = this.last ? now - this.last : 0;
         this.last = now;
+        if (this.pending) { cancelAnimationFrame(this.pending); this.pending = 0; }
         const t0 = performance.now();
         this.draw(now);
         const cost = performance.now() - t0;
@@ -618,8 +678,10 @@ export class BackgroundLayer {
   };
 
   private stop(): void {
+    this.frameGeneration++;
     cancelAnimationFrame(this.raf);
-    this.raf = 0;
+    cancelAnimationFrame(this.pending);
+    this.pending = this.raf = 0;
     this.nextFrame = 0;
     this.last = this.rafTime = 0;
     this.refreshMs = 1000 / 60;
@@ -630,11 +692,15 @@ export class BackgroundLayer {
 /** 压缩上传的图片为 JPEG dataURL（最长边 2400px） */
 export async function compressImage(file: File): Promise<string> {
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * k);
-  c.height = Math.round(bmp.height * k);
-  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  try {
+    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  } finally {
+    bmp.close();
+  }
   return c.toDataURL('image/jpeg', 0.82);
 }
 

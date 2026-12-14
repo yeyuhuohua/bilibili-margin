@@ -1,4 +1,8 @@
 @import '../../../public/release-picker.css';
+/**
+ * Shared video card styling and release picker styles. styles/index.ts places this sheet among the
+ * other card and layout styles for the Shadow DOM UI.
+ */
 
 /* card extras */
 .card { contain: layout style; }
@@ -238,6 +242,28 @@
 .fav-search-scope:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
 .crumb .fav-play-all { margin-left: 0; }
 .fav-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 24px 16px; }
+.fav-manage-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--ink); }
+.fav-manage-bar:empty, .fav-manage-bar[hidden], .fav-manage-feedback:empty { display: none; }
+.fav-manage-bar small { color: var(--muted); font-size: 12px; }
+.fav-manage-bar .btn { min-height: 32px; padding: 5px 10px; border-radius: 8px; background: var(--chip); }
+.fav-manage-bar .btn:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 12%, var(--chip)); }
+.fav-batch-bar > small { flex-basis: 100%; }
+.fav-manage-bar .fav-batch-remove { color: #b42318; }
+.app[data-theme="dark"] .fav-manage-bar .fav-batch-remove { color: #ff8a81; }
+.fav-manage-bar button:disabled, .fav-manage-toggle:disabled { opacity: .45; cursor: default; }
+.fav-manage-feedback { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.fav-rename label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.fav-rename [role="alert"] { color: var(--ink); font-size: 13px; }
+.fav-sort-handle { display: none; position: absolute; z-index: 10; inset: 32% 10px auto auto; width: 36px; height: 36px; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--ring), var(--sh-sm); font-size: 20px; cursor: grab; }
+.shelf[data-sorting] .fav-sort-handle { display: grid; place-items: center; }
+.shelf[data-sorting] [data-drop-target] { outline: 2px solid var(--accent-text); border-radius: 16px; }
+.fav-batch-target { max-width: min(100%, 215px); padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; }
+.fav-sort-handle:focus-visible, .fav-manage-bar button:focus-visible, .fav-manage-toggle:focus-visible, .fav-batch-target:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.fav-batch-check { display: none; }
+.fav-grid[data-managing] .fav-video-actions { display: none; }
+.fav-grid[data-managing] .fav-batch-check { display: grid; place-items: center; position: absolute; z-index: 3; inset: 8px auto auto 8px; width: 32px; height: 32px; border-radius: 8px; color: var(--ink); background: var(--surface); box-shadow: var(--ring), var(--sh-sm); cursor: pointer; }
+.fav-batch-check input { width: 18px; height: 18px; accent-color: var(--accent-text); cursor: pointer; }
+.fav-grid[data-managing] .card:has(.fav-batch-check input:checked) { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: var(--r, 12px); }
 .fav-grid.fav-pgc-grid { grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 20px 14px; }
 .pgc-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .pgc-filter { height: 28px; padding: 0 10px; border-radius: 999px; font: 500 12px/1 var(--sans); color: var(--muted); background: var(--chip); transition: color .15s var(--ease-out), background-color .15s var(--ease-out), transform .12s var(--ease-out); }

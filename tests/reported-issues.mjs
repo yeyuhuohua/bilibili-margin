@@ -46,7 +46,13 @@ try {
     const openVideo = async (title, chooseFromMenu) => {
       await title.waitFor();
       const url = await title.getAttribute('href');
-      if (chooseFromMenu) await title.click({ button: 'right' });
+      if (chooseFromMenu) {
+        // Auto-scrolling during a right click can deliver its scroll event after
+        // the menu opens. Finish scrolling first so the menu stays on the card.
+        await title.scrollIntoViewIfNeeded();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await title.click({ button: 'right' });
+      }
       const [video] = await Promise.all([
         ctx.waitForEvent('page', { timeout: 5000 }),
         chooseFromMenu ? page.getByRole('menuitem', { name: /^新标签页打开/ }).click() : title.click(),

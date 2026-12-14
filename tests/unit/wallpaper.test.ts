@@ -395,6 +395,25 @@ describe('Wallpaper Engine project.json and scene.pkg / LZ4 / TEXB parser', () =
     expect(aborted.items).toHaveLength(0);
   });
 
+  it('holds the result cap when parallel subfolders finish reading together', async () => {
+    const callbacks: (() => void)[] = [];
+    const pendingMedia = (name: string) => ({
+      kind: 'file',
+      getFile: () => new Promise<File>(resolve => {
+        callbacks.push(() => resolve(new File(['image'], name, { type: 'image/png' })));
+      }),
+    });
+    const tree = makeDirHandle('collection', {
+      a: makeDirHandle('a', { 'a.png': pendingMedia('a.png') }),
+      b: makeDirHandle('b', { 'b.png': pendingMedia('b.png') }),
+    });
+    const pending = scanDirectoryHandle(tree, { maxItems: 1 });
+    await vi.waitFor(() => expect(callbacks).toHaveLength(2));
+    callbacks.forEach(release => release());
+    const { items, stats } = await pending;
+    expect(items).toHaveLength(1);
+    expect(stats).toMatchObject({ found: 1, hitLimit: true });
+  });
   it('decompresses LZ4 blocks with literals and overlapping matches', () => {
     // 4 literal bytes "ABCD" (token 0x40 + 4), then match offset=4, len=4+4=8 -> "ABCDABCDABCD" (12 bytes)
     const compressed = new Uint8Array([0x44, 65, 66, 67, 68, 4, 0]);
@@ -481,6 +500,16 @@ describe('Wallpaper Engine project.json and scene.pkg / LZ4 / TEXB parser', () =
     expect(extracted?.kind).toBe('scene-image');
     expect(extracted?.width).toBe(4);
     expect(extracted?.height).toBe(4);
+  });
+
+  it('reports the encoded dimensions when a portrait texture exceeds the long-edge cap', async () => {
+    const rgba = new Uint8Array(100 * 4800 * 4).fill(192);
+    const tex = buildSyntheticTex({ ver: 3, format: 0, w: 100, h: 4800, payload: rgba });
+    const pkg = buildSyntheticPkg([{ path: 'materials/background.tex', data: tex }]);
+    const encode = vi.fn(async () => new Blob(['encoded'], { type: 'image/webp' }));
+    const extracted = await extractSceneFromPkg(pkg, encode);
+    expect(encode).toHaveBeenCalledWith(expect.any(Uint8ClampedArray), 100, 4800);
+    expect(extracted).toMatchObject({ width: 80, height: 3840 });
   });
 
   it('parses legacy TEXV0004 headers and prefers opaque background over larger transparent foreground', async () => {

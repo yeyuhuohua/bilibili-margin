@@ -59,6 +59,37 @@ try {
   assert.equal(await page.locator('#margin-root .lb').count(), 0, 'ctrl-click does not open the viewer');
   await tab.close();
   results.push('ctrl-click still opens the original image in a new tab');
+
+  await ctx.addCookies([{ name: 'bili_jct', value: 'fixture-only', domain: '.bilibili.com', path: '/' }]);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let sent = 0;
+  await page.route('**/upload_bfs', async route => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: { code: 0, data: { image_url: PICS[0], image_width: 16, image_height: 16 } } });
+  });
+  await page.route('**/x/v2/reply/add', route => {
+    sent++;
+    return route.fulfill({ json: { code: 0, data: { reply } } });
+  });
+  const editor = card.getByRole('textbox', { name: '发表评论' });
+  await editor.fill('另一个离线草稿');
+  await editor.evaluate(el => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([1, 2, 3])], 'fixture.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await card.getByRole('button', { name: '发布', exact: true }).click();
+  await started.promise;
+  const oldCard = await card.elementHandle();
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  assert.equal(await oldCard.evaluate(el => el.isConnected), false);
+  const response = page.waitForResponse(r => r.url().endsWith('/upload_bfs'));
+  release.resolve();
+  await response;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(sent, 0, 'the response of an upload in a discarded card cannot publish a reply');
+  results.push('replacing the card during upload prevents publishing from the discarded editor');
   assert.deepEqual(errors, []);
   results.forEach((result) => console.log('PASS ' + result));
 } finally {

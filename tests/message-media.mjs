@@ -161,7 +161,10 @@ try{
     assert(await page.locator(`${root} .wh-log`).getByText('历史加载期间的新消息',{exact:true}).isVisible());
   });
   await check('light theme and emoji panel fit the viewport',async()=>{
-    await page.setViewportSize({width:1280,height:800});await page.locator(`${root} [aria-label^="切换到"]`).click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const theme = page.locator(`${root} .top`).getByRole('switch');
+    await theme.click();
+    await theme.and(page.locator(`${root} .app[data-theme="light"] .top button[aria-checked="false"][data-progress="1.0000"]:not(.moving)`)).waitFor();
     await page.locator(`${root} [aria-label="选择表情"]`).click();await panel.getByRole('button',{name:'[tv_doge]',exact:true}).waitFor();
     const r=await panel.boundingBox();assert(r.x>=0&&r.y>=0&&r.x+r.width<=1281&&r.y+r.height<=801);await page.screenshot({path:join(out,'message-emojis-light.png')});
   });
@@ -185,6 +188,22 @@ try{
       assert.equal(await svg.getAttribute('aria-hidden'),'true');
       assert.equal(await svg.getAttribute('focusable'),'false');
     }
+  });
+  await check('narrow layout gives both the session list and active chat a full row', async () => {
+    await page.setViewportSize({ width: 480, height: 820 });
+    const layout = await page.locator(`${root} .wh`).evaluate(el => {
+      const list = el.querySelector('.wh-list').getBoundingClientRect();
+      const chat = el.querySelector('.wh-chat').getBoundingClientRect();
+      return { listX: list.x, chatX: chat.x, listWidth: list.width, chatWidth: chat.width, listBottom: list.bottom, chatTop: chat.top };
+    });
+    writeFileSync(join(out, 'narrow-layout.json'), JSON.stringify(layout, null, 2));
+    assert.equal(layout.listX, layout.chatX);
+    assert.equal(layout.listWidth, layout.chatWidth);
+    assert(layout.listBottom <= layout.chatTop);
+    const draft = '窄屏仍可编辑私信';
+    await input.fill(draft);
+    assert.equal(await draftValue(input), draft);
+    assert(await send.isEnabled());
   });
   assert.deepEqual(errors,[]);
 }finally{writeFileSync(join(out,'results.json'),JSON.stringify({results,sent,attempts,uploads,errors,scope:'offline mocked requests only'},null,2));await ctx.close();}

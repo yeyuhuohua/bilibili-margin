@@ -1,3 +1,7 @@
+/**
+ * Modal-layer focus management: scopes focus for stacked overlays such as Sheet, drawers, and the video modal — inert-isolates sibling nodes, Tab cycling, Esc close, and focus restoration on close.
+ * Maintains a global scope stack to support nested layers; open context menus, toasts, and the minimized video dock are companion elements and are not isolated.
+ */
 interface Scope {
   layer: HTMLElement;
   close(): void;
@@ -82,7 +86,9 @@ export function containModalFocus(layer: HTMLElement, panel: HTMLElement, close:
   else document.addEventListener('keydown', escape);
   document.addEventListener('focusin', refocus, true);
   const frame = requestAnimationFrame(() => { if (top() === scope) panel.focus({ preventScroll: true }); });
-  return () => {
+  const onDispose = () => release(false);
+  document.addEventListener('margin:page-dispose', onDispose, { once: true });
+  function release(restoreFocus: boolean): void {
     const index = scopes.indexOf(scope);
     if (index < 0) return;
     const wasTop = top() === scope;
@@ -92,10 +98,12 @@ export function containModalFocus(layer: HTMLElement, panel: HTMLElement, close:
     if (nested) window.removeEventListener('keydown', escape, true);
     else document.removeEventListener('keydown', escape);
     document.removeEventListener('focusin', refocus, true);
+    document.removeEventListener('margin:page-dispose', onDispose);
     scope.restoreSiblings();
-    if (wasTop) {
+    if (wasTop && restoreFocus) {
       top()?.isolate();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     }
-  };
+  }
+  return () => release(true);
 }

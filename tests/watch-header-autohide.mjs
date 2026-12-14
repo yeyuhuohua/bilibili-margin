@@ -1,6 +1,6 @@
 // #258 播放页固定顶栏下滚自动隐藏：默认关闭保持现状；开启后下滚收起并放行点击，上滚 / 回到顶部 / 移到顶缘 / 打开抽屉恢复；减少动画时无过渡。
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, expect } from 'playwright/test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -62,7 +62,8 @@ try {
   assert.equal(await sw.getAttribute('aria-checked'), 'false');
   await sw.click();
   await page.waitForFunction(() => document.getElementById('margin-watch-top').shadowRoot.querySelector('[aria-label="顶栏下滚自动隐藏"]')?.getAttribute('aria-checked') === 'true');
-  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get('margin:settings'))['margin:settings'].watchHeaderHide), true);
+  await expect.poll(() => worker.evaluate(async () =>
+    (await chrome.storage.local.get('margin:settings'))['margin:settings'].watchHeaderHide)).toBe(true);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await page.mouse.move(800, 400);
@@ -204,12 +205,43 @@ try {
   // 拉回正常桌面尺寸后自动恢复顶栏与顶部留白
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.waitForFunction(() => !document.documentElement.classList.contains('margin-watch-compact'));
-  await page.waitForTimeout(260);
+  // Attribute changes precede the first painted frame of the desktop transition.
+  await page.locator('#margin-watch-top .top').evaluate(async top => {
+    const transitions = top.getAnimations().filter(a => a instanceof CSSTransition);
+    await Promise.all(transitions.map(a => a.finished));
+  });
   const restoredDesktop = await headerState(page);
+  assert.equal(restoredDesktop.opacity, 1);
+  assert.equal(restoredDesktop.topBottom, 72);
   assert.equal(restoredDesktop.hiddenAttr, false);
   assert.equal(restoredDesktop.searchClickable, true);
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.video-container-v1')).paddingTop), '96px');
   results.push('compact popup window auto-hides watch header, reveals on top edge, and restores on desktop resize');
+
+  const disposed = await page.evaluate(async () => {
+    const root = document.getElementById('margin-watch-top').shadowRoot;
+    const tooltipCount = root.querySelectorAll('.tt').length;
+    const menu = root.querySelector('.fm');
+    menu.querySelector('.fm-bar').click();
+    document.dispatchEvent(new Event('margin:page-dispose'));
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    return {
+      tooltipCount,
+      remainingTooltips: root.querySelectorAll('.tt').length,
+      menuOpen: menu.dataset.open,
+    };
+  });
+  assert(disposed.tooltipCount > 0, 'the fixture must mount a tooltip before disposal');
+  assert.equal(disposed.remainingTooltips, 0, 'document disposal removes the watch tooltips');
+  assert.equal(disposed.menuOpen, 'true', 'document disposal removes the menu outside-pointer listener');
+  await page.setViewportSize({ width: 520, height: 320 });
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await page.locator('html').evaluate(el => el.classList.contains('margin-watch-compact')), false,
+    'document disposal disconnects watch header resize handlers');
+  results.push('document disposal removes tooltip and menu bindings and stops header resize updates');
 
   assert.deepEqual(errors, []);
   results.forEach((r) => console.log('PASS ' + r));

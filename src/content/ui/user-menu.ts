@@ -1,3 +1,7 @@
+/**
+ * Avatar user menu: a port of 21st "ID Card Lanyard" — a Verlet lanyard hangs a swingable, flippable ID card from the avatar;
+ * the front shows level / membership / coins, the back shows a barcode, the personal-space QR code, and every entry of the native menu. No Google Fonts (all site-bundled fonts); the QR code library is lazy-loaded on demand.
+ */
 import { type BiliId } from '../../shared/json';
 import { loadSettings, onSettingsChange, type Settings } from '../../shared/settings';
 import { account, accountStat, dynamicUpdates, logout, resetDynamicBaseline, unreadTotal, type Account } from '../api/account';
@@ -73,7 +77,7 @@ const syncSettings = (s: Settings) => {
 loadSettings().then(syncSettings).catch(() => {});
 onSettingsChange(syncSettings);
 
-export function createUserMenu(a: Account): HTMLElement {
+export function createUserMenu(a: Account, signal: AbortSignal): HTMLElement {
   const face = (px: number) => `${a.face}@${px}w_${px}h_1c.webp`;
   const trigger = h('a', { class: 'user in', href: `https://space.bilibili.com/${a.mid}`, target: '_blank', rel: 'noopener', 'aria-haspopup': 'dialog', 'aria-label': a.name },
     h('img', { src: face(80), alt: '', referrerpolicy: 'no-referrer' }));
@@ -85,11 +89,11 @@ export function createUserMenu(a: Account): HTMLElement {
     built = true;
     wrap.removeEventListener('pointerenter', first);
     wrap.removeEventListener('focusin', first);
-    mountCard(a, wrap, trigger, face);
+    mountCard(a, wrap, trigger, face, signal);
     wrap.dispatchEvent(e.type === 'focusin' ? new FocusEvent('focusin', e as FocusEvent) : new PointerEvent('pointerenter', e as PointerEvent));
   };
-  wrap.addEventListener('pointerenter', first);
-  wrap.addEventListener('focusin', first);
+  wrap.addEventListener('pointerenter', first, { signal });
+  wrap.addEventListener('focusin', first, { signal });
   return wrap;
 }
 
@@ -126,7 +130,7 @@ function getBeadSprite(dark: boolean): HTMLCanvasElement | null {
   return c;
 }
 
-function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (px: number) => string): void {
+function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (px: number) => string, signal: AbortSignal): void {
   registerUmProps();
   /* ── 卡面 ───────────────────────────────────────── */
   const space = `https://space.bilibili.com/${a.mid}`;
@@ -180,7 +184,7 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
   const dot = (label: string, ic: string, href: string) => h('a', { href, target: '_blank', rel: 'noopener', title: label, 'aria-label': label }, icon(ic));
   const out = h('button', { class: 'idcl-out', type: 'button' }, icon(ICONS.exit), h('span', {}, '退出登录'));
   out.addEventListener('click', async () => {
-    if (!confirm('退出当前 B 站账号？')) return;
+    if (signal.aborted || out.hasAttribute('aria-disabled') || !confirm('退出当前 B 站账号？')) return;
     out.setAttribute('aria-disabled', 'true');
     if (await logout()) location.reload(); else out.removeAttribute('aria-disabled');
   });
@@ -241,14 +245,21 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
   let mouse = { x: -9999, y: -9999 };
   let raf = 0, isOpen = false, dpr = 1, t = 0, restX = 0, gx = 0, restAngle = 0;
   let triggerBounds: LanyardBounds, cardBounds: LanyardBounds, triggerBoundsDirty = false;
+  let badgeGeneration = 0;
+  const refreshBadges = () => {
+    const generation = ++badgeGeneration;
+    const update = (element: HTMLElement, value: number) => {
+      if (!signal.aborted && msgRemind && isOpen && generation === badgeGeneration) mark(element, value);
+    };
+    unreadTotal().then((v) => update(unreadN, v)).catch(() => {});
+    dynamicUpdates().then((v) => update(dynN, v)).catch(() => {});
+  };
   const syncMsgRemind = (on: boolean) => {
     if (!on) {
+      badgeGeneration++;
       unreadN.textContent = '—'; unreadN.classList.remove('hot');
       dynN.textContent = '—'; dynN.classList.remove('hot');
-    } else if (isOpen) {
-      unreadTotal().then((v) => mark(unreadN, v)).catch(() => {});
-      dynamicUpdates().then((v) => mark(dynN, v)).catch(() => {});
-    }
+    } else if (isOpen) refreshBadges();
   };
   msgCards.add(syncMsgRemind);
 
@@ -591,7 +602,7 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
   let stopDragMotion: (() => void) | undefined;
   const open = () => {
     clearTimeout(t);
-    if (isOpen) return;
+    if (isOpen || signal.aborted) return;
     isOpen = true;
     overControl = false;
     away = false;
@@ -629,10 +640,8 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     const now = performance.now(); clock.reset(now); loop(now);
     wrap.setAttribute('data-open', '');
     // 未读和新动态每次打开都刷新（会变）；关闭消息提醒时两者都不请求
-    if (msgRemind) {
-      unreadTotal().then((v) => mark(unreadN, v)).catch(() => {});
-      dynamicUpdates().then((v) => mark(dynN, v)).catch(() => {});
-    } else {
+    if (msgRemind) refreshBadges();
+    else {
       unreadN.textContent = '—'; unreadN.classList.remove('hot');
       dynN.textContent = '—'; dynN.classList.remove('hot');
     }
@@ -640,6 +649,20 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
       loaded = true;
       accountStat().then((s) => { following.textContent = fmtCount(s.following); follower.textContent = fmtCount(s.follower); }).catch(() => { loaded = false; });
     }
+  };
+  let closeTimer = 0;
+  const detach = () => {
+    stage.hidden = true;
+    cancelAnimationFrame(raf);
+    raf = 0;
+    removeEventListener('pointermove', onMove);
+    removeEventListener('pointerup', onUp);
+    removeEventListener('pointercancel', onOut);
+    removeEventListener('resize', resize); removeEventListener('resize', wake);
+    removeEventListener('scroll', onScroll, true);
+    removeEventListener('blur', onOut);
+    removeEventListener('keydown', esc);
+    document.removeEventListener('visibilitychange', onVisibility);
   };
   const close = () => {
     if (!isOpen || dragging) return;
@@ -650,20 +673,8 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     cancelAnimationFrame(raf); raf = 0;
     wrap.removeAttribute('data-open');
     stage.classList.add('idcl-leaving');
-    window.setTimeout(() => {
-      if (isOpen) return;
-      stage.hidden = true;
-      cancelAnimationFrame(raf);
-      raf = 0;
-      removeEventListener('pointermove', onMove);
-      removeEventListener('pointerup', onUp);
-      removeEventListener('pointercancel', onOut);
-      removeEventListener('resize', resize); removeEventListener('resize', wake);
-      removeEventListener('scroll', onScroll, true);
-      removeEventListener('blur', onOut);
-      removeEventListener('keydown', esc);
-      document.removeEventListener('visibilitychange', onVisibility);
-    }, 220);
+    clearTimeout(closeTimer);
+    closeTimer = window.setTimeout(() => { if (!isOpen) detach(); }, 220);
   };
   const scheduleClose = () => { clearTimeout(t); t = window.setTimeout(close, 500); };
 
@@ -678,6 +689,15 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
   };
   wrap.addEventListener('keydown', esc);
   card.addEventListener('keydown', esc);
+  signal.addEventListener('abort', () => {
+    msgCards.delete(syncMsgRemind);
+    dragging = false;
+    close();
+    clearTimeout(t);
+    clearTimeout(closeTimer);
+    detach();
+    stage.remove();
+  }, { once: true });
 }
 
 function svgCheck(): SVGElement {

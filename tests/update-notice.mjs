@@ -7,11 +7,13 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { installMocks } from './mocks.mjs';
 
-const out=resolve('delivery/update-notice');mkdirSync(out,{recursive:true});
-const folder=resolve('dist');
+const out=resolve(process.env.SMOKE_OUT || 'delivery/update-notice');mkdirSync(out,{recursive:true});
+const folder=resolve(process.env.SMOKE_EXT || 'dist');
 const manifest=JSON.parse(readFileSync(join(folder,'manifest.json'),'utf8'));
 const current=manifest.version,display=manifest.version_name;
-const section=readFileSync('CHANGELOG.md','utf8').split(/^## /m).find(s=>s.startsWith(`[v${display}]`));
+const {version_name: formalDisplay}=JSON.parse(readFileSync('public/manifest.json','utf8'));
+const section=readFileSync('CHANGELOG.md','utf8').split(/^## /m).find(s=>s.startsWith(`[v${formalDisplay}]`));
+assert(section, `missing formal changelog entry v${formalDisplay}`);
 const notes=[...section.matchAll(/^- (.+)/gm)].map(m=>m[1].trim());
 const built=await build({configFile:false,publicDir:false,logLevel:'error',build:{write:false,minify:false,lib:{entry:'src/background/updates.ts',name:'updateProbe',formats:['iife']}}});
 const handler=(Array.isArray(built)?built[0]:built).output.find(x=>x.type==='chunk').code;
@@ -45,7 +47,7 @@ try {
     await history.locator('summary').click();
     const picker = history.getByRole('combobox', { name: '公告版本' });
     await picker.waitFor();
-    assert((await picker.inputValue()).startsWith('v'+display+' · '));
+    assert((await picker.inputValue()).startsWith('v'+formalDisplay+' · '));
     await picker.click();
     const options = history.getByRole('option');
     assert(await options.count() > 100);
@@ -55,7 +57,7 @@ try {
     await picker.fill('no-such-version');
     await history.getByText('没有匹配的版本').waitFor();
     await picker.press('Escape');
-    assert((await picker.inputValue()).startsWith('v'+display+' · '));
+    assert((await picker.inputValue()).startsWith('v'+formalDisplay+' · '));
     const article = history.getByRole('article', { name: '公告内容' });
     assert((await article.innerText()).trim().length > 0);
     await picker.click();

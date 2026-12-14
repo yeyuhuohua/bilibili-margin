@@ -1,3 +1,7 @@
+/**
+ * Renders the Flux background with WebGPU compute and the vgpu library. The background layer lazily
+ * loads flux.js and uses the renderer's canvas as a WebGL texture, with a WebGL fallback.
+ */
 import { compute, draw, effect, frame, init, storage, surface, target, type Gpu, type InitOptions, type Surface, type Target } from 'vgpu';
 import simWgsl from './sim.wgsl';
 import dotsWgsl from './dots.wgsl';

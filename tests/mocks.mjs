@@ -69,8 +69,13 @@ export const voteMock = {
     ],
     my_votes: [],
   },
-  reset() { this.casts.length = 0; this.info.my_votes = []; this.info.choice_cnt = 1; this.info.end_time = String(Math.floor(Date.now() / 1000) + 3 * 86400); },
+  reset() {
+    this.casts.length = 0;
+    Object.assign(this.info, structuredClone(initialVote));
+    this.info.end_time = String(Math.floor(Date.now() / 1000) + 3 * 86400);
+  },
 };
+const initialVote = structuredClone(voteMock.info);
 /** 列表里的投票动态：MAJOR_TYPE_OPUS，正文节点里带 RICH_TEXT_NODE_TYPE_VOTE（和线上一致） */
 export function feedVoteItem(id = 900900, voteId = '22363918') {
   const item = feedItem(7, 'word');

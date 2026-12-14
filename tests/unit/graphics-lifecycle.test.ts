@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../../src/shared/settings';
-import { BackgroundLayer } from '../../src/content/bg/background';
+import { BackgroundLayer, compressImage } from '../../src/content/bg/background';
 import { GateFlow } from '../../src/content/bg/gate';
 import { WatchHdrController } from '../../src/content/ui/watch-hdr';
 
@@ -27,11 +27,11 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', win.addEventListener.bind(win));
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
-  vi.stubGlobal('ResizeObserver', class { observe() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('innerWidth', 640);
   vi.stubGlobal('innerHeight', 480);
   vi.stubGlobal('localStorage', { getItem: () => null });
-  vi.stubGlobal('chrome', { storage: { onChanged: { addListener: vi.fn() }, local: { get: async () => ({}) } },
+  vi.stubGlobal('chrome', { storage: { onChanged: { addListener: vi.fn(), removeListener: vi.fn() }, local: { get: async () => ({}) } },
     runtime: { getURL: () => './flux/index' } });
   context.mockReturnValue(gl);
   vi.stubGlobal('document', Object.assign(new EventTarget(), { createElement: () => Object.assign(new EventTarget(), {
@@ -75,6 +75,89 @@ it('stops frames after losing the WebGL context and resumes on restoration', asy
   canvas.dispatchEvent(new Event('webglcontextrestored'));
   expect(layer.el.dataset.mode).toBe('fixed');
   expect(requestAnimationFrame).toHaveBeenCalledTimes(2);
+});
+
+it('pauses background frames while cached and permanently releases the layer on page disposal', async () => {
+  const layer = new BackgroundLayer();
+  const cfg = { ...DEFAULTS.bg, mode: 'fixed', shader: 'silk' } as const;
+  const pageEvent = (name: string) => win.dispatchEvent(Object.assign(new Event(name), { persisted: true }));
+  await layer.apply(cfg, 'light');
+  pageEvent('pagehide');
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(requestAnimationFrame).toHaveBeenCalledOnce();
+  pageEvent('pageshow');
+  expect(requestAnimationFrame).toHaveBeenCalledTimes(2);
+
+  document.dispatchEvent(new Event('margin:page-dispose'));
+  expect(chrome.storage.onChanged.removeListener).toHaveBeenCalledWith(
+    vi.mocked(chrome.storage.onChanged.addListener).mock.calls[0][0]);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await layer.apply(cfg, 'dark');
+  expect(requestAnimationFrame).toHaveBeenCalledTimes(2);
+  expect(layer.shader).toBeNull();
+});
+
+it('cancels both lens and loop frames and ignores late callbacks across page transitions', async () => {
+  const callbacks: FrameRequestCallback[] = [];
+  vi.mocked(requestAnimationFrame).mockImplementation(callback => callbacks.push(callback));
+  const layer = new BackgroundLayer();
+  const attributes = new Set<string>();
+  const lens = document.createElement('div');
+  lens.toggleAttribute = (name, force) => force ? !!attributes.add(name) : (attributes.delete(name), false);
+  lens.hasAttribute = name => attributes.has(name);
+  const cfg = { ...DEFAULTS.bg, mode: 'fixed', shader: 'silk' } as const;
+  await layer.apply(cfg, 'light');
+  layer.setLens(lens);
+  expect(lens.hasAttribute('data-lens')).toBe(true);
+  const draw = vi.spyOn(layer as unknown as { draw: FrameRequestCallback }, 'draw').mockImplementation(() => {});
+  const transition = (name: string) => win.dispatchEvent(Object.assign(new Event(name), { persisted: true }));
+
+  layer.redraw();
+  expect(callbacks).toHaveLength(2);
+  transition('pagehide');
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(1);
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(2);
+  callbacks[0](50);
+  callbacks[1](50);
+  layer.redraw();
+  expect(callbacks).toHaveLength(2);
+  expect(draw).not.toHaveBeenCalled();
+
+  transition('pageshow');
+  layer.redraw();
+  expect(callbacks).toHaveLength(4);
+  callbacks[0](55);
+  callbacks[1](55);
+  layer.redraw();
+  expect(callbacks).toHaveLength(4);
+  expect(draw).not.toHaveBeenCalled();
+
+  document.dispatchEvent(new Event('margin:page-dispose'));
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(3);
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(4);
+  callbacks[2](60);
+  callbacks[3](60);
+  layer.redraw();
+  expect(callbacks).toHaveLength(4);
+  expect(draw).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('releases the uploaded bitmap when canvas encoding fails=%s', async fail => {
+  const bitmap = { width: 120, height: 240, close: vi.fn() };
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
+  context.mockReturnValue({ drawImage: vi.fn() });
+  vi.spyOn(document, 'createElement').mockReturnValue({
+    getContext: context,
+    toDataURL: () => {
+      if (fail) throw new Error('encode failed');
+      return 'data:image/jpeg;base64,fixture';
+    },
+  } as unknown as HTMLCanvasElement);
+  const upload = compressImage(new File(['fixture'], 'background.png'));
+  if (fail) await expect(upload).rejects.toThrow('encode failed');
+  else await expect(upload).resolves.toBe('data:image/jpeg;base64,fixture');
+  expect(bitmap.close).toHaveBeenCalledOnce();
 });
 
 it.each(['image', 'off'] as const)('unbinds Gate clicks in %s mode and rebinds once on return', async mode => {
@@ -155,4 +238,11 @@ it('retries a lost HDR device twice for the active video, then keeps the CSS fal
   hdr.sync(video);
   await vi.advanceTimersByTimeAsync(5000);
   expect(requestDevice).toHaveBeenCalledTimes(3);
+  document.dispatchEvent(new Event('margin:page-dispose'));
+  expect(classes.has('m-hdr-fallback')).toBe(false);
+  hdr.sync(video);
+  win.dispatchEvent(new Event('pageshow'));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(requestDevice).toHaveBeenCalledTimes(3);
+  expect(classes.has('m-hdr-fallback')).toBe(false);
 });

@@ -1,3 +1,7 @@
+/**
+ * Comment input toolbar: emoji picker (commentEmojiTools, reused by the message editor), @ mention of followed uploaders,
+ * paste / upload images (up to 9), passing mentions and pictures fields back on publish.
+ */
 import { type BiliId } from '../../shared/json';
 import { searchFollowing } from '../api/dyn';
 import { nav } from '../api/http';
@@ -127,7 +131,10 @@ export function commentTools(input: HTMLTextAreaElement, say: (text: string) => 
   el.addEventListener('keydown', e => { if (e.key === 'Escape') { close(); input.focus({ preventScroll: true }); } });
   return { el, hasPictures: () => images.length > 0, async fields(message: string) {
     const mapped = Object.fromEntries([...mentions].filter(([name]) => (message + ' ').includes('@' + name + ' ')));
-    for (const image of images) image.uploaded ??= await uploadDynamicImage(image.file, 'new_dyn');
+    for (const image of images) {
+      image.uploaded ??= await uploadDynamicImage(image.file, 'new_dyn');
+      if (!el.isConnected) return null;
+    }
     return { mentions: mapped, pictures: images.map(image => image.uploaded!) };
   }, clear() { mentions.clear(); images.forEach(revokeItem); images.length = 0; paintFiles(); close(); } };
 }

@@ -1,3 +1,7 @@
+/**
+ * Shows built-in release notes for the installed extension version and links to historical notes and
+ * the full changelog. Records acknowledgement in local storage when the user confirms.
+ */
 import { UPDATE_PENDING, UPDATE_SEEN } from '../../shared/updates';
 import { h } from '../dom';
 import { createSheet, type Sheet } from './sheet';

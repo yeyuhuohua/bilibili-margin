@@ -1,3 +1,8 @@
+/**
+ * Arranges the native comments and recommendation panels in HD watch mode. Moves the existing comment
+ * node after hydration to preserve its Shadow DOM and drafts, and restores the native layout in
+ * wide, fullscreen, and compact viewing modes.
+ */
 import type { Settings } from '../../shared/settings';
 import { every } from '../sched';
 

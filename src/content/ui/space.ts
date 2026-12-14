@@ -1,3 +1,7 @@
+/**
+ * Personal space page (SpaceApp): cover + editor-style identity bar + tabs for videos / dynamics / favorites etc., mounted on PageShell and reusing its drawers.
+ * Includes charging-exclusive filtering, upload search, collections and public favorites, and follow actions; the grid / list layout preference is stored in localStorage.
+ */
 import { positiveId, type BiliId } from '../../shared/json';
 import { saveSettings, type Settings } from '../../shared/settings';
 import { invalidateFollowStatus } from '../api/follow-status';
@@ -253,22 +257,39 @@ export class SpaceApp {
     const followBtn = h('button', { class: `sp-follow${i.isFollowing ? ' on' : ''}`, type: 'button' }, i.isFollowing ? '已关注' : '+ 关注');
     // v0.49：已关注时点按钮弹菜单（设置分组 / 取消关注），不再一点就取关；关注成功后直接弹出分组；「⋯」里可以拉黑
     const menu = h('div', { class: 'sp-menu', role: 'menu', hidden: '' });
-    const closeMenu = () => { menu.hidden = true; document.removeEventListener('pointerdown', outside, true); };
+    let menuRevision = 0;
+    const closeMenu = () => {
+      menuRevision++;
+      menu.hidden = true;
+      document.removeEventListener('pointerdown', outside, true);
+    };
+    document.addEventListener('margin:page-dispose', closeMenu, { once: true });
     const outside = (e: Event) => { if (!e.composedPath().some((n) => n === menu || n === followBtn || n === moreBtn)) closeMenu(); };
     let menuTrigger = followBtn;
     const openMenu = (nodes: Node[]) => {
+      const revision = ++menuRevision;
       menu.dataset.anchor = menuTrigger === moreBtn ? 'end' : 'start';
       menu.replaceChildren(...nodes);
       menu.hidden = false;
-      setTimeout(() => document.addEventListener('pointerdown', outside, true));
+      document.addEventListener('pointerdown', outside, true);
+      return revision;
     };
     menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); menuTrigger.focus(); } });
     const item = (label: string, fn: () => void, danger = false) => h('button', { class: `sp-mi${danger ? ' danger' : ''}`, type: 'button', role: 'menuitem', onclick: fn }, label);
     const setFollowing = (on: boolean) => { invalidateFollowStatus(i.mid); followBtn.classList.toggle('on', on); followBtn.textContent = on ? '已关注' : '+ 关注'; };
     const groups = async () => {
       const token = csrf();
-      openMenu([h('div', { class: 'sp-mh' }, '设置分组'), h('div', { class: 'sp-mload' }, '加载中…')]);
-      const [tags, mine] = await Promise.all([followTags(), userTags(i.mid)]);
+      const heading = h('div', { class: 'sp-mh' }, '设置分组');
+      const revision = openMenu([heading, h('div', { class: 'sp-mload', role: 'status' }, '加载中…')]);
+      const result = await Promise.all([followTags(), userTags(i.mid)]).catch(() => null);
+      if (revision !== menuRevision || !menu.isConnected) return;
+      if (!result) {
+        const retry = item('重试', () => { void groups(); });
+        menu.replaceChildren(heading, h('div', { class: 'sp-mload', role: 'status' }, '分组加载失败'), retry);
+        retry.focus();
+        return;
+      }
+      const [tags, mine] = result;
       const picked = new Set(mine);
       const boxes = tags.map((t) => {
         const cb = h('input', { type: 'checkbox' }) as HTMLInputElement;
@@ -280,10 +301,11 @@ export class SpaceApp {
       save.addEventListener('click', async () => {
         save.setAttribute('disabled', '');
         const ok = await setUserTags(i.mid, [...picked], token).catch(() => false);
+        if (revision !== menuRevision) return;
         toast(this.shell.app, ok ? (picked.size ? '已设置分组' : '已移到默认分组') : '设置失败，请稍后再试');
         if (ok) closeMenu(); else save.removeAttribute('disabled');
       });
-      openMenu([h('div', { class: 'sp-mh' }, '设置分组'), boxes.length ? h('div', { class: 'sp-mlist' }, ...boxes) : h('div', { class: 'sp-mload' }, '还没有自建分组，未选即默认分组'), h('div', { class: 'sp-mfoot' }, save)]);
+      menu.replaceChildren(heading, boxes.length ? h('div', { class: 'sp-mlist' }, ...boxes) : h('div', { class: 'sp-mload' }, '还没有自建分组，未选即默认分组'), h('div', { class: 'sp-mfoot' }, save));
       (menu.querySelector('input,button') as HTMLElement | null)?.focus();
     };
     followBtn.setAttribute('aria-haspopup', 'menu');

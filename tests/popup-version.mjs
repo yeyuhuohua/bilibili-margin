@@ -10,7 +10,8 @@ mkdirSync(out, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 const lock = readFileSync('pnpm-lock.yaml', 'utf8');
-assert.equal(manifest.version, pkg.version);
+const expectedVersion = pkg.marginLocalRevision == null ? pkg.version : pkg.version + '.' + pkg.marginLocalRevision;
+assert.equal(manifest.version, expectedVersion);
 assert.match(lock, /^lockfileVersion: /m);
 assert.match(lock, /^importers:/m);
 const parts = manifest.version.split('.').map(Number);
@@ -24,18 +25,18 @@ let release, requests = 0;
 try {
   await context.route('https://api.github.com/repos/jiuyang5354/bilibili-margin/releases/latest', route => {
     requests++;
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(release) });
+    return route.fulfill({ json: release, headers: { 'access-control-allow-origin': '*' } });
   });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': { privacyExternal: true } }));
   const page = await context.newPage();
   const popup = `chrome-extension://${new URL(worker.url()).hostname}/popup.html`;
   for (const [name, tag, label, update] of [
-    ['current-release', manifest.version, `v${manifest.version_name || manifest.version}`, false],
+    ['current-release', pkg.version, `v${(manifest.version_name || manifest.version).split('.').slice(0, 3).join('.')}`, false],
     ['older-release', '0.52.0', 'v0.52.0', false],
     ['newer-display-name', nextVersion, `Preview ${nextVersion}`, true],
   ]) {
-    release = { tag_name: `v${tag}`, name: label, html_url: `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${tag}` };
+    release = { tag_name: `v${tag}`, name: label, html_url: `https://github.com/jiuyang5354/bilibili-margin/releases/tag/v${tag}`, draft: false, prerelease: false };
     await worker.evaluate(() => chrome.storage.local.remove('margin:update-check'));
     const before = requests;
     await page.goto(popup);
@@ -60,5 +61,16 @@ try {
   assert.equal(await page.locator('#updv').textContent(), `v${nextVersion}`);
   assert.equal(requests, before);
   results.push('legacy-cache'); console.log('PASS legacy-cache');
+  await page.getByText('更新提醒已关闭，可在设置里开启', { exact: true }).waitFor();
+  const setIntervalHours = hours => worker.evaluate(async hours => {
+    const key = 'margin:settings';
+    const old = (await chrome.storage.local.get(key))[key];
+    await chrome.storage.local.set({ [key]: { ...old, updateInterval: hours } });
+  }, hours);
+  await setIntervalHours(24);
+  await page.getByText('更新提醒：每天', { exact: true }).waitFor({ timeout: 4000 });
+  await setIntervalHours(0);
+  await page.getByText('更新提醒已关闭，可在设置里开启', { exact: true }).waitFor({ timeout: 4000 });
+  results.push('live-update-interval'); console.log('PASS live-update-interval');
   await page.screenshot({ path: join(out, 'popup.png') });
 } finally { writeFileSync(join(out, 'results.json'), JSON.stringify({ version: manifest.version, display: manifest.version_name, results }, null, 2)); await context.close(); }

@@ -1,3 +1,7 @@
+/**
+ * History page HistoryApp: day-grouped timeline (plus a grid view close to the native site), with category filtering,
+ * keyword search, pause recording, single-item delete and clear all; dynamically exported by pages/history.ts per route.
+ */
 import { type BiliId } from '../../shared/json';
 import { parseVideoUrl } from '../../shared/video-modal';
 import type { Settings } from '../../shared/settings';
@@ -5,6 +9,7 @@ import { openBili } from '../navigation';
 import { nav } from '../api/http';
 import { clearHistory, deleteHistory, historyList, historyPaused, historySearch, setHistoryPaused, type Cursor, type HistItem, type HistKind } from '../api/history';
 import { bvidFromHref } from '../tags';
+import { onPersonalDispose } from '../api/account';
 import { dayBucket, fmtDuration, h, icon, ICONS } from '../dom';
 import { segmented, toast } from './controls';
 import { PageShell } from './shell';
@@ -49,37 +54,64 @@ export class HistoryApp {
   private sentinel!: HTMLElement;
   private count!: HTMLElement;
   private total = 0;
+  private readonly lifetime = new AbortController();
 
   constructor(settings: Settings) {
     this.shell = new PageShell(settings, 'hist');
+    const dispose = () => { this.gen++; this.lifetime.abort(); };
+    const signal = this.lifetime.signal;
+    onPersonalDispose(dispose, { once: true, signal });
+    addEventListener('pagehide', e => { if (!e.persisted) dispose(); }, { signal });
     this.render();
   }
 
-  update(s: Settings): void { this.shell.update(s); }
+  update(s: Settings): void { if (!this.lifetime.signal.aborted) this.shell.update(s); }
 
   private render(): void {
     const s = this.shell;
+    const signal = this.lifetime.signal;
+    let recorded = true, savedByUser = false;
     const rec = h('button', { class: 'hi-rec', type: 'button', role: 'switch', 'aria-checked': 'true' }, h('i'), h('span', {}, '记录历史'));
     rec.addEventListener('click', async () => {
-      const on = rec.getAttribute('aria-checked') !== 'true';
+      if (rec.disabled || signal.aborted) return;
+      const on = !recorded;
+      rec.disabled = true;
       rec.setAttribute('aria-checked', String(on));
-      try { await setHistoryPaused(!on); toast(s.app, on ? '已恢复记录观看历史' : '已暂停记录，之后看的视频不会出现在这里'); }
-      catch (e) { rec.setAttribute('aria-checked', String(!on)); toast(s.app, `操作失败：${(e as Error).message}`); }
-    });
-    historyPaused().then((p) => rec.setAttribute('aria-checked', String(!p))).catch(() => { /* 未登录 */ });
+      try {
+        await setHistoryPaused(!on);
+        recorded = on;
+        savedByUser = true;
+        if (!signal.aborted) toast(s.app, on ? '已恢复记录观看历史' : '已暂停记录，之后看的视频不会出现在这里');
+      } catch (e) {
+        if (!signal.aborted) toast(s.app, `操作失败：${(e as Error).message}`);
+      } finally {
+        rec.setAttribute('aria-checked', String(recorded));
+        rec.disabled = false;
+      }
+    }, { signal });
+    historyPaused().then((paused) => {
+      if (savedByUser || signal.aborted) return;
+      recorded = !paused;
+      if (!rec.disabled) rec.setAttribute('aria-checked', String(recorded));
+    }).catch(() => { /* 未登录 */ });
 
     const input = h('input', { class: 'hi-input', type: 'search', placeholder: '搜索标题或 UP 主', enterkeyhint: 'search' });
     let t = 0;
-    input.addEventListener('input', () => { clearTimeout(t); t = window.setTimeout(() => { this.keyword = input.value.trim(); this.reload(); }, 350); });
+    input.addEventListener('input', () => { clearTimeout(t); t = window.setTimeout(() => { this.keyword = input.value.trim(); this.reload(); }, 350); }, { signal });
     const search = h('label', { class: 'hi-search' }, icon(ICONS.search), input);
 
     const clear = h('button', { class: 'ghost small', type: 'button' }, '清空历史');
     clear.addEventListener('click', async () => {
-      if (!confirm('清空全部观看历史？\n清空后无法恢复。')) return;
-      try { await clearHistory(); this.reload(); toast(s.app, '历史记录已清空'); } catch (e) { toast(s.app, `清空失败：${(e as Error).message}`); }
-    });
+      if (clear.disabled || signal.aborted || !confirm('清空全部观看历史？\n清空后无法恢复。')) return;
+      clear.disabled = true;
+      try {
+        await clearHistory();
+        if (!signal.aborted) { this.reload(); toast(s.app, '历史记录已清空'); }
+      } catch (e) { if (!signal.aborted) toast(s.app, `清空失败：${(e as Error).message}`); }
+      finally { clear.disabled = false; }
+    }, { signal });
     this.batchBtn = h('button', { class: 'ghost small hi-batch-btn', type: 'button', 'aria-pressed': 'false' }, '批量管理') as HTMLButtonElement;
-    this.batchBtn.addEventListener('click', () => this.setBatchMode(!this.batchMode));
+    this.batchBtn.addEventListener('click', () => this.setBatchMode(!this.batchMode), { signal });
 
     this.count = h('span', {});
     const seg = segmented<HistKind>(KINDS, this.kind, (v) => { this.kind = v; this.reload(); });
@@ -117,8 +149,9 @@ export class HistoryApp {
     this.sentinel = h('div', { class: 'sentinel' });
     wrap.append(head, bar, this.batchBar, this.list, this.status, this.sentinel);
     s.main.append(wrap);
-    new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) this.load(); }, { root: s.app, rootMargin: '900px 0px' }).observe(this.sentinel);
-    this.shell.filter.onChange(() => this.applyFilters());
+    const pages = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) void this.load(); }, { root: s.app, rootMargin: '900px 0px' });
+    pages.observe(this.sentinel);
+    const stopFilter = this.shell.filter.onChange(() => this.applyFilters());
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !this.batchMode || e.defaultPrevented || e.isComposing) return;
       const t = e.composedPath()[0];
@@ -126,9 +159,11 @@ export class HistoryApp {
       if (s.app.classList.contains('sheeted') || s.app.querySelector('.sheet-layer[data-open="true"], .cp[data-open="true"], .sh-layer[data-open="true"], .vm-layer[data-state="open"], .dw:not([hidden]), .lb')) return;
       e.preventDefault();
       this.setBatchMode(false);
-    });
+    }, { signal });
+    signal.addEventListener('abort', () => { clearTimeout(t); pages.disconnect(); stopFilter(); }, { once: true });
 
     nav().then((n) => {
+      if (signal.aborted) return;
       if (!n?.isLogin) {
         this.done = true;
         this.list.replaceChildren(h('div', { class: 'ms-empty' }, h('p', {}, '登录后查看观看历史'), h('a', { class: 'sp-follow', href: 'https://passport.bilibili.com/login', ...ext }, '去登录')));
@@ -139,6 +174,7 @@ export class HistoryApp {
   }
 
   private reload(): void {
+    if (this.lifetime.signal.aborted) return;
     this.gen++;
     this.selected.clear();
     this.lastCheckedRow = null;
@@ -265,7 +301,7 @@ export class HistoryApp {
   }
 
   private async load(): Promise<void> {
-    if (this.loading || this.done) return;
+    if (this.lifetime.signal.aborted || this.loading || this.done) return;
     this.loading = true;
     const gen = this.gen;
     const sk = Array.from({ length: this.total ? 2 : 5 }, () => h('div', { class: 'hi-row sk' }, h('span', { class: 'hi-time' }), h('i', { class: 'hi-dot' }), h('div', { class: 'hi-card' }, h('span', { class: 'hi-cover' }), h('div', {}, h('div', { class: 'line' }), h('div', { class: 'line short' })))));
@@ -274,12 +310,13 @@ export class HistoryApp {
       let items: HistItem[];
       if (this.keyword) {
         const r = await historySearch(this.keyword, this.page);
+        if (gen !== this.gen) return;
         items = r.list; this.page++; this.done = !r.more;
       } else {
         const r = await historyList(this.kind, this.cursor);
+        if (gen !== this.gen) return;
         items = r.list; this.cursor = r.cursor; this.done = !r.cursor;
       }
-      if (gen !== this.gen) return;
       // 关键词也要能命中视频标签：先预热这批记录的标签
       await this.shell.filter.prepare(items.map((it) => bvidFromHref(it.url)));
       if (gen !== this.gen) return;

@@ -71,14 +71,23 @@ export function liveTv(span: HTMLElement): void {
   canvas.className = 'tv-eyes';
   const gl = canvas.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
   if (!gl) return;
-  const sh = (t: number, src: string) => { const s = gl.createShader(t)!; gl.shaderSource(s, src); gl.compileShader(s); return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null; };
+  const sh = (t: number, src: string) => { const s = gl.createShader(t);
+    if (!s) return null;
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
+    gl.deleteShader(s);
+    return null;
+   };
   const vs = sh(gl.VERTEX_SHADER, VERT), fs = sh(gl.FRAGMENT_SHADER, FRAG);
-  if (!vs || !fs) return;
-  const prog = gl.createProgram()!;
+  const prog = vs && fs && gl.createProgram();
+  if (!vs || !fs || !prog) { gl.deleteShader(vs); gl.deleteShader(fs); return; }
   gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+  gl.deleteShader(vs); gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl.deleteProgram(prog); return; }
+  const buffer = gl.createBuffer();
+  if (!buffer) { gl.deleteProgram(prog); return; }
   gl.useProgram(prog);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
   const loc = gl.getAttribLocation(prog, 'a');
   gl.enableVertexAttribArray(loc);
@@ -150,6 +159,7 @@ export function liveTv(span: HTMLElement): void {
     timer = window.setTimeout(wake, Math.max(16, wakeAt - now));
   };
   function wake() {
+    if (lost) return;
     if (introActive()) { onIntroEnd(wake); return; }
     if (raf || !awake()) return;
     clearTimeout(timer);
@@ -158,11 +168,14 @@ export function liveTv(span: HTMLElement): void {
 
   // 指针事件里只记坐标，位置换算放到动画帧里做：每次 pointermove 都读 getBoundingClientRect 会强制布局
   let px = 0, py = 0, aim = false;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   addEventListener('pointermove', (e) => {
+    if (reducedMotion()) return;
     px = e.clientX; py = e.clientY; aim = true;
     pointerAt = performance.now();
     wake();
-  }, { passive: true });
+  }, { passive: true, signal });
   const steer = () => {
     if (!aim) return;
     aim = false;
@@ -173,19 +186,40 @@ export function liveTv(span: HTMLElement): void {
     target.x = dx / (Math.abs(dx) + 200);
     target.y = dy / (Math.abs(dy) + 160);
   };
-  new IntersectionObserver(([en]) => { onScreen = en?.isIntersecting ?? true; wake(); }).observe(span);
-  document.addEventListener('visibilitychange', wake);
-  onMotionChange(wake);
-  new ResizeObserver(([en]) => { if (!cw) syncColor(); cw = en.contentRect.width; ch = en.contentRect.height; resize(); if (!raf) draw(0); wake(); }).observe(canvas);
+  const visibility = new IntersectionObserver(([en]) => { onScreen = en?.isIntersecting ?? true; wake(); });
+  visibility.observe(span);
+  document.addEventListener('visibilitychange', wake, { signal });
+  const stopMotion = onMotionChange(wake);
+  const size = new ResizeObserver(([en]) => { if (lost) return; if (!cw) syncColor(); cw = en.contentRect.width; ch = en.contentRect.height; resize(); if (!raf) draw(0); wake(); });
+  size.observe(canvas);
   // 昼夜切换：图标颜色跟着 .app[data-theme] 变
   const syncColor = () => { const c = rgb(getComputedStyle(span).color); if (c.join() !== color.join()) { color = c; if (!raf) draw(0); } };
+  const theme = new MutationObserver(syncColor);
   const hook = () => {
     const app = span.closest('.app');
-    if (app) new MutationObserver(syncColor).observe(app, { attributes: true, attributeFilter: ['data-theme'] });
+    if (app) theme.observe(app, { attributes: true, attributeFilter: ['data-theme'] });
     // 颜色、尺寸和第一帧都交给 ResizeObserver（布局完成后才回调，这时读样式不会强制整页重算）
     wake();
   };
-  if (span.isConnected) hook(); else { let n = 0; requestAnimationFrame(function wait() { if (span.isConnected) hook(); else if (++n < 600) requestAnimationFrame(wait); }); }
-
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; setMarkup(span, BILI_TIGHT); span.classList.remove('live'); });
+  let pending = 0;
+  const dispose = () => {
+    lost = true;
+    lifetime.abort(); stopMotion();
+    visibility.disconnect(); size.disconnect(); theme.disconnect();
+    clearTimeout(timer); cancelAnimationFrame(raf); cancelAnimationFrame(pending);
+    gl.useProgram(null); gl.deleteBuffer(buffer); gl.deleteProgram(prog);
+    setMarkup(span, BILI_TIGHT); span.classList.remove('live');
+  };
+  document.addEventListener('margin:page-dispose', dispose, { once: true, signal });
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); dispose(); }, { signal });
+  if (span.isConnected) hook();
+  else {
+    let n = 0;
+    pending = requestAnimationFrame(function wait() {
+      if (lost) return;
+      if (span.isConnected) hook();
+      else if (++n < 600) pending = requestAnimationFrame(wait);
+      else dispose();
+    });
+  }
 }

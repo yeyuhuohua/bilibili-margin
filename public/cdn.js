@@ -1,12 +1,24 @@
 // 映间 MARGIN · 视频 CDN 节点（v0.47.2，评论区：想像 bilisail 那样手动选节点）
-// 运行在页面主环境（MAIN world），document_start。设置里选好的节点由内容脚本写进 localStorage['margin:cdn']；
-// 为空就什么都不做。只改 playurl 返回里视频 / 音频流的主机名，路径和签名参数原样保留。
+// MAIN world, document_start. Use original URLs until the isolated script confirms a node.
 (() => {
+  if (new URLSearchParams(location.search).get('margin') === 'off') return;
   let host = '';
-  try { host = localStorage.getItem('margin:cdn') || ''; } catch (e) { /* 读不到就不改 */ }
-  // Keep destinations in sync with the node picker. Other akamaized.net tenants are unrelated.
-  if (!/^upos-sz-mirror(?:ali|alib|cos|cosb|hw|hwb|08c|bd|aliov|cosov)\.bilivideo\.com$/.test(host) && host !== 'upos-hz-mirrorakam.akamaized.net') return;
-  if (sessionStorage.getItem('margin:off')) return;
+  try {
+    if (sessionStorage.getItem('margin:off')) return;
+  } catch (e) { return; }
+  // Receive updates on a detached target shared only at document_start. Never trust page storage.
+  const channel = document.createElement('span');
+  let generation = 0, installed = false;
+  channel.addEventListener('margin:cdn', ({ detail }) => {
+    const next = typeof detail === 'string' && (/^upos-sz-mirror(?:ali|alib|cos|cosb|hw|hwb|08c|bd|aliov|cosov)\.bilivideo\.com$/.test(detail)
+      || detail === 'upos-hz-mirrorakam.akamaized.net') ? detail : '';
+    if (next === host) return;
+    host = next;
+    generation++;
+    if (host && !installed) { installed = true; install(); }
+  });
+  const connect = () => document.dispatchEvent(new MouseEvent('margin:cdn-connect', { relatedTarget: channel, cancelable: true }));
+  if (connect()) document.addEventListener('margin:cdn-ready', connect, { once: true });
 
   const mediaUrl = (u) => {
     if (typeof u !== 'string') return;
@@ -65,44 +77,59 @@
     } catch (e) { return text; }
   };
 
-  // 首屏：页面内联的 window.__playinfo__
-  let pi;
-  try {
-    Object.defineProperty(window, '__playinfo__', { configurable: true, get: () => pi, set: (v) => { try { walk(v); } catch (e) { /* 保持原样 */ } pi = v; } });
-  } catch (e) { /* 已被定义 */ }
+  function install() {
+    // 首屏：页面内联的 window.__playinfo__
+    try {
+      const seed = Object.getOwnPropertyDescriptor(window, '__playinfo__');
+      // Never reprocess an earlier inline response or replace the site's own accessor.
+      if (!seed || (seed.configurable && seed.writable)) {
+        let pi = seed?.value;
+        Object.defineProperty(window, '__playinfo__', {
+          configurable: true, enumerable: seed?.enumerable, get: () => pi,
+          set(v) {
+            try { if (host) walk(v); } catch (e) { /* 保持原样 */ }
+            pi = v;
+          },
+        });
+      }
+    } catch (e) { /* 已被定义 */ }
 
-  // 切集 / 换清晰度：fetch 与 XHR
-  const of = window.fetch;
-  window.fetch = function (input, init) {
-    const url = typeof input === 'string' || input instanceof URL ? input : input && input.url;
-    const p = of.apply(this, arguments);
-    if (!isPlay(url)) return p;
-    return p.then(async (r) => {
-      if (r.url && !isPlay(r.url)) return r;
-      try {
-        const raw = await r.clone().text(), t = rewrite(raw);
-        return t === raw ? r : new Response(t, { status: r.status, statusText: r.statusText, headers: r.headers });
-      } catch (e) { return r; }
-    });
-  };
-  const XO = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (m, u) {
-    this.__mgPlay = isPlay(u); this.__mgOut = undefined; this.__mgObj = false;
-    return XO.apply(this, arguments);
-  };
-  const desc = (k) => Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, k);
-  const rt = desc('responseText'), rs = desc('response');
-  Object.defineProperty(XMLHttpRequest.prototype, 'responseText', { configurable: true, get() {
-    const v = rt.get.call(this);
-    if (!this.__mgPlay || this.readyState !== 4 || (this.responseURL && !isPlay(this.responseURL))) return v;
-    if (this.__mgOut === undefined) this.__mgOut = rewrite(v);
-    return this.__mgOut;
-  } });
-  Object.defineProperty(XMLHttpRequest.prototype, 'response', { configurable: true, get() {
-    const v = rs.get.call(this);
-    if (!this.__mgPlay || this.readyState !== 4 || (this.responseURL && !isPlay(this.responseURL))) return v;
-    if (typeof v === 'string') return this.responseText;
-    if (v && typeof v === 'object' && !(v instanceof ArrayBuffer) && !(v instanceof Blob)) { if (!this.__mgObj) { walk(v); this.__mgObj = true; } return v; }
-    return v;
-  } });
+    // 切集 / 换清晰度：fetch 与 XHR
+    const of = window.fetch;
+    window.fetch = function (input, init) {
+      const url = typeof input === 'string' || input instanceof URL ? input : input && input.url;
+      const p = of.apply(this, arguments);
+      if (!host || !isPlay(url)) return p;
+      const request = generation;
+      return p.then(async (r) => {
+        if (request !== generation || (r.url && !isPlay(r.url))) return r;
+        try {
+          const raw = await r.clone().text();
+          if (request !== generation) return r;
+          const t = rewrite(raw);
+          return t === raw ? r : new Response(t, { status: r.status, statusText: r.statusText, headers: r.headers });
+        } catch (e) { return r; }
+      });
+    };
+    const XO = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (m, u) {
+      this.__mgPlay = host && isPlay(u) ? generation : 0; this.__mgOut = undefined; this.__mgObj = false;
+      return XO.apply(this, arguments);
+    };
+    const desc = (k) => Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, k);
+    const rt = desc('responseText'), rs = desc('response');
+    Object.defineProperty(XMLHttpRequest.prototype, 'responseText', { configurable: true, get() {
+      const v = rt.get.call(this);
+      if (!host || this.__mgPlay !== generation || this.readyState !== 4 || (this.responseURL && !isPlay(this.responseURL))) return v;
+      if (this.__mgOut === undefined) this.__mgOut = rewrite(v);
+      return this.__mgOut;
+    } });
+    Object.defineProperty(XMLHttpRequest.prototype, 'response', { configurable: true, get() {
+      const v = rs.get.call(this);
+      if (!host || this.__mgPlay !== generation || this.readyState !== 4 || (this.responseURL && !isPlay(this.responseURL))) return v;
+      if (typeof v === 'string') return this.responseText;
+      if (v && typeof v === 'object' && !(v instanceof ArrayBuffer) && !(v instanceof Blob)) { if (!this.__mgObj) { walk(v); this.__mgObj = true; } return v; }
+      return v;
+    } });
+  }
 })();

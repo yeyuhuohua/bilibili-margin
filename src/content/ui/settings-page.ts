@@ -1,3 +1,7 @@
+/**
+ * Full-page settings shell: top-bar search + left group tabs, showing one panel at a time;
+ * implements the SettingsPage interface (extending Sheet with section / refresh / focusFilter) for settings panels to assemble content.
+ */
 import { h, icon, ICONS } from '../dom';
 import type { Sheet } from './sheet';
 import { onUiMotionChange, uiReducedMotion } from '../motion';
@@ -165,7 +169,10 @@ export function createSettingsPage(opts: { title: string; eyebrow: string; onOpe
       const changed = s.el.querySelectorAll('[data-modified="true"]').length;
       total += changed;
       const reset = s.el.querySelector<HTMLButtonElement>('.stg-section-reset');
-      if (reset) { reset.hidden = !changed; reset.disabled = !changed; }
+      if (reset) {
+        const canReset = changed > 0 && !!s.el.querySelector('[data-modified="true"] .stg-row-reset');
+        reset.hidden = reset.disabled = !canReset;
+      }
       if (!filtering && !wasFiltering) continue;
 
       let count = 0, hasHits = false;

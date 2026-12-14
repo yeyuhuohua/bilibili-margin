@@ -1,0 +1,53 @@
+{
+  "walnut_veneer": {
+    "Diffuse": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/walnut_veneer/walnut_veneer_diff_2k.jpg",
+      "md5": "48000eac719ccbae27319f942ab5bf2c",
+      "size": 2060618
+    },
+    "nor_gl": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/walnut_veneer/walnut_veneer_nor_gl_2k.jpg",
+      "md5": "987a6cf092f9ab65705416dda264b0ff",
+      "size": 1891517
+    },
+    "Rough": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/walnut_veneer/walnut_veneer_rough_2k.jpg",
+      "md5": "cff9cdcca482f6c71d7ecf49b3789f9e",
+      "size": 2426374
+    }
+  },
+  "brown_leather": {
+    "Diffuse": {
+      "size": 2137518,
+      "md5": "1bd381c43817743a2affdd1ce2d193c7",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_leather/brown_leather_albedo_2k.jpg"
+    },
+    "nor_gl": {
+      "size": 3030702,
+      "md5": "6e86bbaf5e995c4154b76a1e4b0f4f1c",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_leather/brown_leather_nor_gl_2k.jpg"
+    },
+    "Rough": {
+      "size": 2801956,
+      "md5": "95b48a5c95b02d87dadee46c26f1cfb5",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_leather/brown_leather_rough_2k.jpg"
+    }
+  },
+  "metal_plate_02": {
+    "Diffuse": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_diff_2k.jpg",
+      "md5": "519b43cf88b4b6ea74bd259e976f2170",
+      "size": 2604239
+    },
+    "nor_gl": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_nor_gl_2k.jpg",
+      "md5": "59a2c571e7dd601276f0efbd9c75bb3a",
+      "size": 565185
+    },
+    "Rough": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_rough_2k.jpg",
+      "md5": "4d719f94800aaf6a77cf8b22ce503116",
+      "size": 3818263
+    }
+  }
+}

@@ -112,8 +112,13 @@ try {
     const b = [...nav.querySelectorAll('.et-btn')].find(el => el.querySelector('span').textContent === '分区');
     return b.style.order === '2' && Math.abs(nav.querySelector('.et-thumb').getBoundingClientRect().x-b.getBoundingClientRect().x)<1;
   },null,{timeout:3000});
-  // Follow the filter actually painted by the theme track, not a fallback in <defs>.
-  const track = page.locator('#margin-root .ts-c[style*="url("]');
+  // Eclipse uses CSS. Follow the live liquid lens on the navigation capsule.
+  const eclipse = page.locator('#margin-root .ts-c');
+  const backdrop = await eclipse.evaluate(el => getComputedStyle(el).backdropFilter);
+  assert.match(backdrop, /blur\(/);
+  assert.doesNotMatch(backdrop, /url\(/);
+  const eclipseBox = await eclipse.boundingBox();
+  const track = page.locator('#margin-root .et[style*="url("]');
   const filterId = await track.evaluate(el => el.style.backdropFilter.match(/#([\w-]+)/)[1]);
   const imageSelector = `#margin-root #${filterId} feImage`;
   const map = page.locator(imageSelector), roundUrl = await map.getAttribute('href');
@@ -132,6 +137,9 @@ try {
       return parseFloat(getComputedStyle(thumb).borderRadius) === expected &&
         parseFloat(getComputedStyle(thumb.querySelector('.ts-edge'),'::after').borderRadius) === expected;
     }, radius);
+    const size = await eclipse.boundingBox();
+    assert.deepEqual([size.width, size.height], [eclipseBox.width, eclipseBox.height]);
+    assert.equal(await eclipse.evaluate(el => parseFloat(getComputedStyle(el).borderRadius)), 999 * radius / 100);
     const { width, height } = await track.boundingBox();
     assert.deepEqual([width, height], [box.width, box.height], 'radius test must not resize the glass');
     if (radius === 0 || radius === 50) {

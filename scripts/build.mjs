@@ -16,6 +16,16 @@ const radiusPlugin = {
   },
 };
 
+// 唱片用 setTranscoderPath 从扩展内的 pages/ 加载 Basis，避免 Vite 再内联一份。
+const recordsBasisPlugin = {
+  name: 'margin-records-basis',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.endsWith('/three/examples/jsm/loaders/KTX2Loader.js')) return null;
+    return code.replace(/^const WASM_(BIN|JS)_URL = .*;$/gm, "const WASM_$1_URL = '';");
+  },
+};
+
 // webwallgl@3.1.1 在扩展场景沙箱中需要以下兼容处理。
 // 1. resolveMountConfig 白名单漏透传 bake: o.bake（types.d.ts 已声明且 mountScene 已消费）；
 // 2. defaultBakeCache 里 `typeof caches` 在不透明源直接抛 SecurityError，需用 try/catch 探测。
@@ -57,6 +67,7 @@ const entries = [
   { name: 'popup', entry: 'src/popup/popup.ts' },
   { name: 'background', entry: 'src/background/sw.ts' },
   { name: 'autoplayExt', entry: 'src/content/autoplay-ext.ts' },
+  { name: 'liveScSource', entry: 'src/content/live-sc-source.ts' },
   { name: 'wallpaperStage', entry: 'src/wallpaper/stage.ts' },
   { name: 'wallpaperAudio', entry: 'src/wallpaper/audio-owner.ts' },
   { name: 'wallpaperManager', entry: 'src/wallpaper/manager.ts' },
@@ -64,7 +75,7 @@ const entries = [
   { name: 'wallpaperVisualizer', entry: 'src/wallpaper/visualizer-sandbox.ts' },
 ];
 // 按路由动态 import 的页面模块（ES，共享代码自动拆成 pages/chunk-*.js）
-const PAGES = ['home', 'watch', 'space', 'message', 'history', 'feed', 'detail', 'space-hooks', 'danmaku-jump', 'danmaku-airborne', 'channel-carousel', 'search-exact'];
+const PAGES = ['home', 'watch', 'space', 'message', 'history', 'feed', 'detail', 'space-hooks', 'danmaku-jump', 'danmaku-airborne', 'channel-carousel', 'search-exact', 'live-sc'];
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist', { recursive: true });
@@ -78,7 +89,7 @@ for (const { name, entry } of entries) {
     build: {
       outDir: 'dist',
       emptyOutDir: false,
-      target: 'chrome110',
+      target: 'chrome111',
       minify: !process.env.NOMIN,
       lib: { entry, name: `margin_${name}`, formats: ['iife'], fileName: () => `${name}.js` },
     },
@@ -89,11 +100,11 @@ await build({
   configFile: false, define,
   publicDir: false,
   logLevel: 'warn',
-  plugins: [wgslVitePlugin({ minify: { whitespace: true } }), radiusPlugin],
+  plugins: [recordsBasisPlugin, wgslVitePlugin({ minify: { whitespace: true } }), radiusPlugin],
   build: {
     outDir: 'dist',
     emptyOutDir: false,
-    target: 'chrome110',
+    target: 'chrome111',
     minify: !process.env.NOMIN,
     lib: {
       entry: Object.fromEntries(PAGES.map((p) => [p, `src/content/pages/${p}.ts`])),
@@ -136,6 +147,16 @@ for (const section of changelog.split(/^## /m).slice(1)) {
 if (history[0]?.version !== 'v' + manifest.version_name) throw new Error('Release archive must start with the current version');
 await writeFile('dist/pages/release-history.json', JSON.stringify(history));
 await cp('public', 'dist', { recursive: true });
+// 本地迭代只追加第四段，保留上游正式版本、更新日志与发布检查。
+if (pkg.marginLocalRevision != null) {
+  const revision = pkg.marginLocalRevision;
+  if (!Number.isInteger(revision) || revision < 1 || revision > 65535 || manifest.version.split('.').length !== 3) {
+    throw new Error('Invalid local revision or base version');
+  }
+  manifest.version += '.' + revision;
+  manifest.version_name += '.' + revision;
+  await writeFile('dist/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+}
 const popup = await readFile('dist/popup.html', 'utf8');
 await writeFile('dist/popup.html', popup.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
   (_match, open, css, close) => open + transformRadii(css) + close));

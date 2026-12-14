@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** UP host space-page data source: profile and follower/like stats (falling back to web-interface/card when acc/info is risk-controlled), live status, WBI submission search, collections and video lists, recent coin/like activity, follow/unfollow/block/grouping, plus "classic" video batches sampled from the following list and favorites */
 import { positiveId, readJson, type BiliId } from '../../shared/json';
 import { CLASSIC_SOURCES, normalizeClassicSources, type ClassicSource } from '../../shared/settings';
 import { account } from './account';
@@ -272,13 +273,13 @@ export async function follow(mid: BiliId, on: boolean, csrf: string): Promise<bo
 /** v0.49：关注分组（B 站评论反馈：主页关注后不能选分组，再点一下就直接取关了） */
 export interface FollowTag { id: string; name: string; count: number }
 export async function followTags(): Promise<FollowTag[]> {
-  const r = await fetch('https://api.bilibili.com/x/relation/tags', { credentials: 'include' }).then(readJson).catch(() => ({}));
-  return (r.data ?? []).filter((t: any) => positiveId(t.tagid)).map((t: any) => ({ id: String(t.tagid), name: String(t.name), count: Number(t.count) || 0 }));
+  const tags = await getJSON<{ tagid: BiliId; name: string; count: number }[] | null>('/x/relation/tags');
+  return (tags ?? []).filter(t => positiveId(t.tagid)).map(t => ({ id: String(t.tagid), name: String(t.name), count: Number(t.count) || 0 }));
 }
 /** 这个 UP 当前所在的分组 id（默认分组为空） */
 export async function userTags(mid: BiliId): Promise<string[]> {
-  const r = await fetch(`https://api.bilibili.com/x/relation/tag/user?fid=${mid}`, { credentials: 'include' }).then(readJson).catch(() => ({}));
-  return Object.keys(r.data ?? {}).filter(key => positiveId(key));
+  const tags = await getJSON<Record<string, unknown> | null>('/x/relation/tag/user', { fid: mid });
+  return Object.keys(tags ?? {}).filter(key => positiveId(key));
 }
 /** 设置分组（覆盖式；空数组 = 回到默认分组） */
 export async function setUserTags(mid: BiliId, tags: string[], csrf: string): Promise<boolean> {

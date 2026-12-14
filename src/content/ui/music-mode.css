@@ -309,17 +309,20 @@ button svg { pointer-events: none; flex-shrink: 0; }
 }
 .fv-button:hover { background: var(--k-chip-bg); color: var(--ink); }
 .fv-button svg { width: 17px; height: 17px; }
-.fv-theme,
 .fv-back {
   background: var(--k-nav-bg);
   color: var(--ink);
   backdrop-filter: blur(var(--k-card-blur)) saturate(var(--k-card-sat));
   box-shadow: var(--k-rim), var(--k-crystal), var(--k-shadow);
 }
-.fv-app[data-glass="flat"] :is(.fv-theme, .fv-back) { backdrop-filter: none; }
-.fv-theme { width: 38px; height: 38px; padding: 0; }
+.fv-app[data-glass="flat"] .fv-back { backdrop-filter: none; }
+.fv-tools .fv-theme { --toggle-size: 13.8px; }
+.fv-tools .fv-theme:active { transform: none; }
+.fv-app.theme-fading, .fv-app.theme-fading::before,
+.fv-app.theme-fading :is(.fv-back, .fv-dock-lens, .lv-tabs, .fv-spectrum-card) {
+  transition: background-color var(--fade) ease, color var(--fade) ease, opacity var(--fade) ease;
+}
 .fv-back { height: 38px; padding: 0 16px 0 12px; }
-.fv-theme:hover,
 .fv-back:hover { background: color-mix(in srgb, var(--ink) 8%, var(--k-nav-bg)); }
 
 /* 顶栏「视频 | 聆听」Kora 液态玻璃分段胶囊 */
@@ -1079,18 +1082,18 @@ button svg { pointer-events: none; flex-shrink: 0; }
   .fv-artwork { display: none; }
   .fv-app::before { background: #141518; }
   .fv-light::before { background: #f3f1eb; }
-  .lv-tabs, .fv-theme, .fv-back, .fv-spectrum-card, .lv-lyrics, .lv-options-panel, .fv-dock-lens {
+  .lv-tabs, .fv-back, .fv-spectrum-card, .lv-lyrics, .lv-options-panel, .fv-dock-lens {
     background: #1e2024 !important;
     backdrop-filter: none !important;
   }
-  .fv-light :is(.lv-tabs, .fv-theme, .fv-back, .fv-spectrum-card, .lv-lyrics, .lv-options-panel, .fv-dock-lens) {
+  .fv-light :is(.lv-tabs, .fv-back, .fv-spectrum-card, .lv-lyrics, .lv-options-panel, .fv-dock-lens) {
     background: #ffffff !important;
     backdrop-filter: none !important;
   }
   .lg-ripples { display: none; }
 }
 @media (prefers-contrast: more), (forced-colors: active) {
-  .lv-tabs, .fv-theme, .fv-back, .fv-spectrum-card, .lv-lyrics, .lv-options-panel, .fv-dock-lens {
+  .lv-tabs, .fv-back, .fv-spectrum-card, .lv-lyrics, .lv-options-panel, .fv-dock-lens {
     backdrop-filter: none !important;
     box-shadow: none !important;
     outline: 1px solid currentColor !important;

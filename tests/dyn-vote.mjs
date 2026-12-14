@@ -41,6 +41,8 @@ try {
   };
 
   voteMock.reset();
+  const initialCounts = () => [voteMock.info.join_num, ...voteMock.info.options.map(option => option.cnt)];
+  const beforeVote = initialCounts();
   await openFeed();
   await check('列表页投票卡：8 个选项、参与人数、未选时投票按钮禁用', async () => {
     assert.equal(await card().getAttribute('data-state'), 'open');
@@ -97,7 +99,9 @@ try {
   });
 
   await check('多选：choice_cnt=2 时是复选框，可投两项', async () => {
-    voteMock.reset(); voteMock.info.choice_cnt = 2;
+    voteMock.reset();
+    assert.deepEqual(initialCounts(), beforeVote, '重置夹具应同时恢复参与人数和各选项票数');
+    voteMock.info.choice_cnt = 2;
     await openFeed();
     assert.equal(await card().locator('input[type=checkbox]').count(), 8);
     assert((await card().locator('.dy-vote-meta').textContent()).includes('多选'));

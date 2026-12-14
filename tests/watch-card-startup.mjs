@@ -128,6 +128,56 @@ try {
       assert.equal(state.hidden, mode === 'web' || mode === 'full');
       if (!state.hidden) assert.equal(state.fromPlayer, mode === 'normal');
     }
+    const cdp = await context.newCDPSession(page);
+    const worlds = [];
+    cdp.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context.id));
+    await cdp.send('Runtime.enable');
+    let initialized = false;
+    for (const contextId of worlds) {
+      const probe = await cdp.send('Runtime.evaluate', { contextId, expression: `(() => {
+        if (typeof chrome?.runtime?.id !== 'string') return false;
+        const v = document.querySelector('video'), box = v.parentElement.getBoundingClientRect();
+        Object.defineProperties(v, { videoWidth: { value: box.width }, videoHeight: { value: box.height } });
+        v.dispatchEvent(new Event('loadedmetadata'));
+        return true;
+      })()`, returnByValue: true }).catch(() => undefined);
+      if (probe?.result.value) { initialized = true; break; }
+    }
+    assert(initialized, 'watch content script isolated world');
+    await page.keyboard.press('c');
+    assert.equal(await page.locator('video').evaluate(v => v.playbackRate), 1.1, 'the speed shortcut was installed');
+    await page.locator('[data-margin-exact-fit="1"]').waitFor({ state: 'attached', timeout: 4000 });
+    // Permanent teardown occurs on the document. Exercise a native replacement
+    // after that event and run past the existing fallback polling interval.
+    await page.evaluate(() => {
+      dispatchEvent(new Event('resize'));
+      document.dispatchEvent(new Event('margin:page-dispose'));
+      const old = document.querySelector('.left-container');
+      const replacement = document.createElement('div'); replacement.className = 'left-container';
+      for (const child of [...old.children]) if (!child.matches('.m-wcard')) replacement.append(child);
+      old.replaceWith(replacement);
+      const v = document.querySelector('video');
+      v.playbackRate = 1;
+      v.dispatchEvent(new Event('loadedmetadata'));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+      document.querySelector('.bpx-player-container').dataset.screen = 'wide';
+      dispatchEvent(new Event('resize'));
+    });
+    const expired = new Promise(resolve => cdp.once('Emulation.virtualTimeBudgetExpired', resolve));
+    await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'advance', budget: 1800, maxVirtualTimeTaskStarvationCount: 100 });
+    await expired;
+    result.afterDispose = await page.evaluate(() => ({
+      cards: document.querySelectorAll('.m-wcard').length,
+      flag: document.documentElement.classList.contains('margin-wcard'),
+      nativePlayer: window.cardProbe.player === document.querySelector('.bpx-player-container'),
+      exactFit: document.querySelector('[data-margin-exact-fit]') !== null,
+      rate: document.querySelector('video').playbackRate,
+      tip: document.querySelector('.m-voltip') !== null,
+      wide: document.documentElement.classList.contains('margin-wide'),
+    }));
+    assert.deepEqual(result.afterDispose, {
+      cards: 0, flag: false, nativePlayer: true, exactFit: false, rate: 1, tip: false, wide: false,
+    });
     result.ok = true;
     console.log('PASS replacement-and-modes');
   } catch (error) { result.error = error.message; console.log(`FAIL replacement-and-modes: ${error.message}`); }

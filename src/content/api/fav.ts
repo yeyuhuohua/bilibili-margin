@@ -1,8 +1,13 @@
+/**
+ * Bilibili favorites API for personal and public folders, subscribed collections, pageable video lists
+ * and search, and followed series. Supports folder creation, deletion, rename, and ordering, plus
+ * video removal, move, and copy. Used by the favorites drawer, top-bar popovers, and space pages.
+ */
 import { positiveId, decimalId, type BiliId } from '../../shared/json';
 import { getJSON, nav, postForm, https } from './http';
 import type { Video } from './feed';
 
-export interface Folder { id: BiliId; title: string; count: number; cover: string; mid: BiliId; kind?: 'collected' | 'season'; /** 默认收藏夹不能删除 */ isDefault: boolean; isPrivate: boolean }
+export interface Folder { id: BiliId; title: string; count: number; cover: string; mid: BiliId; kind?: 'collected' | 'season'; /** 默认收藏夹不能删除 */ isDefault: boolean; isPrivate: boolean; readOnly?: boolean }
 
 /** 其他人的空间只列公开收藏夹；登录者自己的空间也保留私密夹。 */
 export async function publicFolders(mid: BiliId, page: number): Promise<{ list: Folder[]; more: boolean }> {
@@ -37,14 +42,52 @@ export async function publicFolder(mid: BiliId, id: BiliId): Promise<Folder> {
   return { id: data.id, mid, title: data.title, count: data.media_count, cover: https(data.cover), isDefault: (data.attr & 2) === 0, isPrivate: (data.attr & 1) === 1 };
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+type CreatedFolder = {
+  id: BiliId; title: string; media_count: number; cover?: string; attr?: number; mid?: BiliId; state?: number;
+};
+
+async function createdFolders(mid: BiliId, page: number, ...request: [signal?: AbortSignal]) {
+  const data = await getJSON<{ list: CreatedFolder[] | null; count?: number; has_more?: boolean }>(
+    '/x/v3/fav/folder/created/list', { up_mid: mid, pn: page, ps: 50 }, ...request);
+  const raw = data.list ?? [];
+  const list = raw.filter(f => positiveId(f.id)).map((f): Folder => ({
+    id: f.id, title: f.title, count: f.media_count, cover: https(f.cover), mid: f.mid ?? mid,
+    isDefault: ((f.attr ?? 0) & 2) === 0, isPrivate: ((f.attr ?? 0) & 1) === 1,
+    readOnly: !Number.isInteger(f.attr) || (f.mid != null && decimalId(f.mid) !== decimalId(mid)) || !!f.state,
+  }));
+  return {
+    list,
+    more: data.has_more ?? (data.count != null && page * 50 < data.count),
+    complete: list.length === raw.length && (data.has_more != null || data.count != null || raw.length < 50),
+  };
+}
+
 export async function folders(refreshLogin = false, page = 1): Promise<Folder[] | null> {
   const n = await nav(refreshLogin);
   if (!n?.isLogin || !n.mid || !positiveId(n.mid)) return null;
-  const data = await getJSON<{ list: any[] | null }>('/x/v3/fav/folder/created/list', { up_mid: n.mid, pn: page, ps: 50 });
-  return (data.list ?? []).filter(f => positiveId(f.id)).map((f) => ({ id: f.id, title: f.title, count: f.media_count, cover: https(f.cover), mid: n.mid!, isDefault: (f.attr & 2) === 0, isPrivate: (f.attr & 1) === 1 }));
+  return (await createdFolders(n.mid, page)).list;
 }
 
+export async function allFolders(refreshLogin = false): Promise<{ list: Folder[]; mid: BiliId; complete: boolean } | null> {
+  const n = await nav(refreshLogin);
+  const mid = positiveId(n.mid);
+  if (!n.isLogin || !mid) return null;
+  const list = new Map<string, Folder>();
+  let complete = true;
+  for (let page = 1; ; page++) {
+    const result = await createdFolders(mid, page, AbortSignal.timeout(12_000));
+    complete &&= result.complete;
+    for (const f of result.list) {
+      if (list.has(String(f.id))) complete = false;
+      list.set(String(f.id), f);
+    }
+    if (!result.more) break;
+    if (!complete || !result.list.length) { complete = false; break; }
+  }
+  return { list: [...list.values()], mid, complete };
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 export async function collectedFolders(page = 1, refreshLogin = false): Promise<{ list: Folder[]; more: boolean } | null> {
   const n = await nav(refreshLogin);
   if (!n?.isLogin || !n.mid || !positiveId(n.mid)) return null;
@@ -114,11 +157,97 @@ export async function removeFolderVideo(folder: BiliId, aid: BiliId): Promise<vo
 export async function transferFolderVideo(action: 'move' | 'copy', source: Folder, target: Folder, aid: BiliId): Promise<void> {
   if (!positiveId(aid)) throw new Error('视频标识缺失，请刷新收藏夹后重试');
   const from = positiveId(source.id), to = positiveId(target.id);
-  if (!from || !to || String(from) === String(to) || source.kind || target.kind) throw new Error('请选择自己的其他收藏夹');
+  if (!from || !to || String(from) === String(to) || source.kind || target.kind || source.readOnly || target.readOnly) throw new Error('请选择自己的其他收藏夹');
   const n = await nav();
   const mid = decimalId(positiveId(n.mid));
   if (!n.isLogin || !mid || decimalId(source.mid) !== mid || decimalId(target.mid) !== mid) throw new Error('请选择自己的其他收藏夹');
   await postForm(`/x/v3/fav/resource/${action}`, { src_media_id: from, tar_media_id: to, mid, resources: `${aid}:2`, platform: 'web' });
+}
+
+export const canManageFolder = (folder: Folder, mid: BiliId) => !folder.kind && !folder.readOnly
+  && !!positiveId(folder.id) && !!positiveId(mid) && decimalId(folder.mid) === decimalId(mid);
+
+export async function renameFolder(folder: Folder, title: string) {
+  const n = await nav(true);
+  if (!n.isLogin || !n.mid || !canManageFolder(folder, n.mid) || folder.isDefault) throw new Error('此收藏夹不能重命名');
+  const media_id = positiveId(folder.id);
+  if (!media_id || !title.trim() || [...title].length > 20) throw new Error('收藏夹名称须为 1–20 个字');
+  const info = await getJSON<{ id: BiliId; mid: BiliId; attr: number; intro: string; cover: string; state?: number } | null>(
+    '/x/v3/fav/folder/info', { media_id }, AbortSignal.timeout(12_000));
+  if (!info || decimalId(info.id) !== decimalId(media_id) || decimalId(info.mid) !== decimalId(n.mid)
+      || !Number.isInteger(info.attr) || !(info.attr & 2) || info.state
+      || typeof info.intro !== 'string' || typeof info.cover !== 'string') throw new Error('无法确认收藏夹权限或资料');
+  await postForm('/x/v3/fav/folder/edit', { media_id, title, intro: info.intro, cover: info.cover, privacy: info.attr & 1 }, AbortSignal.timeout(12_000));
+}
+
+export async function sortFolders(previous: Folder[], next: Folder[]) {
+  if (previous.length !== next.length || new Set(next).size !== previous.length
+      || next.some((folder, index) => !previous.includes(folder) || (folder.isDefault && folder !== previous[index]))) {
+    throw new Error('收藏夹顺序无效');
+  }
+  const fresh = await allFolders(true);
+  if (!fresh?.complete || fresh.list.some(f => !canManageFolder(f, fresh.mid))) throw new Error('无法确认完整的可编辑收藏夹列表');
+  const order = (list: Folder[]) => list.map(f => String(f.id)).join(',');
+  if (order(fresh.list) !== order(previous) || previous.some(f => !canManageFolder(f, fresh.mid))) {
+    throw new Error('收藏夹列表已变化，请重新打开页面后排序');
+  }
+  await postForm('/x/v3/fav/folder/sort', { sort: order(next) }, AbortSignal.timeout(12_000));
+}
+
+type BatchAction = 'remove' | 'move' | 'copy';
+
+export function favoriteError(error: unknown) {
+  const e = error as Error;
+  return e.name === 'TimeoutError' ? '请求超时' : e instanceof TypeError ? '网络请求失败' : e.message;
+}
+
+async function folderResourceIds(folder: Folder) {
+  const data = await getJSON<{ id: BiliId; type: number }[] | null>(
+    '/x/v3/fav/resource/ids', { media_id: folder.id, platform: 'web', _t: Date.now() }, AbortSignal.timeout(12_000));
+  if (!Array.isArray(data) || data.some(item => !item || !positiveId(item.id))) throw new Error('无法确认收藏夹内容');
+  return new Set(data.filter(item => item.type === 2).map(item => String(item.id)));
+}
+
+export async function manageFolderVideos(action: BatchAction, source: Folder, ids: BiliId[], target?: Folder) {
+  const n = await nav(true);
+  if (!n.isLogin || !n.mid || !canManageFolder(source, n.mid) || !positiveId(source.id)) throw new Error('此收藏夹不可编辑，请刷新页面');
+  if (action !== 'remove' && (!target || !canManageFolder(target, n.mid) || !positiveId(target.id) || String(source.id) === String(target.id))) {
+    throw new Error('请选择自己的其他收藏夹');
+  }
+  const pending = [...new Set(ids.map(id => positiveId(id)).filter(id => id != null).map(String))];
+  const done = new Set<string>();
+  const unknown: string[] = [];
+  let error = '';
+  for (let i = 0; i < pending.length; i += 20) {
+    const chunk = pending.slice(i, i + 20);
+    const params = { resources: chunk.map(id => `${id}:2`).join(','), platform: 'web' };
+    try {
+      const signal = AbortSignal.timeout(12_000);
+      if (action === 'remove') await postForm('/x/v3/fav/resource/batch-del', { ...params, media_id: source.id }, signal);
+      else await postForm(`/x/v3/fav/resource/${action}`, { ...params, src_media_id: source.id, tar_media_id: target!.id, mid: n.mid }, signal);
+      chunk.forEach(id => done.add(id));
+    } catch (e) {
+      error = favoriteError(e);
+      // The write may have reached Bilibili before the response was lost. Check membership before allowing retry.
+      try {
+        const [from, to] = await Promise.all([
+          action !== 'copy' ? folderResourceIds(source) : null,
+          action !== 'remove' ? folderResourceIds(target!) : null,
+        ]);
+        for (const id of chunk) {
+          const atSource = from?.has(id);
+          const atTarget = to?.has(id);
+          if (!atSource && atTarget !== false) done.add(id);
+          // A move missing at both ends cannot be retried against the original source.
+          else if (atSource === false && atTarget === false) unknown.push(id);
+        }
+      } catch {
+        unknown.push(...chunk);
+      }
+      break;
+    }
+  }
+  return { done, unknown, error };
 }
 
 export const folderPlayUrl = (f: Folder) => `https://www.bilibili.com/list/ml${f.id}?sid=${f.id}`;

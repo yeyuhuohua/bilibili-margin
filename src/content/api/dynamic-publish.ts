@@ -1,3 +1,7 @@
+/**
+ * Uploads images and publishes dynamics through Bilibili's authenticated API. This module validates
+ * post content and surfaces request failures. The composer owns drafts and retry guidance.
+ */
 import { decimalId, readJson } from '../../shared/json';
 import { csrf, nav, https } from './http';
 

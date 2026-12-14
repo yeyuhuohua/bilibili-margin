@@ -1,3 +1,8 @@
+/**
+ * Generic hover tooltip: declarative mounting via data-tip / data-kbd, automatically takes over native title attributes to avoid double tips,
+ * clamps to the viewport at the edges, and flips above when it doesn't fit below; enabled by header.ts for the top bar and other regions,
+ * and uninstalled with margin:page-dispose.
+ */
 import { h } from '../dom';
 
 /**
@@ -75,6 +80,6 @@ export function attachTooltips(root: HTMLElement, host: ParentNode = root): () =
   addEventListener('scroll', hide, { capture: true, passive: true, signal });
   addEventListener('blur', hide, { signal });
   const dispose = () => { hide(); ac.abort(); mo.disconnect(); tip.remove(); };
-  addEventListener('margin:page-dispose', dispose, { once: true, signal });
+  document.addEventListener('margin:page-dispose', dispose, { once: true, signal });
   return dispose;
 }

@@ -67,6 +67,11 @@ def cut(job):
     f.flavor = 'woff2'; f.save(path)
 
 def main():
+    # 每次构建独占解压目录，避免读到其他版本、并发任务或同名临时文件。
+    with tempfile.TemporaryDirectory(prefix='margin-fonts-') as work:
+        build_slices(work)
+
+def build_slices(work):
     if '--fetch' in sys.argv or not os.path.exists(SLICES): fetch()
     groups = [parse_range(r) for r in json.load(open(SLICES))]
     # 只重切其中一款：--only sans|serif（单核机器上一次切完会比较慢）
@@ -76,9 +81,8 @@ def main():
     for key, file in FONTS:
         woff = os.path.join(ROOT, 'fonts-src', file)
         # 先解一次 woff2，避免每片都重复解压
-        src = os.path.join(tempfile.gettempdir(), file.replace('.woff2', '.ttf'))
-        if not os.path.exists(src) or os.path.getmtime(src) < os.path.getmtime(woff):
-            t = TTFont(woff); t.flavor = None; t.save(src)
+        src = os.path.join(work, file.replace('.woff2', '.ttf'))
+        t = TTFont(woff); t.flavor = None; t.save(src)
         cmap = set(TTFont(src).getBestCmap().keys())
         left = set(cmap); parts = []
         for g in groups:

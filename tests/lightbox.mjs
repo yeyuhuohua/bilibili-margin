@@ -153,6 +153,18 @@ try {
     await page.keyboard.press('ArrowRight');
     assert.equal(await zoomValue.textContent(), '100%');
     result.finalPercent = await zoomValue.textContent();
+    await close();
+  });
+  await check('permanent disposal releases native image-navigation keys', async result => {
+    await open();
+    Object.assign(result, await viewer.evaluate(element => {
+      document.dispatchEvent(new Event('margin:page-dispose'));
+      document.getElementById('margin-root').remove();
+      const key = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+      document.body.dispatchEvent(key);
+      return { consumed: key.defaultPrevented, position: element.querySelector('.lb-count').textContent };
+    }));
+    assert.deepEqual({ consumed: result.consumed, position: result.position }, { consumed: false, position: '1 / 3' });
   });
 } finally {
   writeFileSync(join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2));

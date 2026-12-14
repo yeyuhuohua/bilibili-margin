@@ -67,17 +67,25 @@ try {
   assert.equal(await page.evaluate(`getComputedStyle((${R}).querySelector('.bar-acts > .refresh')).display`), 'none');
   passed('首批 12 条，导航条占据原换一批位置');
 
+  // 等待 content-visibility:auto 的占位高度被实际布局替换，再比较两批的滚动位置。
+  const laidOut = () => page.evaluate(`(() => {
+    const titles = (${R}).querySelectorAll('.grid .card .title');
+    return titles.length === 12 && [...titles].every(t => t.checkVisibility({ contentVisibilityAuto: true }));
+  })()`);
   const calls = rcmdCalls;
   await page.evaluate(`(${R}).querySelector('.batch-btn:last-child').click()`);
   await until(async () => (await firstTitle()) === '第 13 条推荐');
   assert.equal(await cards(), 12);
   assert.equal(rcmdCalls, calls, '翻到下一批不应发请求');
+  await until(laidOut);
   await page.evaluate(`(${R}).querySelector('.app').scrollTo(0, 99999)`);
   await page.waitForTimeout(500);
   assert.equal(rcmdCalls, calls, '批次模式不应随滚动补页');
   const deepTop = await page.evaluate(`(${R}).querySelector('.app').scrollTop`);
   await page.evaluate(`(${R}).querySelector('.batch-btn:first-child').click()`);
   await until(async () => (await firstTitle()) === '第 1 条推荐');
+  await until(laidOut);
+  assert.ok(deepTop > 0, '翻批前确实已滚动');
   assert.equal(await page.evaluate(`(${R}).querySelector('.app').scrollTop`), deepTop, '翻批不应挪动滚动位置');
   passed('左右箭头零请求翻批，滚动不补页');
 

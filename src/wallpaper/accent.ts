@@ -1,12 +1,11 @@
+/**
+ * Derives wallpaper accent palettes from sampled colors and media frames. Combines hue and center
+ * weighting with multi-frame sampling and selects contrasting foreground colors.
+ */
 import { pickAccentForeground, type WallpaperAccent } from '../shared/wallpaper';
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  const h = (n: number) => clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
-  return `#${h(r)}${h(g)}${h(b)}`;
 }
 
 export function hexToRgb(hex: string): [number, number, number] {

@@ -1,17 +1,25 @@
+/**
+ * Home-feed exposure / click tracking: an IntersectionObserver reports cards seen more than halfway inside the real scrolling viewport as
+ * feed.expose, and intercepts card link clicks in the capture phase to report feed.click, so RecommendationFeed can report back to the
+ * Bilibili recommendation API per the home protocol; the "not interested" negative-feedback UI lives in card-menu.ts and app.ts — this module only mounts the tracking.
+ */
 import type { RecommendationFeed } from '../api/feed';
 import { cardData } from './card';
 
 /** Observe rendered recommendation cards inside the actual home scroll viewport. */
 export function attachRecommendationFeedback(grid: HTMLElement, viewport: HTMLElement, feed: RecommendationFeed, enabled: () => boolean): void {
   const visible = new Set<Element>();
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const recordVisible = () => {
-    if (document.hidden || !enabled()) return;
+    if (signal.aborted || document.hidden || !enabled()) return;
     for (const card of visible) {
       const video = cardData.get(card);
       if (card.isConnected && grid.contains(card) && video) feed.expose(video);
     }
   };
   const observer = new IntersectionObserver(entries => {
+    if (signal.aborted) return;
     for (const entry of entries) {
       if (entry.target.isConnected && grid.contains(entry.target) && entry.isIntersecting && entry.intersectionRatio >= .5) visible.add(entry.target);
       else visible.delete(entry.target);
@@ -19,6 +27,7 @@ export function attachRecommendationFeedback(grid: HTMLElement, viewport: HTMLEl
     recordVisible();
   }, { root: viewport, rootMargin: '-80px 0px 0px', threshold: .5 });
   const mutations = new MutationObserver(entries => {
+    if (signal.aborted) return;
     for (const entry of entries) {
       for (const node of entry.removedNodes) if (node instanceof Element) {
         observer.unobserve(node);
@@ -37,7 +46,13 @@ export function attachRecommendationFeedback(grid: HTMLElement, viewport: HTMLEl
     const video = card && grid.contains(card) ? cardData.get(card) : undefined;
     if (video) feed.click(video);
   };
-  grid.addEventListener('click', clicked, true);
-  grid.addEventListener('auxclick', clicked, true);
-  document.addEventListener('visibilitychange', recordVisible);
+  grid.addEventListener('click', clicked, { capture: true, signal });
+  grid.addEventListener('auxclick', clicked, { capture: true, signal });
+  document.addEventListener('visibilitychange', recordVisible, { signal });
+  document.addEventListener('margin:page-dispose', () => {
+    lifetime.abort();
+    observer.disconnect();
+    mutations.disconnect();
+    visible.clear();
+  }, { once: true, signal });
 }

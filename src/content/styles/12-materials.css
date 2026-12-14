@@ -117,11 +117,11 @@
   --kora-pop-bg: rgb(24 24 27 / .72);
 }
 
-.app .top [data-material] {
+.app .top [data-material]:not(.ts-c) {
   background: var(--nav-glass); color: var(--nav-ink); outline: 1px solid var(--nav-rim); outline-offset: -1px;
   box-shadow: inset 0 1.5px 1px #ffffff60, inset 0 -1px 1px #00000018, 0 2px 8px #00000012, 0 8px 24px #0000000c;
 }
-.app[data-theme="dark"] .top :where([data-material]) { box-shadow: inset 0 1px 1px #ffffff42, inset 0 -1px 1px #0005, 0 3px 12px #0003; }
+.app[data-theme="dark"] .top :where([data-material]):not(.ts-c) { box-shadow: inset 0 1px 1px #ffffff42, inset 0 -1px 1px #0005, 0 3px 12px #0003; }
 
 /* ── 顶栏所有玻璃件（零 360° 整圈轮廓 + 硬件对角石英高光 + 弯月面 + 柔和环境影） ── */
 .app:is([data-glass="liquid"], [data-glass="soft"]) .top :is(.search, .et, .hd-settings, .upload)[data-material] {
@@ -130,7 +130,7 @@
   text-shadow: var(--kora-halo);
   box-shadow: var(--kora-rim), var(--kora-shadow);
 }
-.app:is([data-glass="liquid"], [data-glass="soft"]):not([data-theme="dark"]) .top :is(.search, .et, .hd-settings, .ts-c)[data-material] {
+.app:is([data-glass="liquid"], [data-glass="soft"]):not([data-theme="dark"]) .top :is(.search, .et, .hd-settings)[data-material] {
   box-shadow: var(--kora-rim), inset 1.5px 1.5px 2px -1px var(--kora-sub), var(--kora-shadow);
 }
 .app:is([data-glass="liquid"], [data-glass="soft"]) .top :is(.search, .et, .hd-settings)[data-material] {
@@ -138,11 +138,6 @@
 }
 .app:is([data-glass="liquid"], [data-glass="soft"]) .top .upload[data-material] {
   text-shadow: none;
-}
-.app:is([data-glass="liquid"], [data-glass="soft"]) .top .ts-c[data-material] {
-  outline: none;
-  background: var(--nav-glass);
-  box-shadow: var(--kora-rim), var(--kora-shadow);
 }
 .app:is([data-glass="liquid"], [data-glass="soft"]) .top .top-command {
   border-color: transparent;

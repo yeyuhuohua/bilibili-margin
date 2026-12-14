@@ -1,12 +1,18 @@
+/**
+ * MARGIN top bar: brand TV logo, search box (new style with rotating trending-search placeholder, or a command palette entry button),
+ * sortable / hideable native-site entries (with unread badge polling and hover popovers), sun/moon theme toggle, settings and user menus.
+ */
 import { every } from '../sched';
 import { loadSettings, onSettingsChange, type Settings } from '../../shared/settings';
-import { account, dynamicUpdates, resetDynamicBaseline, unreadTotal } from '../api/account';
+import { nav } from '../api/http';
+import { positiveId } from '../../shared/json';
+import { LOGOUT_KEY, sessionEvents, account, dynamicUpdates, resetDynamicBaseline, unreadTotal } from '../api/account';
 import { onMsgRead } from '../api/msg';
 import { h, icon, ICONS, setMarkup } from '../dom';
 import { HEADER_ICONS } from './header-icons';
 import { createExpandableTabs, type TabItem, type TabSpec } from './expandable-tabs';
 import { createUserMenu } from './user-menu';
-import { createSunMoon, type SunMoon } from './sun-moon';
+import { createSunMoon, type BinaryTheme, type SunMoon } from './sun-moon';
 import { attachTooltips } from './tooltip';
 import { BILI_TIGHT } from './intro/logo';
 import { liveTv } from './tv-eyes';
@@ -148,8 +154,13 @@ function commandButton(open: OpenSearch) {
 }
 
 /** 常规页面保留搜索胶囊；搜索结果页保留站点原生输入，只挂载一个次级命令按钮。 */
-export function createHeader(o: { tabs: TabItem[]; onTheme: () => void; onSearch?: OpenSearch; commandOnly?: boolean; onSettings?: () => void; msgRemind?: () => boolean; filter?: FilterRuntime }): Header {
+export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme) => void; onThemeReveal: (fade: number) => void; onSearch?: OpenSearch; commandOnly?: boolean; onSettings?: () => void; msgRemind?: () => boolean; filter?: FilterRuntime }): Header {
   let msgOn = o.msgRemind?.() ?? true;
+  let unreadGeneration = 0, dynamicGeneration = 0;
+  let refreshBadges = () => {};
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  document.addEventListener('margin:page-dispose', () => lifetime.abort(), { once: true, signal });
   const user = h('a', { class: 'user', href: 'https://passport.bilibili.com/login', target: '_blank', rel: 'noopener' }, '登录');
   const userSlot = h('div', { class: 'um-wrap' }, user);
   const upload = h('a', { class: 'upload', title: '投稿', 'aria-label': '投稿', href: 'https://member.bilibili.com/platform/upload/video/frame', target: '_blank', rel: 'noopener' }, icon(ICONS.upload), h('span', {}, '投稿'));
@@ -174,7 +185,12 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: () => void; onSearch
     const label = b.getAttribute('aria-label') ?? '';
     const mk = POPS[label];
     if (!mk) continue;
-    const pop = attachHoverList(b, mk({ onDyn: () => { resetDynamicBaseline(); tabsNav.badge('dyn', 0); }, msgRemind: () => msgOn }), o.filter);
+    const spec = mk({ onDyn: () => { resetDynamicBaseline(); tabsNav.badge('dyn', 0); }, msgRemind: () => msgOn });
+    if (label !== '分区') {
+      const enabled = spec.enabled;
+      spec.enabled = () => !signal.aborted && (!enabled || enabled());
+    }
+    const pop = attachHoverList(b, spec, o.filter);
     popHandles.push(pop);
     if (label === '消息') msgPop = pop;
   }
@@ -205,7 +221,7 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: () => void; onSearch
   });
   // 屏蔽词/隐藏广告变化后，悬停列表的 60 秒缓存要失效
   o.filter?.onChange(() => popHandles.forEach((p) => p.invalidate()));
-  const sunMoon = createSunMoon(o.onTheme);
+  const sunMoon = createSunMoon(o.onTheme, o.onThemeReveal);
   const settingsBtn = o.onSettings ? createSettingsButton(o.onSettings) : null;
   const el = h('header', { class: 'top' },
     h('a', { class: 'brand', href: 'https://www.bilibili.com/', title: '首页', 'aria-label': '首页' }, tv()),
@@ -213,12 +229,56 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: () => void; onSearch
     h('div', { class: 'acts' }, tabsNav.el, sunMoon.el, settingsBtn, upload, userSlot),
   );
 
-  account().then((a) => {
-    if (!a) return;
-    userSlot.replaceWith(createUserMenu(a));
+  let menu: HTMLElement | undefined;
+  let check = 0, deferred = 0;
+  const endSession = (switched: boolean) => {
+    if (signal.aborted) return;
+    lifetime.abort();
+    refreshBadges = () => {};
+    tabsNav.badge('msg', 0);
+    tabsNav.badge('dyn', 0);
+    popHandles.forEach(p => { p.close(); p.invalidate(); });
+    menu?.replaceWith(userSlot);
+    if (switched) user.remove();
+    userSlot.append(h('button', { type: 'button', class: 'ghost small', title: '登录状态已变化，刷新页面重新加载个人内容', onclick: () => location.reload() }, '刷新页面'));
+    sessionEvents.dispatchEvent(new Event('end'));
+  };
+  const logoutListener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    const change = changes[LOGOUT_KEY];
+    if (area === 'local' && change?.newValue && change.newValue !== change.oldValue) endSession(false);
+  };
+  chrome.storage.onChanged.addListener(logoutListener);
+  signal.addEventListener('abort', () => {
+    clearTimeout(deferred);
+    chrome.storage.onChanged.removeListener(logoutListener);
+  }, { once: true });
+
+  // 首次 nav 未返回时也要记住页面唤醒，避免直接挂上先前账号的菜单。
+  let returned = false;
+  let onReturn = () => { if (!document.hidden) returned = true; };
+  document.addEventListener('visibilitychange', () => onReturn(), { signal });
+  addEventListener('focus', () => onReturn(), { signal });
+  addEventListener('pageshow', e => { if (e.persisted) onReturn(); }, { signal });
+
+  account().then(async (a) => {
+    if (!a || signal.aborted) return;
+    const changed = (info: Awaited<ReturnType<typeof nav>> | null) => {
+      if (info?.isLogin === false) { endSession(false); return true; }
+      const mid = positiveId(info?.mid);
+      if (info?.isLogin === true && mid && String(mid) !== String(a.mid)) { endSession(true); return true; }
+      return false;
+    };
+    let checkedAt = 0;
+    if (returned) {
+      returned = false;
+      checkedAt = Date.now();
+      const info = await nav(true).catch(() => null);
+      if (signal.aborted || changed(info)) return;
+    }
+    menu = createUserMenu(a, signal);
+    userSlot.replaceWith(menu);
     // 消息中心里点开消息后（v0.46）重新拉一次未读，顶栏角标立刻跟上；关闭消息提醒时完全忽略
     let unreadT = 0;
-    let unreadGeneration = 0;
     addEventListener('margin:unread', (e) => {
       if (!msgOn) return;
       clearTimeout(unreadT);
@@ -226,46 +286,64 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: () => void; onSearch
       const total = (e as CustomEvent<{ total?: number }>).detail?.total;
       if (typeof total === 'number' && Number.isFinite(total) && total >= 0) { unreadGeneration++; tabsNav.badge('msg', total); return; }
       unreadT = window.setTimeout(() => pollMsg(true), 80);
-    });
+    }, { signal });
     // 未读角标：页面可见时每 2 分钟问一次；切回标签页时立即刷新。
     // 消息提醒同时管动态：关闭后消息和动态的角标都不再轮询。
     let polled = 0;
     const pollMsg = (force = false) => {
-      if (!msgOn || (document.hidden && !force)) return;
+      if (signal.aborted || !msgOn || (document.hidden && !force)) return;
       polled = Date.now();
       const generation = ++unreadGeneration;
-      unreadTotal().then((n) => { if (msgOn && generation === unreadGeneration) tabsNav.badge('msg', n); }).catch(() => {});
+      unreadTotal().then((n) => { if (!signal.aborted && msgOn && generation === unreadGeneration) tabsNav.badge('msg', n); }).catch(() => {});
     };
     const pollDyn = () => {
-      if (!msgOn || document.hidden) return;
+      if (signal.aborted || !msgOn || document.hidden) return;
       polled = Date.now();
-      dynamicUpdates().then((n) => tabsNav.badge('dyn', n)).catch(() => {});
+      const generation = ++dynamicGeneration;
+      dynamicUpdates().then((n) => {
+        if (!signal.aborted && msgOn && generation === dynamicGeneration) tabsNav.badge('dyn', n);
+      }).catch(() => {});
     };
-    const poll = () => { pollDyn(); pollMsg(); };
+    const poll = refreshBadges = () => { pollDyn(); pollMsg(); };
     poll();
-    every(120_000, poll);
+    const stopPoll = every(120_000, poll);
     // 消息在别的标签页被读掉：立刻按服务端真值对齐（隐藏页也更新，切回来不会挂着旧数字）
-    onMsgRead(() => pollMsg(true));
+    const stopRead = onMsgRead(() => pollMsg(true));
+    signal.addEventListener('abort', () => {
+      stopPoll(); stopRead(); clearTimeout(unreadT);
+    }, { once: true });
     // 刚在别的标签读完消息也要更新；只合并同一次恢复触发的 focus / visibility 事件。
-    const onReturn = () => { if (Date.now() - polled > 500) poll(); };
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) onReturn(); });
-    addEventListener('focus', onReturn);
+    onReturn = () => {
+      if (document.hidden || signal.aborted) return;
+      const current = ++check;
+      clearTimeout(deferred);
+      const verify = async () => {
+        checkedAt = Date.now();
+        const info = await nav(true).catch(() => null);
+        if (signal.aborted || current !== check) return;
+        if (changed(info)) return;
+        if (Date.now() - polled > 500) poll();
+      };
+      const delay = checkedAt + 500 - Date.now();
+      if (delay > 0) deferred = window.setTimeout(verify, delay);
+      else void verify();
+    };
+    if (returned) onReturn();
   }).catch(() => {});
 
   const setMsgRemind = (on: boolean) => {
-    if (msgOn === on) return;
+    if (signal.aborted || msgOn === on) return;
     msgOn = on;
+    unreadGeneration++;
+    dynamicGeneration++;
     if (!on) {
       tabsNav.badge('msg', 0);
       tabsNav.badge('dyn', 0);
       msgPop?.close();
-    } else if (!document.hidden) {
-      unreadTotal().then((n) => tabsNav.badge('msg', n)).catch(() => {});
-      dynamicUpdates().then((n) => tabsNav.badge('dyn', n)).catch(() => {});
-    }
+    } else if (!document.hidden) refreshBadges();
   };
 
   if (!user.classList.contains('in')) user.dataset.tip = '登录 B 站';
   attachTooltips(el);
-  return { el, sunMoon, glass: [...(command ? [] : [search]), tabsNav.el, sunMoon.glass, ...(settingsBtn ? [settingsBtn] : [])], thumb: tabsNav.thumb, setMsgRemind };
+  return { el, sunMoon, glass: [...(command ? [] : [search]), tabsNav.el, ...(settingsBtn ? [settingsBtn] : [])], thumb: tabsNav.thumb, setMsgRemind };
 }

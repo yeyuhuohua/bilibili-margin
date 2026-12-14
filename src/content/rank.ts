@@ -1,3 +1,7 @@
+/**
+ * MARGIN · Recommendation reranking data source (home feed): builds a local uploader-preference profile from Bilibili watch history only (6-hour cache),
+ * and reranks a batch of recommendations by "drop watched, promote frequently watched uploaders and new uploads from followed ones, demote quick bounces (<10s watches) and Not-Interested feedback, and never place the same uploader consecutively."
+ */
 import type { BiliId } from '../shared/json';
 import { parseClock, parseCountText } from '../shared/parse';
 /**
@@ -20,9 +24,10 @@ interface Taste { at: number; ups: Record<string, number>; seen: string[] }
 type Neg = Record<string, number>;
 
 let taste: Promise<Taste> | null = null;
+let validFrom: number | undefined;
+const valid = (at: number) => { const age = Date.now() - at; return age >= 0 && age < TTL; };
 let neg: Neg | null = null;
-let fresh: Video[] | null = null;
-let freshP: Promise<void> | null = null;
+let fresh: Promise<{ remaining: Video[] }> | null = null;
 
 const BV = /\/video\/(BV[0-9A-Za-z]{10})/;
 
@@ -33,7 +38,7 @@ async function buildTaste(): Promise<Taste> {
   let c: Cursor | null = null;
   for (let page = 0; page < 4; page++) {
     const r: Awaited<ReturnType<typeof historyList>> | null = await historyList('archive', c).catch(() => null);
-    if (!r) break;
+    if (!r) return { at: NaN, ups, seen };
     for (const it of r.list) {
       const bv = BV.exec(it.url)?.[1];
       if (bv) seen.push(bv);
@@ -54,25 +59,33 @@ async function buildTaste(): Promise<Taste> {
 }
 
 function getTaste(): Promise<Taste> {
+  if (validFrom !== undefined && !valid(validFrom)) {
+    taste = null;
+    validFrom = undefined;
+  }
   taste ??= chrome.storage.local.get([TASTE_KEY, NEG_KEY]).then((v) => {
     neg = (v[NEG_KEY] as Neg | undefined) ?? {};
     const t = v[TASTE_KEY] as Taste | undefined;
-    return t && Date.now() - t.at < TTL ? t : buildTaste();
-  }).catch(() => ({ at: 0, ups: {}, seen: [] }));
+    return t && valid(t.at) ? t : buildTaste();
+  }).catch(() => ({ at: NaN, ups: {}, seen: [] })).then(profile => {
+    validFrom = profile.at;
+    return profile;
+  });
   return taste;
 }
 
 
 /** 关注的人 48 小时内的视频动态，一次会话取一页，分批混进推荐 */
-function loadFresh(): Promise<void> {
-  freshP ??= followFeed('video', '').then((r) => {
+function loadFresh(): Promise<{ remaining: Video[] }> {
+  fresh ??= followFeed('video', '').then((r) => {
     const cut = Date.now() / 1000 - 48 * 3600;
-    fresh = r.list.filter((d) => d.video?.bvid && d.ts >= cut).map((d) => ({
+    const remaining = r.list.filter((d) => d.video?.bvid && d.ts >= cut).map((d) => ({
       bvid: d.video!.bvid, cid: 0, title: d.video!.title, cover: d.video!.cover, duration: parseClock(d.video!.dur),
       author: d.author, mid: d.mid, face: d.face, views: parseCountText(d.video!.play) ?? 0, danmaku: 0, pubdate: d.ts, reason: '关注 · 新稿',
     }));
-  }).catch(() => { fresh = []; });
-  return freshP;
+    return { remaining };
+  }).catch(() => ({ remaining: [] }));
+  return fresh;
 }
 
 /** 「不感兴趣」/ 屏蔽 UP 主时记一笔，之后这个 UP 的视频往后排 */
@@ -86,14 +99,14 @@ export function noteNegative(mid: BiliId, w = 1): void {
 }
 
 /** 换一批时重新混入关注新稿（历史画像沿用 6 小时缓存） */
-export function resetRank(): void { freshP = null; fresh = null; }
+export function resetRank(): void { fresh = null; }
 
 /**
  * 给一批推荐重新排序。recent = 网格里最后几张卡的 UP（跨批次保持「同一 UP 不连着出」），
  * shown = 已经出现过的 bvid。
  */
 export async function rerank(batch: Video[], recent: BiliId[], shown: Set<string>): Promise<Video[]> {
-  const [t] = await Promise.all([getTaste(), loadFresh()]);
+  const [t, follow] = await Promise.all([getTaste(), loadFresh()]);
   const seen = new Set(t.seen);
   const n = batch.length || 1;
   type C = { v: Video; s: number };
@@ -103,13 +116,14 @@ export async function rerank(batch: Video[], recent: BiliId[], shown: Set<string
     pool.push({ v, s: 1 - (i / n) * 0.5 });
   });
   // 站内召回：每批最多混 3 条关注新稿
-  const add = (fresh ?? []).filter((v) => !shown.has(v.bvid) && !seen.has(v.bvid)).slice(0, 3);
-  if (fresh) fresh = fresh.filter((v) => !add.includes(v));
+  const add = follow.remaining.filter((v) => !shown.has(v.bvid) && !seen.has(v.bvid)).slice(0, 3);
+  if (add.length) follow.remaining = follow.remaining.filter((v) => !add.includes(v));
   for (const v of add) pool.push({ v, s: 1.1 });
   for (const c of pool) {
     const up = t.ups[c.v.mid] || 0;
     c.s += 0.6 * Math.tanh(up / 2) - 0.8 * (neg?.[c.v.mid] || 0);
-    if (up > 1.5 && !c.v.reason) c.v = { ...c.v, reason: '常看的 UP' };
+    // RecommendationFeedback keys exposure by the original Video object.
+    if (up > 1.5 && !c.v.reason) c.v.reason = '常看的 UP';
   }
   // 多样性：贪心取最高分；最近 3 张里出现过的 UP 降 0.5，本批里每重复一次再乘 0.6
   const out: Video[] = [];

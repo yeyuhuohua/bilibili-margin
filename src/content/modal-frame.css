@@ -1,3 +1,6 @@
+/* MARGIN · Styles inside the video modal iframe (html.margin-modal-frame)
+   Keeps the native player and author / episode columns together, hiding unrelated recommendations;
+   includes RTX compatibility (removing border-radius / masks) and an HDR quality fallback. Injected into the watch-page iframe by modal-frame.ts. */
 html.margin-modal-frame {
   color-scheme: light;
   --bg1: #fff; --bg2: #f5f4f1; --bg3: #eeede9;
@@ -8,18 +11,28 @@ html.margin-modal-frame[data-margin-theme="dark"] {
   --bg1: #1a1a1c; --bg2: #111112; --bg3: #232326;
   --text1: #ededee; --text2: #b4b5b9; --text3: #9a9ba0;
 }
-.margin-modal-frame, .margin-modal-frame body {
+.margin-modal-frame, .margin-modal-frame body, .margin-modal-frame #app {
   min-width: 0 !important; background: var(--bg2) !important; color: var(--text1);
 }
 .margin-modal-frame :is(#biliMainHeader, .bili-header, .bili-footer, footer, .fixed-sidenav-storage,
-  .pop-live-small-mode, .ad-report, .recommend-list-v1, .right-container:not(:has(.video-pod, .multi-page, #multi_page))) {
+  .pop-live-small-mode, .ad-report, .recommend-list-v1) {
   display: none !important;
 }
-.margin-modal-frame .video-container-v1 {
-  box-sizing: border-box; display: block !important; width: 100% !important; min-width: 0 !important;
-  max-width: 1040px; margin: 0 auto !important; padding: 16px !important;
+/* Bilibili sizes the inner player from the viewport. Keep its native columns at desktop widths. */
+.margin-modal-frame .video-container-v1 { padding-top: 52px !important; }
+.margin-modal-frame :is(.left-container, .right-container-inner).scroll-sticky { position: static !important; }
+@media (max-width: 1079px) {
+  .margin-modal-frame .video-container-v1 {
+    display: flex !important; flex-direction: column; width: auto !important; min-width: 0 !important;
+    margin: 0 12px !important; padding-inline: 0 !important;
+  }
+  .margin-modal-frame .video-container-v1 > .left-container { display: contents !important; }
+  .margin-modal-frame .left-container > :is(.video-info-container, #playerWrap, .bpx-player-container) { order: -2; }
+  .margin-modal-frame .right-container { order: -1; width: 100% !important; min-width: 0 !important; margin: 0 !important; }
+  .margin-modal-frame :is(#playerWrap, #bilibili-player, .right-container-inner) { width: 100% !important; min-width: 0 !important; }
+  .margin-modal-frame #bilibili-player { height: 100% !important; }
+  .margin-modal-frame #playerWrap { height: calc((100vw - 24px) * .5625 + 46px) !important; }
 }
-.margin-modal-frame :is(.left-container, .right-container) { width: 100% !important; min-width: 0 !important; margin: 0 !important; }
 .margin-modal-frame.margin-rtx-compat :is(#playerWrap, .bpx-player-container, .bpx-player-primary-area,
   .bpx-player-video-area, .bpx-player-video-perch, .bpx-player-video-wrap) {
   border-radius: 0 !important; overflow: visible !important; clip-path: none !important;

@@ -1,5 +1,10 @@
+/**
+ * Glass drawer container (Watch Later): native port of the 21st "Drawer" spring slide-out + fling-to-close header;
+ * created by shell.ts / watch.ts / space-hooks.ts, animation and gesture parameters in the block comment below.
+ */
 import { removeViewedWatchLater, removeWatchLater, watchLater, type LaterItem } from '../api/search';
 import { toast } from './controls';
+import { onPersonalDispose } from '../api/account';
 import { fmtAgo, fmtDuration, h, icon, ICONS } from '../dom';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import type { FilterRuntime } from '../filter-runtime';
@@ -105,6 +110,8 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   const away = WIDTH + 24;
   let x = away, v = 0, target = away, raf = 0, isOpen = false;
   let stopFocus: (() => void) | null = null;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const reduced = reducedMotion;
   const paint = () => {
     panel.style.transform = `translateX(${x}px)`;
@@ -224,6 +231,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
             button.disabled = true;
             row.classList.add('out');
             const ok = await removeWatchLater(it.aid).catch(() => false);
+            if (signal.aborted) return;
             if (ok) {
               generation++;
               raw = raw?.filter((x) => x.aid !== it.aid) ?? null;
@@ -247,6 +255,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
     } else body.replaceChildren(...visible.map(rowFor));
   }
   async function refresh(): Promise<void> {
+    if (signal.aborted) return;
     const current = ++generation;
     if (raw === null) {
       tools.hidden = true;
@@ -263,7 +272,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
       else body.replaceChildren(h('div', { class: 'dw-empty' }, h('p', {}, '加载失败'), h('button', { type: 'button', class: 'ghost', onclick: () => refresh() }, '重试')));
     }
   }
-  filter?.onChange(() => { if (raw !== null) render(raw); });
+  const stopFilter = filter?.onChange(() => { if (raw !== null) render(raw); });
 
   let drag: { x0: number; xs: number; pointerId: number; samples: { x: number; t: number }[] } | null = null;
   const onBlur = () => end();
@@ -277,7 +286,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   };
 
   function open(): void {
-    if (isOpen) return;
+    if (isOpen || signal.aborted) return;
     isOpen = true;
     el.style.pointerEvents = '';
     el.hidden = false; paint();
@@ -346,5 +355,15 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   el.addEventListener('wheel', (e) => { if (!(e.target as Element).closest('.dw-body')) e.preventDefault(); }, { passive: false });
   closeBtn.addEventListener('click', close);
   scrim.addEventListener('click', close);
+  onPersonalDispose(() => {
+    lifetime.abort();
+    generation++;
+    raw = null;
+    stopFilter?.();
+    close();
+    cancelAnimationFrame(raf);
+    raf = 0;
+    el.hidden = true;
+  }, { once: true, signal });
   return { el, open, close, refresh };
 }
