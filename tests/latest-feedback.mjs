@@ -100,8 +100,14 @@ try {
     assert((await link.innerText()).includes('2193.6万播放'));
     const detail = card.locator('.dy-open').first();
     assert.equal(await detail.getAttribute('href'), 'https://www.bilibili.com/opus/900001');
+    assert.equal(await card.getAttribute('data-href'), 'https://www.bilibili.com/opus/900001');
+    const [opened] = await Promise.all([
+      context.waitForEvent('page', { timeout: 3000 }),
+      card.locator('.dy-body').first().evaluate(el => el.click()),
+    ]);
+    await opened.close();
     const pagesBefore = context.pages().length;
-    await card.locator('.dy-body').first().evaluate(el => el.click());
+    await card.locator('.dy-acts').first().evaluate(el => el.click());
     await page.waitForTimeout(100);
     assert.equal(context.pages().length, pagesBefore);
     assert.ok((await card.locator('.dy-act').first().boundingBox()).height >= 36);

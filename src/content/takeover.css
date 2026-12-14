@@ -248,12 +248,16 @@ html.margin-reduce .sp-menu { animation: none; }
 .dy-vote-btn[aria-busy="true"] { opacity: .6; cursor: progress; }
 .dy-vote-btn.is-link { background: transparent; color: var(--ink); border-color: var(--line); text-decoration: none; }
 .dy-vote-btn:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+.dy[data-href]:not(.nested) { cursor: pointer; }
+.dy[data-href]:not(.nested) :is(.dy-box, .dy-vote, .dy-acts, .dy-manage) { cursor: default; }
+.dy[data-href]:not(.nested):hover:not(:has(a:hover, button:hover, .dy-orig[data-href]:hover, .dy-box:hover, .dy-vote:hover, .dy-acts:hover, .dy-manage:hover)) > .dy-by > .dy-open,
+.dy[data-href]:not(.nested):hover:not(:has(a:hover, button:hover, .dy-orig[data-href]:hover, .dy-box:hover, .dy-vote:hover, .dy-acts:hover, .dy-manage:hover)) > .dy-eyebrow > .dy-open { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 .dy-orig { padding: 16px 20px; border-radius: 16px; background: var(--chip); }
 .dy-orig[data-href] { cursor: pointer; transition: background-color 150ms var(--ease-out); }
 .app:not([data-glass="liquid"]):not([data-glass="soft"]) .dy-orig[data-href]:hover { background: color-mix(in srgb, var(--ink) 7%, var(--chip)); }
 .dy-orig[data-href] :is(.dy-box, .dy-vote) { cursor: default; }
-.dy-orig[data-href]:hover:not(:has(a:hover, button:hover)) > .dy.nested > .dy-by > .dy-open,
-.dy-orig[data-href]:hover:not(:has(a:hover, button:hover)) > .dy.nested > .dy-eyebrow > .dy-open { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.dy-orig[data-href]:hover:not(:has(a:hover, button:hover, .dy-box:hover, .dy-vote:hover)) > .dy.nested > .dy-by > .dy-open,
+.dy-orig[data-href]:hover:not(:has(a:hover, button:hover, .dy-box:hover, .dy-vote:hover)) > .dy.nested > .dy-eyebrow > .dy-open { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 .dy.nested { padding: 0; border: 0; }
 .dy.nested > .dy-by { gap: 10px; margin-bottom: 12px; }
 .dy.nested > .dy-by .dy-by-face img { width: 32px; height: 32px; }

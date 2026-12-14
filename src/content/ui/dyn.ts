@@ -26,13 +26,19 @@ function hasSelection(el: Element): boolean {
   return !!String(sel ?? '').trim();
 }
 
-/** 转发内的原动态整卡可点进原动态；卡内链接、按钮、表单、投票、选字照常不误触。 */
+/** 整张动态卡与转发内的原动态均支持点卡进详情；卡内链接、按钮、表单、互动栏、评论框、投票、选字照常不误触。 */
 function clickable(el: HTMLElement, url: string): HTMLElement {
   if (!url || !safeUrl(url)) return el;
   el.dataset.href = url;
-  const interactive = 'a, button, input, textarea, select, label, video, .dy-box, .dy-vote';
+  const isOrig = el.classList.contains('dy-orig');
+  const interactive = 'a, button, input, textarea, select, label, video, .dy-box, .dy-vote, .dy-acts, .dy-manage';
+  const ignored = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return true;
+    if (target.closest(interactive)) return true;
+    return !isOrig && !!target.closest('.dy-orig[data-href]');
+  };
   const go = (e: MouseEvent) => {
-    if ((e.target as HTMLElement).closest(interactive)) return;
+    if (ignored(e.target)) return;
     if (hasSelection(el)) return;
     e.stopPropagation();
     openBili(url, '_blank', 'noopener', e);
@@ -40,7 +46,7 @@ function clickable(el: HTMLElement, url: string): HTMLElement {
   el.addEventListener('click', go);
   // Windows 自动滚屏会吞掉非链接卡片的 auxclick，应用窗口内先取消它。
   el.addEventListener('mousedown', (e) => {
-    if (e.button !== 1 || (e.target as HTMLElement).closest(interactive)) return;
+    if (e.button !== 1 || ignored(e.target)) return;
     if (appUrl(url, e)) e.preventDefault();
   });
   el.addEventListener('auxclick', (e) => { if (e.button === 1) go(e); });
@@ -267,14 +273,14 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
   // 动态首页：21st SocialPostCard 的作者行（头像 · 名字 · 时间/类型），空间页作者固定所以只留眉标
   const by = withAuthor ? authorHeader(d, false, open(), badgeEl()) : null;
   const when = d.ts ? fmtAgo(d.ts) : d.time;
-  const el = h('article', { class: withAuthor ? 'dy with-by' : 'dy' },
+  const el = clickable(h('article', { class: withAuthor ? 'dy with-by' : 'dy' },
     by ?? h('div', { class: 'dy-eyebrow' },
       when ? h('span', {}, when) : null,
       h('span', { class: 'dy-kind' }, kindLabel(d)),
       badgeEl(),
       open()),
     body,
-    actions(d));
+    actions(d)), d.url);
   dynData.set(el, d);
   observePreview(el, d, updatePreview);
   return el;
