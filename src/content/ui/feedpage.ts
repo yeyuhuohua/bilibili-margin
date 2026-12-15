@@ -72,7 +72,10 @@ export class FeedApp {
   private readKey = '';
   private lastRead = '';
   private currentRead = '';
-  private resume = h('button', { type: 'button', class: 'ghost small', hidden: true, onclick: () => void this.seekRead() }, '回到上次阅读');
+  private resume = h('button', {
+    type: 'button', class: 'fd-resume', hidden: true, title: '回到上次阅读', 'aria-label': '回到上次阅读',
+    onclick: () => void this.seekRead(),
+  }, icon(ICONS.book), '上次阅读');
   private marker = h('div', { class: 'fd-read-marker' }, '上次看到这里');
   private updateRequest: AbortController | null = null;
   private readonly lifetime = new AbortController();
@@ -168,7 +171,7 @@ export class FeedApp {
       this.reload();
     } }, icon(ICONS.arrowUp), h('i', { 'aria-hidden': 'true' }), this.newLabel);
     const filterChip = (label: string, getVal: () => boolean, onToggle: () => void) => {
-      const b = h('button', { type: 'button', class: 'fd-fchip', 'aria-pressed': String(getVal()) }, label) as HTMLButtonElement;
+      const b = h('button', { type: 'button', class: 'fd-fchip', 'aria-pressed': String(getVal()) }, icon(ICONS.check), label);
       b.addEventListener('click', () => { onToggle(); b.setAttribute('aria-pressed', String(getVal())); this.applyLocalFilters(); });
       return b;
     };
@@ -219,8 +222,8 @@ export class FeedApp {
     }, '重置');
     this.filterMeta = h('span', { class: 'fd-fmeta', hidden: true }, this.filterCount, resetBtn);
     const filterBar = h('div', { class: 'fd-filters', role: 'region', 'aria-label': '动态快捷筛选' },
-      repostBtn, chargingBtn, reserveBtn, this.filterMeta,
-      h('label', { class: 'fd-q' }, icon(ICONS.search), qIn));
+      h('div', { class: 'fd-foptions' }, repostBtn, chargingBtn, reserveBtn), this.filterMeta,
+      h('div', { class: 'fd-ftools' }, this.resume, h('label', { class: 'fd-q' }, icon(ICONS.search), qIn)));
     this.syncFilterMeta();
     const post = h('a', { class: 'fd-post', href: 'https://t.bilibili.com/?compose=1', title: '发布一条新动态' }, icon(ICONS.plus), h('span', {}, '发动态'));
     this.list = h('div', { class: 'dy-list fd-list' });
@@ -234,7 +237,7 @@ export class FeedApp {
       this.strip,
       h('div', { class: 'bar-row fd-bar' }, this.tabs, h('div', { class: 'fd-bar-acts' }, refresh, this.autoButton)),
       filterBar,
-      this.newPill, this.resume, this.list, this.status, this.sentinel);
+      this.newPill, this.list, this.status, this.sentinel);
     s.main.append(h('div', { class: 'fd' }, left, center, this.rightAside));
     attachTabsIndicator(this.tabs);
     attachUserCard(s.main, s.app, { isSelf: (mid) => !!this.meMid && String(this.meMid) === String(mid) });
