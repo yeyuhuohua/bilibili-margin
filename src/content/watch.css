@@ -173,6 +173,9 @@ html.margin-watch #commentapp {
 html.margin-watch .video-desc-container { margin: 16px 0 0 !important; padding: 16px 20px !important; }
 html.margin-watch .basic-desc-info, html.margin-watch .desc-info-text { color: var(--text2) !important; line-height: 1.75 !important; font-size: 14px !important; }
 html.margin-watch .video-tag-container { border-bottom: 0 !important; padding: 16px 0 6px !important; margin: 0 !important; }
+/* 原站把箭头插在首个隐藏标签前。浮动时高矮不一会让下一行卡在箭头下方。 */
+html.margin-watch .video-tag-container .tag-panel { display: flex; flex-wrap: wrap; align-items: center; }
+html.margin-watch .video-tag-container .tag-panel > .tag:has(> .show-more-btn) { order: 1; }
 html.margin-watch .video-tag-container .tag-panel .tag { background: none !important; padding: 0 !important; border: 0 !important; height: auto !important; margin: 0 10px 10px 0 !important; }
 html.margin-watch .tag-link {
   border-radius: 999px !important; background: var(--m-chip) !important; color: var(--m-muted) !important; height: 30px !important; line-height: 30px !important; padding: 0 16px !important;

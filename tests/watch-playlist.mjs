@@ -43,6 +43,10 @@ const fixture = list => {
   const row = list ? 'playlist-container' : 'video-container-v1';
   const left = list ? 'playlist-container--left' : 'left-container';
   const right = list ? 'playlist-container--right' : 'right-container';
+  const tags = ['单机游戏', '游戏', '侠盗猎车手', '奎恩', 'GTA6', 'gta', 'Quin', 'mrquin', 'Mr.Quin', '虚拟主播']
+    .map((label, i) => `<div class="tag not-btn-tag"${i >= 8 ? ' style="display:none"' : ''}><a class="tag-link" href="#tag-${i}">${label}</a></div>`);
+  // Bilibili inserts the toggle before the first hidden tag and leaves it there on expansion.
+  tags.splice(8, 0, '<div class="tag"><div class="show-more-btn">&#8964;</div></div>');
   const rec = title => `<div class="video-page-card-small"><div class="card-box"><div class="pic-box"></div><div class="info"><a href="#recommendation" class="title">${title}</a><div class="upname">UP 主</div></div></div></div>`;
   const sidebar = `<div class="up-panel-container">UP 主卡片</div><div id="danmukuBox"><div class="danmaku-wrap"><div class="bui-collapse-wrap"><div class="bui-collapse-header">弹幕列表</div></div></div></div>` + (list
     ? '<div class="action-list-container">播放列表</div>'
@@ -55,8 +59,9 @@ const fixture = list => {
     .bpx-player-container[data-screen=mini]{position:fixed;right:16px;bottom:16px;width:320px;height:180px}
     .up-panel-container{box-sizing:border-box;min-height:150px}
     .video-toolbar-container{height:56px;box-sizing:border-box}.video-desc-container{height:64px;box-sizing:border-box}
-    .video-tag-container .tag-panel{height:38px;overflow:hidden}.tag{float:left;margin:0 12px 8px 0}
-    .tag-link{display:inline-flex;height:28px;line-height:28px;background:#666;padding:0 12px;border-radius:14px}
+    .video-tag-container .tag-panel{width:730px;max-width:100%;overflow:hidden}.tag{float:left;margin:0 12px 8px 0}
+    .tag-link{display:inline-flex;height:28px;font:13px/28px sans-serif;background:#666;padding:0 12px;border-radius:14px}
+    .show-more-btn{width:28px;height:28px;text-align:center;background:#333;border-radius:50%}.show-more-btn.unfold{transform:rotate(180deg)}
     #danmukuBox{height:44px}.native-wide #danmukuBox{margin-top:520px}.action-list-container{height:320px}
     .video-page-card-small .pic-box{width:120px;height:70px}.video-page-card-small .info{flex:1;min-width:0;padding-left:12px}
     #commentapp{height:1600px}
@@ -66,9 +71,15 @@ const fixture = list => {
       <button class="bpx-player-ctrl-wide">宽屏</button></div></div>
     <div class="video-toolbar-container">点赞　投币　收藏　分享</div>
     <div class="video-desc-container">原生简介</div>
-    <div class="video-tag-container"><div class="tag-panel">${Array.from({ length: 18 }, (_, i) => `<div class="tag"><a class="tag-link" href="#tag-${i}">视频标签 ${i + 1}</a></div>`).join('')}</div></div>
+    <div class="video-tag-container"><div class="tag-panel">${tags.join('')}</div></div>
     <div id="commentapp"></div></div><div class="${right}">${list ? sidebar : `<div class="right-container-inner">${sidebar}</div>`}</div></div></div><script>
     window.nativeNodes = [document.querySelector('video'), document.querySelector('.bpx-player-container'), document.querySelector('.video-tag-container')];
+    const more = document.querySelector('.tag-panel .show-more-btn');
+    more.parentElement.onclick = () => {
+      const expanded = more.classList.toggle('unfold');
+      for (let tag = more.parentElement.nextElementSibling; tag; tag = tag.nextElementSibling)
+        tag.style.display = expanded ? '' : 'none';
+    };
     document.querySelector('.bpx-player-ctrl-wide').onclick = () => {
       document.querySelector('.bpx-player-container').dataset.screen = 'wide';
       document.querySelector('.${row}').classList.add('native-wide');
@@ -118,12 +129,26 @@ try {
       assert(Math.abs(wide.card.top - wide.toolbar.top) < 2);
       assert(Math.abs(wide.card.bottom - wide.tags.bottom) < 2);
       assert.equal(wide.inset, '20px');
-      await page.locator('.tag-panel').evaluate(node => node.style.height = 'auto');
+      const toggle = page.locator('.tag-panel .show-more-btn');
+      const links = page.locator('.tag-panel .tag-link:visible');
+      assert.equal(await links.count(), 8);
+      await toggle.click();
+      const boxes = await links.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      assert.equal(boxes.length, 10);
+      for (let i = 1; i < boxes.length; i++) {
+        if (boxes[i].top > boxes[i - 1].top) assert.equal(boxes[i].left, boxes[0].left, 'wrapped tags must start on the left');
+      }
+      const arrow = await toggle.boundingBox();
+      const last = boxes.at(-1);
+      assert(arrow.y >= last.bottom || (arrow.x >= last.right && arrow.y >= last.top), 'toggle should follow the last tag');
       await page.waitForTimeout(150);
       const expanded = await geometry();
       assert(expanded.tags.bottom > wide.tags.bottom + 20);
       assert(Math.abs(expanded.card.bottom - expanded.tags.bottom) < 2, 'expanded tags escaped card');
       await page.screenshot({ path: join(out, `${name}-wide.png`) });
+      await toggle.click();
+      assert.equal(await links.count(), 8);
+      assert.equal((await geometry()).tags.bottom, wide.tags.bottom);
       await page.evaluate(() => { scrollTo(0, 550); document.querySelector('.bpx-player-container').dataset.screen = 'mini'; });
       await page.waitForTimeout(200);
       const mini = await geometry(); result.geometry.push({ mode: 'mini', ...mini });
