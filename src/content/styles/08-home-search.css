@@ -710,6 +710,8 @@
 .dp-detail-content .dy-text.fold { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .dp-detail-content .dy-more { align-self: start; color: var(--accent-text); font-size: 12px; }
 .dp-detail-content .dy-emoji { width: 1.35em; height: 1.35em; vertical-align: -.25em; }
+a.dy-mention { color: var(--accent-text); font-weight: 500; cursor: pointer; text-underline-offset: .18em; }
+a.dy-mention:is(:hover, :focus-visible) { text-decoration: underline; }
 .dp-detail-content .dy-video { display: grid; gap: 12px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .dp-detail-content .dy-video:hover { box-shadow: none; }
 .dp-detail-content .dy-vcover { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; }

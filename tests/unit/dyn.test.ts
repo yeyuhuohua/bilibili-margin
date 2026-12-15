@@ -225,6 +225,22 @@ describe('动态正文与表情', () => {
     expect(d.text).toBe('你好[开心]\n世界');
     expect(d.richText).toEqual([{ text: '你好' }, { text: '[开心]', emoji: 'https://i0.hdslb.com/happy.gif' }, { text: '\n世界' }]);
   });
+  it('提及保留长 UID，只从个人空间地址补齐缺失的 UID', () => {
+    const at = { type: 'RICH_TEXT_NODE_TYPE_AT', text: '@作者' };
+    const original = item({ major: { opus: { summary: { rich_text_nodes: [
+      { ...at, rid: '90071992547409931' }, emoji, { ...at, jump_url: '//space.bilibili.com/42?from=feed' },
+      { ...at, rid: '0', jump_url: '//space.bilibili.com.example.com/42' }, { type: 'UNKNOWN', rid: '1', text: '@普通文字' },
+    ] } } } });
+    expect(toDyn({ ...item(), orig: original })?.orig?.richText).toEqual([
+      { text: '@作者', mentionMid: '90071992547409931' }, { text: '[开心]', emoji: 'https://i0.hdslb.com/happy.gif' },
+      { text: '@作者', mentionMid: '42' }, { text: '@作者' }, { text: '@普通文字' },
+    ]);
+  });
+  it('不完整的动态节点仍能对应正文里的提及，不丢失其余文字', () => {
+    const rich_text_nodes = [{ type: 'RICH_TEXT_NODE_TYPE_AT', text: '@作者', rid: '42' }];
+    const d = toDyn(item({ desc: { text: '感谢@作者，明天见', rich_text_nodes } }))!;
+    expect(d.richText).toEqual([{ text: '感谢' }, { text: '@作者', mentionMid: '42' }, { text: '，明天见' }]);
+  });
   it('opus summary 的正文和表情来自同一份数据', () => {
     const d = toDyn(item({ major: { opus: { summary: { text: '[开心]', rich_text_nodes: [emoji] } } }, desc: { text: '旧文字' } }))!;
     expect(d.text).toBe('[开心]'); expect(d.richText?.[0].emoji).toContain('happy.gif');
@@ -402,6 +418,17 @@ describe('评论标识与置顶评论', () => {
     expect((await dynSubReplies(17, '800001234567890123', id, 2)).more).toBe(false);
     get.mockResolvedValue({ replies: [], page: { count: 12, size: 10 } });
     expect((await dynSubReplies(17, '800001234567890123', id, 1)).more).toBe(false);
+  });
+  it('楼中楼从准确的父评论 ID 补齐缺失的提及信息', async () => {
+    const id = '900001234567890123';
+    const content = { message: '回复 @主评 : 这是正文' };
+    get.mockResolvedValue({ replies: [
+      { rpid: 2, parent_str: id, content }, { rpid: 3, parent: 1, content },
+    ] });
+    const authors = new Map([[id, { name: '主评', mid: '98765' }]]);
+    const { list } = await dynSubReplies(17, '1001', id, 1, authors);
+    expect(list[0].richText?.[1]).toEqual({ text: '@主评', mentionMid: '98765' });
+    expect(list[1].richText).toEqual([{ text: content.message }]);
   });
 });
 

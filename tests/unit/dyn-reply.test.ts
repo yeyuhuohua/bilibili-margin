@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { toReply } from '../../src/content/api/dyn';
 
+describe('评论提及', () => {
+  it('保留回复前缀、多次提及、长 UID 和表情，优先精确匹配较长昵称', () => {
+    const message = '回复 @小明同学 : @小明[开心]@小明同学，@未确认';
+    const reply = toReply({ content: {
+      message, members: [{ uname: '小明', mid: 42 }, { uname: '小明同学', mid: '90071992547409931' }],
+      emote: { '[开心]': { url: '//i0.hdslb.com/happy.gif' } },
+    } });
+    expect(reply.richText?.map(n => n.text).join('')).toBe(message);
+    expect(reply.richText?.filter(n => n.mentionMid).map(n => [n.text, n.mentionMid])).toEqual([
+      ['@小明同学', '90071992547409931'], ['@小明', 42], ['@小明同学', '90071992547409931'],
+    ]);
+    expect(reply.richText?.find(n => n.emoji)?.text).toBe('[开心]');
+  });
+  it('不链接邮箱、名字前缀或无效 UID，支持提交时的名称映射', () => {
+    const message = 'test@example.com @小明同学 @无效 @未知 @小明';
+    const reply = toReply({ content: { message, members: [null, { uname: '无效', mid: -1 }],
+      at_name_to_mid: JSON.stringify({ example: 32, 小明: 42 }) } });
+    expect(reply.richText).toEqual([{ text: 'test@example.com @小明同学 @无效 @未知 ' }, { text: '@小明', mentionMid: 42 }]);
+    expect(toReply({ content: { message, at_name_to_mid: 'invalid' } }).richText).toEqual([{ text: message }]);
+  });
+});
+
 describe('动态评论图片', () => {
   it('保留图片顺序、完整地址和 GIF，并统一为 HTTPS', () => {
     const reply = toReply({ content: { message: '带图评论', pictures: [

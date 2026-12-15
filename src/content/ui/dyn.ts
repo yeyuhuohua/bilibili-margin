@@ -3,7 +3,7 @@
  * The author avatar and name share the destination resolved by the dynamic API adapter.
  */
 import { positiveId, type BiliId } from '../../shared/json';
-import { castVote, dynCommentTarget, dynLike, dynPreview, dynReplies, dynReply, dynReplyLike, dynRepost, dynReserve, dynSubReplies, voteInfo, type Dyn, type DynText, type Reply, type VoteInfo } from '../api/dyn';
+import { castVote, dynCommentTarget, dynLike, dynPreview, dynReplies, dynReply, dynReplyLike, dynRepost, dynReserve, dynSubReplies, inlineParts, voteInfo, type Dyn, type DynText, type Reply, type VoteInfo } from '../api/dyn';
 import { nav } from '../api/http';
 import { fmtAgo, fmtCount, h, icon, ICONS, safeUrl } from '../dom';
 import { laterButton } from './later-btn';
@@ -149,8 +149,14 @@ function replyUser(r: Reply, ownerMid: BiliId = 0, showSailing = false): HTMLEle
 /** 动态卡 → 原始数据；屏蔽词变化时重新判断用 */
 export const dynData = new WeakMap<Element, Dyn>();
 
+function mentionLink(text: string, mid: BiliId): HTMLAnchorElement | string {
+  const id = positiveId(mid);
+  return id ? h('a', { class: 'dy-mention', href: `https://space.bilibili.com/${id}`, ...ext }, text) : text;
+}
+
 function richText(text: string, parts?: DynText[]): (Node | string)[] {
   return parts?.length ? parts.map((part) => {
+    if (part.mentionMid) return mentionLink(part.text, part.mentionMid);
     if (!part.emoji) return part.text;
     const emoji = h('img', { class: 'dy-emoji dy-rem', src: part.emoji, alt: part.text, title: part.text,
       loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
@@ -501,9 +507,11 @@ function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply
         onReply ? h('button', { type: 'button', class: 'dy-r-reply', 'aria-label': `回复 ${r.name}`, onclick: onReply }, '回复') : null)));
 }
 
+type AppendReply = (reply: Reply | HTMLElement) => void;
+
 /** 21st 嵌套回复的缩进与收起交互；B 站楼中楼按根评论分页，首次展开才请求。 */
 function replyThread(r: Reply, type: number, oid: string, active: () => boolean, ownerMid: BiliId,
-  onReply: (target: Reply, root: string, append: (reply: Reply | null, message: string, name: string) => void) => void): HTMLElement {
+  onReply: (target: Reply, root: string, append: AppendReply) => void): HTMLElement {
   const choose = (target: Reply) => onReply(target, r.rpid, append);
   const row = replyRow(r, ownerMid, type, oid, () => choose(r));
   const toggle = h('button', { type: 'button', class: 'dy-replies-toggle', 'aria-expanded': 'false' }, `展开 ${r.rcount} 条回复`);
@@ -511,20 +519,21 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
   const status = h('div', { class: 'dy-rempty', role: 'status' });
   const more = h('button', { type: 'button', class: 'dy-replies-more' }, '加载更多回复') as HTMLButtonElement;
   const list = h('div', { class: 'dy-sublist', hidden: '' }, status, more);
-  const seen = new Set<string>();
+  const authors = new Map([[r.rpid, { mid: r.mid, name: r.name }]]);
   let page = 0, busy = false;
   const load = async () => {
     if (busy || !active()) return;
     busy = true; more.disabled = true; status.textContent = '加载中…';
     try {
-      const result = await dynSubReplies(type, oid, r.rpid, page + 1);
+      const result = await dynSubReplies(type, oid, r.rpid, page + 1, authors);
       if (!active()) return;
       page++;
       for (const reply of result.list) {
-        if (seen.has(reply.rpid)) continue;
-        seen.add(reply.rpid); list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply), true), status);
+        if (authors.has(reply.rpid)) continue;
+        authors.set(reply.rpid, { mid: reply.mid, name: reply.name });
+        list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply), true), status);
       }
-      status.textContent = seen.size ? '' : '暂无回复';
+      status.textContent = authors.size > 1 ? '' : '暂无回复';
       more.textContent = '加载更多回复';
       if (!result.more) {
         if (more.matches(':focus')) toggle.focus();
@@ -537,13 +546,13 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     } finally { busy = false; more.disabled = false; }
   };
   more.addEventListener('click', () => void load());
-  const append = (reply: Reply | null, message: string, name: string) => {
+  const append: AppendReply = (reply) => {
     if (!active()) return;
     if (!page && r.rcount) void load();
-    if (!reply || !seen.has(reply.rpid)) {
-      if (reply) seen.add(reply.rpid);
-      list.insertBefore(reply ? replyRow(reply, ownerMid, type, oid, () => choose(reply), true)
-        : h('div', { class: 'dy-r mine' }, h('div', { class: 'dy-r-b' }, h('b', {}, `我 回复 @${name}`), h('p', {}, message))), status);
+    if (reply instanceof HTMLElement) list.insertBefore(reply, status);
+    else if (!authors.has(reply.rpid)) {
+      authors.set(reply.rpid, { mid: reply.mid, name: reply.name });
+      list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply), true), status);
     }
     r.rcount++; toggle.hidden = false; toggle.textContent = '收起回复'; toggle.setAttribute('aria-expanded', 'true'); list.hidden = false;
     status.textContent = '';
@@ -609,13 +618,13 @@ function actions(d: Dyn): HTMLElement {
     const list = h('div', { class: 'dy-rlist' });
     const ta = h('textarea', { class: 'dy-in', rows: '1', maxlength: '1000', placeholder: '发一条友善的评论', 'aria-label': '发表评论' }) as HTMLTextAreaElement;
     const send = h('button', { type: 'button', class: 'dy-send', disabled: '' }, '发布') as HTMLButtonElement;
-    let replyTo: { target: Reply; root: string; append: (reply: Reply | null, message: string, name: string) => void } | null = null;
+    let replyTo: { target: Reply; root: string; append: AppendReply } | null = null;
     const replyLabel = h('span');
     const clearReply = () => { replyTo = null; replyContext.hidden = true; ta.placeholder = '发一条友善的评论'; };
     const replyContext = h('div', { class: 'dy-reply-context', hidden: '' }, replyLabel,
       h('button', { type: 'button', class: 'dy-reply-cancel', onclick: () => { clearReply(); ta.focus({ preventScroll: true }); } }, '取消回复'));
-    const chooseReply = (target: Reply, root: string, append: (reply: Reply | null, message: string, name: string) => void) => {
-      replyTo = { target, root, append }; replyLabel.textContent = `回复 @${target.name}`; replyContext.hidden = false;
+    const chooseReply = (target: Reply, root: string, append: AppendReply) => {
+      replyTo = { target, root, append }; replyLabel.replaceChildren('回复 ', mentionLink(`@${target.name}`, target.mid)); replyContext.hidden = false;
       ta.placeholder = `回复 @${target.name}`; ta.focus();
     };
     const tools = commentTools(ta, say);
@@ -634,9 +643,12 @@ function actions(d: Dyn): HTMLElement {
         if (ta.value.trim() === msg && replyTo === target) { ta.value = ''; clearReply(); }
         d.stat.comment++; cmt.textContent = `评论 ${fmtCount(d.stat.comment)}`;
         status.textContent = '';
-        if (target) target.append(reply, msg, target.target.name);
-        else list.prepend(reply ? replyThread(reply, d.cmtType!, d.cmtOid!, () => gen === commentGen && !!cmtBox?.isConnected, d.mid, chooseReply)
-          : h('div', { class: 'dy-r mine' }, h('div', { class: 'dy-r-b' }, h('b', {}, '我'), h('p', {}, msg))));
+        const posted = reply ?? h('div', { class: 'dy-r mine' }, h('div', { class: 'dy-r-b' },
+          h('b', {}, target ? '我 回复 ' : '我', target ? mentionLink(`@${target.target.name}`, target.target.mid) : null),
+          h('p', {}, ...richText(msg, inlineParts(msg, fields.mentions)))));
+        if (target) target.append(posted);
+        else list.prepend(posted instanceof HTMLElement ? posted
+          : replyThread(posted, d.cmtType!, d.cmtOid!, () => gen === commentGen && !!cmtBox?.isConnected, d.mid, chooseReply));
       } catch (err) { say(`发布失败：${(err as Error).message}`); }
       finally { posting = false; tools.el.disabled = false; send.disabled = false; send.removeAttribute('aria-busy'); delete send.dataset.marginSending; }
     };

@@ -153,6 +153,9 @@ export function attachHoverList(btn: HTMLElement, spec: PopSpec, filter?: Filter
     const content = h('div', { class: 'dp-detail-content' },
       h('div', { class: 'dp-meta' }, h('b', {}, d.author), h('span', {}, ago(d.ts, d.time))),
       dynCard(d, true));
+    for (const link of content.querySelectorAll<HTMLAnchorElement>('a.dy-mention')) {
+      link.title = `查看 ${link.textContent?.trim()} 的个人空间`;
+    }
     for (const link of content.querySelectorAll<HTMLAnchorElement>('.dy-pics a')) {
       const card = link.closest<HTMLElement>('.dy');
       link.href = card?.dataset.href || d.url;

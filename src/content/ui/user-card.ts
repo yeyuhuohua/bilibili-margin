@@ -67,6 +67,7 @@ const TRIGGER_SELECTOR = [
   '.dy-by-name',
   '.dy-r-face',
   '.dy-r-name',
+  'a.dy-mention',
   '.fd-up[data-mid]:not([data-mid="0"]) .fd-up-face',
   '.fd-follow-row[data-mid] .fd-follow-face',
   '.fd-live-row[data-mid] .fd-live-face',
@@ -98,7 +99,9 @@ function resolveTrigger(target: EventTarget | null): { el: HTMLElement; seed: Us
   }
 
   let name = '';
-  if (el.classList.contains('dy-by-name') || el.classList.contains('dy-r-name')) {
+  if (el.classList.contains('dy-mention')) {
+    name = el.textContent?.trim().replace(/^@/, '') ?? '';
+  } else if (el.classList.contains('dy-by-name') || el.classList.contains('dy-r-name')) {
     name = el.textContent?.trim() ?? '';
   } else if (el.classList.contains('dy-by-face')) {
     name = el.closest('.dy-by')?.querySelector('.dy-by-name')?.textContent?.trim() ?? '';

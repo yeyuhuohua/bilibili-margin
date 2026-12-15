@@ -9,6 +9,10 @@ import { installMocks } from './mocks.mjs';
 const ext = resolve(process.env.SMOKE_EXT || 'dist'), out = resolve(process.env.SMOKE_OUT || 'delivery/dynamic-inline-reply');
 mkdirSync(out, { recursive: true });
 const root = '90071992547409931', child = '90071992547409932';
+const mentioned = '90071992547409933';
+const desc = { text: '内联回复测试 @动态提及', rich_text_nodes: [
+  { text: '内联回复测试 ' }, { type: 'RICH_TEXT_NODE_TYPE_AT', text: '@动态提及', rid: mentioned },
+] };
 const row = (id, name, text, count = 0) => ({ rpid_str: id, member: { mid: 2, uname: name }, content: { message: text }, rcount: count });
 const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'margin-inline-reply-')), {
   channel: 'chromium', headless: true, viewport: { width: 1200, height: 1000 },
@@ -21,9 +25,14 @@ try {
     const p = new URL(raw).pathname;
     if (p === '/x/emote/user/panel/web') return {code:0,data:{packages:[{id:1,text:'默认',emote:[{text:'[支持]',url:'//i0.hdslb.com/ok.png',flags:{unlocked:0}}]}]}};
     if (p === '/x/relation/followings/search') return {code:0,data:{list:[{mid:710,uname:'测试关注',face:''}]}};
-    if (p.endsWith('/feed/all')) return { code: 0, data: { items: [{ id_str: '8101', type: 'DYNAMIC_TYPE_WORD', basic: { comment_type: 17, comment_id_str: '8101' }, modules: { module_author: { mid: 1, name: '动态作者', pub_ts: 1 }, module_dynamic: { desc: { text: '内联回复测试' } }, module_stat: { comment: { count: 2 }, like: { count: 0 }, forward: { count: 0 } } } }], has_more: false } };
+    if (p.endsWith('/feed/all')) return { code: 0, data: { items: [{ id_str: '8101', type: 'DYNAMIC_TYPE_WORD', basic: { comment_type: 17, comment_id_str: '8101' }, modules: { module_author: { mid: 1, name: '动态作者', pub_ts: 1 }, module_dynamic: { desc }, module_stat: { comment: { count: 2 }, like: { count: 0 }, forward: { count: 0 } } } }], has_more: false } };
+    if (p === '/x/web-interface/card') {
+      const mid = new URL(raw).searchParams.get('mid');
+      return { code: 0, data: { card: { mid, name: mid === mentioned ? '动态提及' : '评论提及', sign: '悬停资料' } } };
+    }
     if (p === '/x/v2/reply') return { code: 0, data: { replies: [row(root, '主评论作者', '主评论正文', 1), row('90071992547409939', '暂无回复作者', '零回复主评论')], page: { count: 2, size: 8 } } };
-    if (p === '/x/v2/reply/reply') return { code: 0, data: { replies: [{ ...row(child, '楼中楼作者', '楼中楼正文'), action: 1, like: 2 }], page: { count: 1, size: 10 } } };
+    if (p === '/x/v2/reply/reply') return { code: 0, data: { replies: [{ ...row(child, '楼中楼作者', ''), action: 1, like: 2,
+      content: { message: '回复 @评论提及 : 楼中楼正文', members: [{ uname: '评论提及', mid: 712 }] } }], page: { count: 1, size: 10 } } };
   });
   let acceptLike, notifyLike;
   const likeStarted = () => new Promise(resolve => { notifyLike = resolve; });
@@ -44,6 +53,21 @@ try {
   const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(5000);
   await page.goto('https://t.bilibili.com/');
   const card = page.locator('.fd-list > .dy:not(.sk)').first();
+  const checkMention = async (link, mid) => {
+    const href = `https://space.bilibili.com/${mid}`;
+    assert.equal(await link.getAttribute('href'), href);
+    assert(await link.evaluate(el => getComputedStyle(el).color !== getComputedStyle(el.parentElement).color));
+    await link.hover();
+    await page.locator('.uc-card:visible').getByText('悬停资料').waitFor();
+    assert.equal(await page.locator('.uc-card:visible .uc-name').getAttribute('href'), href);
+    assert.equal(await link.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
+    const before = context.pages().length;
+    const [space] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await space.waitForURL(href, { waitUntil: 'commit' });
+    assert.equal(context.pages().length, before + 1, 'mention also opened the dynamic');
+    await space.close();
+  };
+  await checkMention(card.locator('.dy-text a.dy-mention'), mentioned);
   await card.getByRole('button', { name: /^评论 / }).click();
   const main = card.locator('.dy-rlist > .dy-r').filter({ has: page.getByText('主评论正文', { exact: true }) }), input = card.getByRole('textbox', { name: '发表评论' });
   const send = () => Promise.all([
@@ -62,6 +86,8 @@ try {
   assert.equal(await input.inputValue(), ''); results.push('root reply preserves exact IDs and pending requests cannot submit twice');
   const nested = main.locator('.dy-sublist > .dy-r').filter({ hasText: '楼中楼正文' });
   if (!await nested.count()) { await main.locator('.dy-replies-toggle').click(); }
+  await checkMention(nested.locator('p a.dy-mention'), 712);
+  results.push('feed and nested reply mentions highlight, show the correct user card and open only their space');
   await nested.locator('.dy-r-reply').click(); await input.fill('失败草稿'); reject = true;
   await send(); assert.equal(posts[1].root, root); assert.equal(posts[1].parent, child);
   release(); await card.getByText(/发布失败/).waitFor(); assert.equal(await input.inputValue(), '失败草稿');
@@ -105,6 +131,7 @@ try {
   assert.match(uploaded[0],/new_dyn/);
   release();
   await card.getByRole('button',{name:'移除 pasted.png'}).waitFor({state:'hidden'});
+  assert.equal(await card.getByRole('link', { name: '@测试关注' }).getAttribute('href'), 'https://space.bilibili.com/710');
   results.push('comment emoji, mention UID and pasted picture submit together');
   const rootLike = main.locator(':scope > .dy-r-b > .dy-r-meta > .dy-r-like');
   const childLike = nested.locator('.dy-r-like');

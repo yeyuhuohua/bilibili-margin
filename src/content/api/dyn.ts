@@ -7,7 +7,7 @@ import { parseCountText, parseDurationText } from '../../shared/parse';
 import type { Video } from './feed';
 
 /** 一条动态，抽成渲染需要的最小结构 */
-export interface DynText { text: string; emoji?: string }
+export interface DynText { text: string; emoji?: string; mentionMid?: BiliId }
 interface ReserveStyle {
   text?: string; disable?: number; toast?: string;
   interactive?: { popups?: string; desc?: string; confirm?: string; cancel?: string };
@@ -53,6 +53,37 @@ const https = (u: unknown) => httpUrl(u)?.replace(/^http:/, 'https:') ?? '';
 const cleanText = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const nodeText = (node: any): string => String(node.text ?? node.orig_text ?? node.emoji?.text ?? '');
 const descText = (desc: any): string => cleanText(desc?.text) || (desc?.rich_text_nodes ?? []).map(nodeText).join('').trim();
+
+function mentionId(node: any): BiliId | undefined {
+  if (node.type !== 'RICH_TEXT_NODE_TYPE_AT') return;
+  return positiveId(node.rid) ?? positiveId(node.mid) ?? positiveId(node.uid)
+    ?? positiveId(https(node.jump_url).match(/^https:\/\/space\.bilibili\.com\/(\d+)(?:[/?#]|$)/)?.[1]);
+}
+
+/** 评论没有分段节点，只链接接口或发布时明确给出 UID 的昵称。 */
+export function inlineParts(text: string, mentions: Record<string, BiliId>, emotes: Record<string, string> = {}): DynText[] {
+  const names = Object.keys(mentions).filter(name => name && positiveId(mentions[name])).sort((a, b) => b.length - a.length);
+  const parts: DynText[] = [];
+  for (const chunk of text.split(/(\[[^\]\r\n]+\])/g)) {
+    const emoji = emotes[chunk];
+    if (typeof emoji === 'string' && emoji.startsWith('https://')) { parts.push({ text: chunk, emoji }); continue; }
+    let start = 0;
+    if (names.length) for (const match of chunk.matchAll(/@/g)) {
+      const at = match.index;
+      if (at < start || (at > start && /[\w.+-]/.test(chunk[at - 1]))) continue;
+      const name = names.find(n => chunk.startsWith(n, at + 1));
+      if (!name) continue;
+      const end = at + 1 + name.length;
+      if (/^[\p{L}\p{N}_-]/u.test(chunk.slice(end))) continue;
+      if (at > start) parts.push({ text: chunk.slice(start, at) });
+      parts.push({ text: chunk.slice(at, end), mentionMid: positiveId(mentions[name]) });
+      start = end;
+    }
+    if (start < chunk.length) parts.push({ text: chunk.slice(start) });
+  }
+  return parts;
+}
+
 const safePendant = (u: unknown): string => {
   const url = https(u);
   if (url) return url;
@@ -76,16 +107,22 @@ export function toDyn(it: any): Dyn | null {
   const text = descText(desc);
   const nodes: DynText[] = (desc?.rich_text_nodes ?? []).map((n: any) => {
     const emoji = https(n.emoji?.icon_url);
-    return { text: nodeText(n),
+    const mentionMid = mentionId(n);
+    return { text: nodeText(n), ...(mentionMid ? { mentionMid } : {}),
       ...(n.type === 'RICH_TEXT_NODE_TYPE_EMOJI' && /^https:\/\//.test(emoji) ? { emoji } : {}) };
   });
   const emotes = Object.fromEntries((desc?.rich_text_nodes ?? []).filter((n: any) => n?.emoji?.icon_url)
     .map((n: any): [string, string] => [n.orig_text || n.text || n.emoji.text, https(n.emoji.icon_url)]).filter(([token]: [string, string]) => token));
+  let richText = nodes.length && nodes.map(n => n.text).join('').trim() === text ? nodes : undefined;
+  if (!richText && nodes.some(n => n.mentionMid)) {
+    const mentions = Object.fromEntries(nodes.filter(n => n.mentionMid).map(n => [n.text.trim().replace(/^@/, ''), n.mentionMid!]));
+    richText = inlineParts(text, mentions, emotes);
+  }
   const id = it.id_str != null ? String(it.id_str).trim() : '';
   const out: Dyn = {
     id, type: it.type, author: a.name ?? '', face: https(a.face), mid: a.mid ?? 0, ts: Number(a.pub_ts) || 0, time: a.pub_time ?? '',
     authorUrl: positiveId(a.mid) ? `https://space.bilibili.com/${a.mid}` : '',
-    text, emotes, richText: nodes.length && nodes.map((n) => n.text).join('').trim() === text ? nodes : undefined,
+    text, emotes, richText,
     title: cleanText(opus?.title) || cleanText(m.module_title?.text) || cleanText(it.basic?.title) || undefined, pics: [],
     stat: { comment: s.comment?.count ?? 0, forward: s.forward?.count ?? 0, like: s.like?.count ?? 0 },
     url: id ? `https://www.bilibili.com/opus/${id}` : https(opus?.jump_url),
@@ -511,22 +548,40 @@ function parseReplySailing(m: any): ReplySailing | undefined {
     ...(fanColor ? { fanColor } : {}),
   };
 }
-export function toReply(r: any): Reply {
+function replyMentions(content: any, fallback: Record<string, BiliId>): Record<string, BiliId> {
+  const mentions = { ...fallback };
+  let mapped = content?.at_name_to_mid;
+  if (typeof mapped === 'string') {
+    try { mapped = parseJson(mapped); } catch { mapped = null; }
+  }
+  if (mapped && typeof mapped === 'object' && !Array.isArray(mapped)) {
+    for (const [name, value] of Object.entries(mapped)) {
+      const mid = positiveId(value);
+      if (mid) mentions[name.replace(/^@/, '')] = mid;
+    }
+  }
+  if (Array.isArray(content?.members)) for (const member of content.members) {
+    const name = cleanText(member?.uname);
+    const mid = positiveId(member?.mid);
+    if (name && mid) mentions[name] = mid;
+  }
+  return mentions;
+}
+
+export function toReply(r: any, fallbackMentions: Record<string, BiliId> = {}): Reply {
   const m = r.member ?? {};
   const mid = decimalId(r.mid ?? m.mid);
+  const text = String(r.content?.message ?? '');
+  const emotes = Object.fromEntries(Object.entries(r.content?.emote ?? {}).map(([k, v]: [string, any]) => [k, https(v?.url)]).filter(([, url]) => url));
   const rawPendant = m.pendant?.image_enhance || m.pendant?.image || m.pendant?.image_enhance_frame
     || m.user_sailing?.pendant?.image_enhance || m.user_sailing?.pendant?.image
     || m.user_sailing_v2?.pendant?.image_enhance || m.user_sailing_v2?.pendant?.image;
   const out: Reply = {
     rpid: decimalId(r.rpid_str) ?? decimalId(r.rpid) ?? '', name: m.uname ?? '', face: https(m.avatar), mid: mid && mid.length > 15 ? mid : Number(mid ?? 0),
-    text: r.content?.message ?? '',
+    text, emotes,
     pics: (Array.isArray(r.content?.pictures) ? r.content.pictures : [])
       .map((p: any) => https(p?.img_src)).filter((url: string) => /^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(url)),
-    emotes: Object.fromEntries(Object.entries(r.content?.emote ?? {}).map(([k, v]: [string, any]) => [k, https(v?.url)]).filter(([, url]) => url)),
-    richText: String(r.content?.message ?? '').split(/(\[[^\]\r\n]+\])/g).filter(Boolean).map((text) => {
-      const emoji = https(r.content?.emote?.[text]?.url);
-      return { text, ...(/^https:\/\//.test(emoji) ? { emoji } : {}) };
-    }),
+    richText: inlineParts(text, replyMentions(r.content, fallbackMentions), emotes),
     like: Math.max(Number(r.like) || 0, 0), liked: r.action === 1, ts: r.ctime ?? 0, rcount: r.rcount ?? 0,
     location: typeof r.reply_control?.location === 'string' ? r.reply_control.location.trim() || undefined : undefined,
     level: Math.max(0, Math.min(6, Math.trunc(Number(m.level_info?.current_level) || 0))),
@@ -566,17 +621,30 @@ export async function dynReplies(type: number, oid: string, ps = 8, pn = 1): Pro
   const more = rows.length > 0 && (typeof d.page?.count === 'number' ? pn * (d.page.size || ps) < d.page.count : rows.length >= ps);
   return { list, count: d.page?.acount ?? d.page?.count ?? list.length, more };
 }
-export async function dynSubReplies(type: number, oid: string, root: string, pn: number): Promise<{ list: Reply[]; more: boolean }> {
+export async function dynSubReplies(type: number, oid: string, root: string, pn: number,
+  knownAuthors?: ReadonlyMap<string, Pick<Reply, 'mid' | 'name'>>): Promise<{ list: Reply[]; more: boolean }> {
   const ps = 10;
   const d = await getJSON<any>('/x/v2/reply/reply', { type, oid, root, pn, ps });
-  const list: Reply[] = (d.replies ?? []).map(toReply);
+  // 部分楼中楼省略 members，只在 parent 指向已知评论时补齐回复对象。
+  const authors = new Map<string, Pick<Reply, 'mid' | 'name'>>();
+  for (const raw of [d.root, ...(d.replies ?? [])]) {
+    const id = decimalId(raw?.rpid_str) ?? decimalId(raw?.rpid);
+    const mid = positiveId(raw?.mid) ?? positiveId(raw?.member?.mid);
+    const name = cleanText(raw?.member?.uname);
+    if (id && mid && name) authors.set(id, { mid, name });
+  }
+  const list: Reply[] = (d.replies ?? []).map((raw: any) => {
+    const parent = decimalId(raw.parent_str) ?? decimalId(raw.parent);
+    const author = parent && (authors.get(parent) ?? knownAuthors?.get(parent));
+    return toReply(raw, author ? { [author.name]: author.mid } : {});
+  });
   return { list, more: list.length > 0 && pn * (d.page?.size || ps) < (d.page?.count ?? 0) };
 }
 export async function dynReply(type: number, oid: string, message: string, target?: { root: string; parent: string }, extra?: { mentions: Record<string, BiliId>; pictures: DynamicPicture[] }): Promise<Reply | null> {
   const data = await postForm<any>('/x/v2/reply/add', { type, oid, message, plat: 1, ...target,
     ...(extra && Object.keys(extra.mentions).length ? { at_name_to_mid: JSON.stringify(extra.mentions) } : {}),
     ...(extra?.pictures.length ? { pictures: JSON.stringify(extra.pictures) } : {}), });
-  return data?.reply?.rpid_str || data?.reply?.rpid ? toReply(data.reply) : null;
+  return data?.reply?.rpid_str || data?.reply?.rpid ? toReply(data.reply, extra?.mentions) : null;
 }
 
 export async function dynReplyLike(type: number, oid: string, rpid: string, liked: boolean): Promise<void> {
