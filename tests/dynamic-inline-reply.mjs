@@ -41,7 +41,10 @@ try {
         { ...row('81', '对话', '回复楼中楼作者'), parent_str: child },
         { ...row('82', '跨页', '跨页子回复'), parent_str: '84' },
         row('83', '无关', '其他话题'),
-      ] : [row('84', '上文', '跨页父回复')], page: { count: 6, size: 5 } } };
+      ] : [
+        row('84', '上文', '跨页父回复'),
+        { ...row('85', '独立回复', '回复 @已删除的作者 : 仍保留原文'), parent_str: '99' },
+      ], page: { count: 7, size: 5 } } };
     }
   });
   let acceptLike, notifyLike;
@@ -101,11 +104,21 @@ try {
   await unresolved.hover();
   await main.locator('a.dy-mention[href$="/713"]').waitFor();
   await checkMention(unresolved, 713);
+  const reply = id => main.locator(`[data-reply-id="${id}"]`);
+  const left = id => reply(id).locator('.dy-r-face').evaluate(el => el.getBoundingClientRect().left);
+  assert.equal(await left('82'), await left('83'));
+  assert.equal(await reply('82').locator('.dy-context').isVisible(), false);
   await main.locator('.dy-replies-more').click();
   await main.locator('[data-reply-id="84"]').waitFor();
   const ids = await main.locator('.dy-sublist > .dy-r').evaluateAll(nodes => nodes.map(n => n.dataset.replyId));
   assert.equal(ids[ids.indexOf(child) + 1], '81');
   assert.equal(ids[ids.indexOf('84') + 1], '82');
+  assert(await left('82') > await left('84'));
+  assert(await reply('82').locator('.dy-context').isVisible());
+  assert.equal(await left('85'), await left('84'));
+  assert.equal(await reply('85').locator('.dy-context').isVisible(), false);
+  assert.match(await reply('85').textContent(), /@已删除的作者/);
+  results.push('missing parents keep replies aligned until the actual parent loads');
   results.push('plain mentions resolve on hover and subthreads stay together across pages');
   results.push('feed and nested reply mentions highlight, show the correct user card and open only their space');
   await nested.locator('.dy-r-reply').click(); await input.fill('失败草稿'); reject = true;

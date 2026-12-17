@@ -536,7 +536,6 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     parents.set(id, parent);
     child.dataset.replyId = id;
     if (parent !== r.rpid) {
-      child.classList.add('dy-deeper');
       child.querySelector('.dy-r-meta')?.append(h('button', {
         type: 'button', class: 'dy-context', onclick: () => {
           const el = nodes.get(parent);
@@ -562,7 +561,10 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
       if (seen.has(id)) return;
       seen.add(id);
       const child = nodes.get(id)!;
+      // 只按当前能接上的上文缩进；父回复可能已删除，也可能在下一页。
+      child.classList.toggle('dy-deeper', depth > 0);
       child.classList.toggle('dy-third', depth > 1);
+      child.querySelector('.dy-context')?.toggleAttribute('hidden', depth === 0);
       if (child !== cursor) list.insertBefore(child, cursor);
       cursor = child.nextElementSibling;
       for (const next of byParent.get(id) ?? []) visit(next, depth + 1);
