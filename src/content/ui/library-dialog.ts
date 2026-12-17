@@ -14,3 +14,25 @@ export function libraryDialog(root: HTMLElement, name: string) {
   dialog.showModal();
   return { dialog, tools, body, status };
 }
+
+export function askText(root: HTMLElement, name: string, options: {
+  action: string; initial?: string; maxLength?: number; multiline?: boolean; placeholder?: string;
+}): Promise<string | null> {
+  const { dialog, body } = libraryDialog(root, name);
+  dialog.classList.add('lib-prompt');
+  const field = options.multiline ? h('textarea', { rows: 5 }) : h('input', { type: 'text', autocomplete: 'off' });
+  field.setAttribute('aria-label', name);
+  field.value = options.initial ?? '';
+  field.placeholder = options.placeholder ?? '';
+  if (options.maxLength) field.maxLength = options.maxLength;
+  const submit = h('button', { type: 'submit' }, options.action);
+  const form = h('form', {}, field, h('div', { class: 'lib-prompt-actions' },
+    h('button', { type: 'button', onclick: () => dialog.close() }, '取消'), submit));
+  form.onsubmit = event => { event.preventDefault(); dialog.close('submit'); };
+  body.append(form);
+  field.focus();
+  field.select();
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'submit' ? field.value : null), { once: true });
+  });
+}

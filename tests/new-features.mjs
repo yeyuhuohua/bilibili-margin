@@ -73,6 +73,21 @@ try {
     assert.equal(value.shortcuts.speedUp, 'C');
     await page.keyboard.press('Escape');
   });
+  await check('批量导入使用应用内多行输入，支持取消和重新提交', async () => {
+    await settings.getByRole('tab', { name: '内容过滤', exact: true }).click();
+    const bulk = settings.getByRole('button', { name: '批量导入', exact: true }).first();
+    const prompt = page.getByRole('dialog', { name: /批量导入/ });
+    await bulk.click();
+    const field = prompt.getByRole('textbox');
+    await field.fill('取消的内容');
+    await page.keyboard.press('Escape');
+    await prompt.waitFor({ state: 'detached' });
+    await bulk.click();
+    assert.equal(await field.inputValue(), '');
+    await field.fill('测试词一\n测试词二');
+    await prompt.getByRole('button', { name: '导入', exact: true }).click();
+    await page.getByText(/已新增 2 条/).first().waitFor();
+  });
   let backup;
   await check('打开备份中心并导出真实 JSON', async () => {
     await settings.getByRole('tab', { name: '隐私与数据', exact: true }).click();
@@ -80,6 +95,9 @@ try {
     await settings.getByRole('button', { name: '完整备份与恢复', exact: true }).click();
     backup = await opened; backup.setDefaultTimeout(12_000);
     await backup.waitForLoadState('domcontentloaded');
+    assert(await backup.locator('#profile').evaluate(el =>
+      getComputedStyle(el).appearance === (CSS.supports('appearance', 'base-select') ? 'base-select' : 'none')));
+    assert.equal(await backup.locator('#exportActivity').evaluate(el => getComputedStyle(el).appearance), 'none');
     const downloaded = backup.waitForEvent('download');
     await backup.getByRole('button', { name: '生成备份', exact: true }).click();
     await backup.waitForFunction(() => /已生成|导出失败/.test(document.getElementById('status').textContent));

@@ -59,11 +59,19 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .lib-head, .lib-tools, .lib-row { display: flex; align-items: center; gap: 10px; }
 .lib-head { font-size: 17px; justify-content: space-between; margin-bottom: 12px; }
 .lib-tools { flex-wrap: wrap; margin-bottom: 12px; }
-.lib-dialog :is(input:not([type=checkbox]),select:not(.tk-select > select)) { min-width: 0; max-width: 100%; background: var(--canvas); color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .lib-dialog input:not([type=checkbox]) { flex: 1 1 160px; }
+.lib-tools > select { max-width: min(100%, 210px); }
+.dy-picker input[type=search] { width: min(100%, 320px); }
+.dy-picker select { width: min(100%, 180px); }
 .lib-dialog button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:32px; padding: 4px 8px; color: var(--accent-text); border-radius: 6px; }
 .lib-dialog button:hover { background:var(--chip); }
 .lib-dialog button:disabled { opacity:.5; cursor:default; }
+.lib-prompt { width: min(400px, 92vw); }
+.lib-prompt :is(input, textarea) { width: 100%; }
+.lib-prompt-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.lib-prompt-actions button { padding-inline: 14px; color: var(--ink); }
+.lib-prompt-actions button[type=submit] { background: var(--ink); color: var(--surface); }
+.lib-prompt-actions button[type=submit]:hover { opacity: .86; }
 .lib-status,.lib-row small { font-size:12px; color:var(--muted); }
 .lib-row { padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
 .lib-row > :first-child { flex:1; min-width:0; }
@@ -99,7 +107,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .app .dy-r-menu:hover {background:var(--chip);color:var(--ink)}
 .app .dy-acts,.app .wh-head {flex-wrap:wrap;height:auto;row-gap:6px}
 .app .wh-muted {opacity:.76}
-.app :is(.hi-conditions,.dw-tools-row) select {padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font:13px var(--sans);max-width:100%}
+.hi-conditions select { height: 34px; }
 .app .study-tools {margin:8px 0 12px; border-block:1px solid var(--line);padding:8px 0}
 .app .study-tools summary {cursor:pointer;color:var(--accent-text);font-weight:600}
 .app .study-tools[open] summary {margin-bottom:10px}

@@ -17,6 +17,7 @@ import { saveSettings } from '../../shared/settings';
 import { h, icon, guardTyping } from '../dom';
 import { parseLrc, lyricIndex, type LyricLine } from '../music-lyrics';
 import css from './music-mode.css?inline';
+import forms from '../../../public/form-controls.css?inline';
 import {partsOf,chaptersOf} from './records/directory.js'
 import { getJSON,getWbi } from '../api/http';
 import { createVisualizer, type VisualizerMode } from './music-visualizer';
@@ -200,7 +201,7 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   app.append(artwork,h('header',{class:'fv-head'},h('div',{class:'fv-brand'},'映间',h('small',{},'聆听')),tabs,h('div',{class:'fv-tools'},queueMenu,toolsMenu,theme.el,back)),
     h('main',{class:'fv-main'},h('div',{class:'fv-scene'},h('section',{class:'fv-left','aria-label':'当前作品'},stage,h('div',{class:'fv-meta'},h('div',{class:'fv-info'},title,author,retryCover),spectrumPanel)),lyricsPanel),
       dock,status));
-  root.append(h('style',{},css,eclipseCss,deckStyle),app);document.documentElement.append(host);guardTyping(host);
+  root.append(h('style',{},forms,css,eclipseCss,deckStyle),app);document.documentElement.append(host);guardTyping(host);
   const filters=glassFilters();root.append(filters);
   const cardLayout = listeningLayout(app, { cover: stage, info: app.querySelector<HTMLElement>('.fv-info')!,
     spectrum: spectrumPanel, lyrics: lyricsPanel }, edit, reset, scheduleLayout, text => { status.textContent = text; });

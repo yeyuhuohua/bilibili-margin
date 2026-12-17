@@ -4,6 +4,7 @@
  * 拆开只是为了改某一类样式时不用在 1700 行里翻。
  */
 import base from './01-base.css?inline';
+import forms from '../../../public/form-controls.css?inline';
 import header from './02-header.css?inline';
 import mediaCards from './media-cards.css?inline';
 import cards from './03-cards.css?inline';
@@ -19,4 +20,4 @@ import materials from './12-materials.css?inline';
 import eclipseSwitch from './eclipse-switch.css?inline';
 import userCard from './user-card.css?inline';
 
-export default [base, header, mediaCards, cards, glass_folder, footprint, watch, overlays, home_search, appearance, batch, settings, materials, eclipseSwitch, userCard].join('');
+export default [base, forms, header, mediaCards, cards, glass_folder, footprint, watch, overlays, home_search, appearance, batch, settings, materials, eclipseSwitch, userCard].join('');

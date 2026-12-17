@@ -20,7 +20,10 @@ export async function mountSearchExact(signal: AbortSignal): Promise<void> {
     [data-margin-search-source]{display:none!important}
     #margin-search-exact{display:flex;align-items:center;gap:12px;flex-wrap:wrap;box-sizing:border-box;margin:0 0 20px;padding:10px 14px;min-height:44px;border:1px solid var(--m-line,#ddd);border-radius:12px;background:var(--m-search-surface,var(--m-surface,#fff));font:14px/1.6 var(--m-sans,system-ui);color:var(--m-ink,#18191c)}
     #margin-search-exact label{display:flex;align-items:center;gap:6px;cursor:pointer}
-    #margin-search-exact input{accent-color:var(--m-accent,#00aeec);width:16px;height:16px}
+    #margin-search-exact input{appearance:none;display:inline-grid;place-items:center;width:17px;height:17px;flex:none;margin:0;border:1px solid var(--m-muted,#747981);border-radius:5px;background:var(--m-surface,#fff);cursor:pointer}
+    #margin-search-exact input:checked{background:var(--m-accent,#00aeec);border-color:transparent}
+    #margin-search-exact input:checked::before{content:'';width:4px;height:8px;margin-top:-2px;border:solid white;border-width:0 2px 2px 0;transform:rotate(45deg)}
+    #margin-search-exact input:focus-visible{outline:2px solid var(--m-accent,#00aeec);outline-offset:2px}
     #margin-search-exact button{font:inherit;color:inherit;background:var(--m-chip,#eee);border:1px solid var(--m-line,#ddd);border-radius:999px;padding:4px 10px;cursor:pointer}
     #margin-search-exact [hidden],#margin-search-exact-results[hidden]{display:none!important}
     #margin-search-exact-status{font-size:13px;color:var(--m-muted,#5f6167)}

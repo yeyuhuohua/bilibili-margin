@@ -2,7 +2,7 @@ import { h, icon, ICONS } from '../dom';
 import { followTags } from '../api/space';
 import type { Dyn } from '../api/dyn';
 import { getJSON } from '../api/http';
-import { libraryDialog } from './library-dialog';
+import { askText, libraryDialog } from './library-dialog';
 import { toast, toggle } from './controls';
 
 interface Saved { id: string; author: string; text: string; label: string }
@@ -81,11 +81,11 @@ export class FeedLibrary {
       else this.data.stars[String(d.mid)] = d.author;
       this.save(); this.update();
     }));
-    bar.append(action('fd-save','稍后读',ICONS.book,() => {
+    bar.append(action('fd-save','稍后读',ICONS.book,async () => {
       const items = this.data.saved;
       if (items.some(s=>s.id===d.id)) this.data.saved = items.filter(s=>s.id!==d.id);
       else {
-        const label = prompt('稍后读分类', '默认');
+        const label = await askText(card, '稍后读分类', { action: '保存', initial: '默认', maxLength: 30 });
         if (label === null) return;
         items.unshift({ id:d.id, author:d.author, label:label.trim().slice(0,30)||'默认', text:(d.title || d.text || d.video?.title || '动态').slice(0,200) });
       }

@@ -24,6 +24,7 @@ import { appPoll, appQr, appRemember, appRevoke, appState } from '../api/appfeed
 import { clearLoc, loadLoc, savedLoc, setLoc as setLocWithName } from '../api/weather';
 import { releaseHistory } from './release-history';
 import { createCityPicker } from './city-picker';
+import { askText } from './library-dialog';
 import { forgetSearch } from '../api/search-history';
 import { RELEASE_LATEST, RELEASE_MIRROR, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../../shared/releases';
 
@@ -480,8 +481,10 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     }, '复制列表') as HTMLButtonElement;
     const bulkBtn = h('button', {
       type: 'button', class: 'ghost small',
-      onclick: () => {
-        const raw = prompt(`批量导入${label}（支持换行、逗号或分号分隔）：`);
+      onclick: async () => {
+        const raw = await askText(sheet.el, `批量导入${label}`, {
+          action: '导入', multiline: true, placeholder: '多个条目用换行、逗号或分号分隔',
+        });
         if (raw == null) return;
         const incoming = raw.split(/[,，;；\r\n]+/).map(x => x.trim()).filter(Boolean);
         const cur = getList();

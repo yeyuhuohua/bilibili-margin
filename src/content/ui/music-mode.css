@@ -1107,7 +1107,9 @@ button svg { pointer-events: none; flex-shrink: 0; }
 .fv-custom summary::-webkit-details-marker { display:none; }
 .fv-custom-panel { position:absolute; top:calc(100% + 8px); right:0; width:max-content; max-width:90vw; padding:12px; border-radius:16px; background:var(--k-card-bg); color:var(--ink); border:1px solid var(--line); backdrop-filter:blur(var(--k-card-blur)); display:grid; gap:8px; }
 .fv-custom-panel label { display:grid; gap:4px; font-size:12px; }
-.fv-custom-panel select { color:var(--ink); background:var(--k-nav-bg); border:1px solid var(--line); padding:6px; border-radius:8px; font:inherit; }
+.fv-custom-panel { --surface: #202226; --chip: var(--k-item-hl); }
+.fv-light .fv-custom-panel { --surface: #f8f8fa; }
+.fv-custom-panel select { height: 34px; font-size: 13px; }
 .fv-custom-panel option { color:CanvasText; background:Canvas; }
 .fv-app[data-glass="flat"] .fv-custom-panel { backdrop-filter:none; }
 .fv-app[data-view="video"] .fv-custom:not(.lv-queue) .fv-custom-panel button { display:none; }
@@ -1140,7 +1142,7 @@ button svg { pointer-events: none; flex-shrink: 0; }
 }
 
 .lv-library-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; margin:10px 0; }
-.lv-library-actions input { min-width:0; border:1px solid var(--line); border-radius:10px; padding:7px 9px; color:var(--ink); background:var(--surface); }
+.lv-library-actions input { min-width: 0; height: 34px; font-size: 13px; }
 .lv-library-actions button:last-child { grid-column:1 / -1; }
 .lv-library-lists { margin-top:10px; }
 .lv-library-section { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }

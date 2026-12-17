@@ -257,7 +257,7 @@
 .fav-sort-handle { display: none; position: absolute; z-index: 10; inset: 32% 10px auto auto; width: 36px; height: 36px; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--ring), var(--sh-sm); font-size: 20px; cursor: grab; }
 .shelf[data-sorting] .fav-sort-handle { display: grid; place-items: center; }
 .shelf[data-sorting] [data-drop-target] { outline: 2px solid var(--accent-text); border-radius: 16px; }
-.fav-batch-target { max-width: min(100%, 215px); padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; }
+.fav-batch-target { max-width: min(100%, 215px); height: 34px; }
 .fav-sort-handle:focus-visible, .fav-manage-bar button:focus-visible, .fav-manage-toggle:focus-visible, .fav-batch-target:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .fav-batch-check { display: none; }
 .fav-grid[data-managing] .fav-video-actions { display: none; }

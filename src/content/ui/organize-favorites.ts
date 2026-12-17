@@ -1,6 +1,6 @@
 import { allFolders, canManageFolder, folderEntries, removeFolderVideo, type Folder } from '../api/fav';
 import { h } from '../dom';
-import { libraryDialog } from './library-dialog';
+import { askText, libraryDialog } from './library-dialog';
 import type { BiliId } from '../../shared/json';
 
 interface Entry { folder: Folder; aid: BiliId; title: string; bvid?: string; author?: string; cover?: string; duration?: number }
@@ -28,10 +28,10 @@ export function organizeFavorites(root: HTMLElement, refresh: () => void) {
     const r = rules[Number(smart.value)];
     query.value=r.q; duration.value=r.length; view.value=r.view; render();
   };
-  const add = h('button',{onclick:()=>{
+  const add = h('button',{onclick:async ()=>{
     if(!owner)return;
-    const name=prompt('智能收藏夹名称')?.trim();
-    if (!name)return;
+    const name = (await askText(root, '智能收藏夹名称', { action: '保存', maxLength: 40 }))?.trim();
+    if (!name || !dialog.open) return;
     rules.push({name:name.slice(0,40),q:query.value,length:duration.value,view:view.value}); saveRules(); smart.value=String(rules.length-1);
   }},'保存筛选');
   const discard = h('button',{onclick:()=>{
