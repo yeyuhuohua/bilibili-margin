@@ -23,6 +23,7 @@ let release, reject = false;
 try {
   await installMocks(context, raw => {
     const p = new URL(raw).pathname;
+    if (p === '/x/web-interface/wbi/search/type') return { code: 0, data: { result: [{ mid: 713, uname: '努力的Lorre' }] } };
     if (p === '/x/emote/user/panel/web') return {code:0,data:{packages:[{id:1,text:'默认',emote:[{text:'[支持]',url:'//i0.hdslb.com/ok.png',flags:{unlocked:0}}]}]}};
     if (p === '/x/relation/followings/search') return {code:0,data:{list:[{mid:710,uname:'测试关注',face:''}]}};
     if (p.endsWith('/feed/all')) return { code: 0, data: { items: [{ id_str: '8101', type: 'DYNAMIC_TYPE_WORD', basic: { comment_type: 17, comment_id_str: '8101' }, modules: { module_author: { mid: 1, name: '动态作者', pub_ts: 1 }, module_dynamic: { desc }, module_stat: { comment: { count: 2 }, like: { count: 0 }, forward: { count: 0 } } } }], has_more: false } };
@@ -31,8 +32,17 @@ try {
       return { code: 0, data: { card: { mid, name: mid === mentioned ? '动态提及' : '评论提及', sign: '悬停资料' } } };
     }
     if (p === '/x/v2/reply') return { code: 0, data: { replies: [row(root, '主评论作者', '主评论正文', 1), row('90071992547409939', '暂无回复作者', '零回复主评论')], page: { count: 2, size: 8 } } };
-    if (p === '/x/v2/reply/reply') return { code: 0, data: { replies: [{ ...row(child, '楼中楼作者', ''), action: 1, like: 2,
-      content: { message: '回复 @评论提及 : 楼中楼正文', members: [{ uname: '评论提及', mid: 712 }] } }], page: { count: 1, size: 10 } } };
+    if (p === '/x/v2/reply/reply') {
+      const first = new URL(raw).searchParams.get('pn') === '1';
+      return { code: 0, data: { replies: first ? [
+        { ...row(child, '楼中楼作者', ''), action: 1, like: 2,
+          content: { message: '回复 @评论提及 : 楼中楼正文', members: [{ uname: '评论提及', mid: 712 }] } },
+        row('80', '其他人', '为什么没有@努力的Lorre[支持]'),
+        { ...row('81', '对话', '回复楼中楼作者'), parent_str: child },
+        { ...row('82', '跨页', '跨页子回复'), parent_str: '84' },
+        row('83', '无关', '其他话题'),
+      ] : [row('84', '上文', '跨页父回复')], page: { count: 6, size: 5 } } };
+    }
   });
   let acceptLike, notifyLike;
   const likeStarted = () => new Promise(resolve => { notifyLike = resolve; });
@@ -87,6 +97,16 @@ try {
   const nested = main.locator('.dy-sublist > .dy-r').filter({ hasText: '楼中楼正文' });
   if (!await nested.count()) { await main.locator('.dy-replies-toggle').click(); }
   await checkMention(nested.locator('p a.dy-mention'), 712);
+  const unresolved = main.getByText('@努力的Lorre', { exact: true });
+  await unresolved.hover();
+  await main.locator('a.dy-mention[href$="/713"]').waitFor();
+  await checkMention(unresolved, 713);
+  await main.locator('.dy-replies-more').click();
+  await main.locator('[data-reply-id="84"]').waitFor();
+  const ids = await main.locator('.dy-sublist > .dy-r').evaluateAll(nodes => nodes.map(n => n.dataset.replyId));
+  assert.equal(ids[ids.indexOf(child) + 1], '81');
+  assert.equal(ids[ids.indexOf('84') + 1], '82');
+  results.push('plain mentions resolve on hover and subthreads stay together across pages');
   results.push('feed and nested reply mentions highlight, show the correct user card and open only their space');
   await nested.locator('.dy-r-reply').click(); await input.fill('失败草稿'); reject = true;
   await send(); assert.equal(posts[1].root, root); assert.equal(posts[1].parent, child);

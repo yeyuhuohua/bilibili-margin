@@ -1,16 +1,17 @@
 import { sanitizeActivity, type Activity } from '../shared/activity';
 import { BOOKMARKS_KEY, cleanBookmarks, loadBookmarks, type VideoBookmark } from '../shared/video-bookmarks';
-import { webdav } from './webdav';
+import { forgetRevisions, webdav } from './webdav';
 import { planBackup, ROLLBACK_KEY, sanitizeBackup, type BackupData } from '../shared/backup';
 import { PRESETS_KEY, sanitizeCustomPresets, type CustomPreset } from '../shared/presets';
 import { BG_IMAGE_KEY, loadStoredSettings, replaceSettings, type Settings } from '../shared/settings';
 import { decodeZip, encodeZip, type ZipEntryInput } from '../shared/zip';
 import { formatBytes, type WallpaperWebPackage } from '../shared/wallpaper';
-import { LISTENING_LIBRARY_KEY, sanitizeListeningLibrary } from '../shared/listening-library';
+import { LISTENING_LIBRARY_KEY, sanitizeListeningLibrary, type ListeningLibrary } from '../shared/listening-library';
 import { exportActivity, importActivity, restoreActivity } from '../content/footprint/store';
 import { getWallpaperMedia, listWallpapers, putWallpaper, syncWallpaperSummary, type WallpaperMediaRecord } from '../wallpaper/db';
 
-const LISTENING_KEY = 'margin:listening-library';
+let LISTENING_KEY = LISTENING_LIBRARY_KEY as string;
+let marksKey: string = BOOKMARKS_KEY;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const checkbox = (id: string) => $<HTMLInputElement>(id).checked;
 const encoder = new TextEncoder();
@@ -19,6 +20,8 @@ let busy = false;
 
 interface Snapshot {
   bookmarks?: VideoBookmark[];
+  listening?: ListeningLibrary | null;
+  profile?: string;
   savedAt: number;
   settings: Settings;
   activity: Activity;
@@ -32,7 +35,7 @@ function status(text: string): void {
 
 function setBusy(value: boolean): void {
   busy = value;
-  for (const id of ['davGet', 'davPut', 'importFile']) $(id).toggleAttribute('disabled', value);
+  for (const id of ['davGet', 'davPut', 'davArchive', 'importFile', 'profile', 'splitLibrary', 'davTimer']) $(id).toggleAttribute('disabled', value);
   $('exportBtn').toggleAttribute('disabled', value);
   $<HTMLButtonElement>('applyBtn').disabled = value || !pending;
   $<HTMLButtonElement>('rollbackBtn').disabled = value || !rollbackAvailable;
@@ -52,11 +55,13 @@ async function currentActivity(): Promise<Activity> {
   return activity;
 }
 
-async function snapshot(): Promise<Snapshot> {
-  const stored = await chrome.storage.local.get([BG_IMAGE_KEY, PRESETS_KEY]);
+async function snapshot(includeListening = false): Promise<Snapshot> {
+  const stored = await chrome.storage.local.get([BG_IMAGE_KEY, PRESETS_KEY, LISTENING_KEY]);
   return {
     savedAt: Date.now(),
-    bookmarks: await loadBookmarks(),
+    bookmarks: await loadBookmarks(marksKey),
+    profile: LISTENING_KEY,
+    ...(includeListening ? { listening: stored[LISTENING_KEY] === undefined ? null : sanitizeListeningLibrary(stored[LISTENING_KEY]) } : {}),
     settings: await loadStoredSettings(),
     activity: await currentActivity(),
     backgroundImage: typeof stored[BG_IMAGE_KEY] === 'string' ? stored[BG_IMAGE_KEY] : undefined,
@@ -65,9 +70,12 @@ async function snapshot(): Promise<Snapshot> {
 }
 
 async function restoreSnapshot(snapshot: Snapshot): Promise<void> {
+  if ((snapshot.profile ?? LISTENING_LIBRARY_KEY) !== LISTENING_KEY) throw new Error('请先切换到执行恢复时的数据范围');
   await replaceSettings(snapshot.settings);
+  if (snapshot.listening === null) await chrome.storage.local.remove(LISTENING_KEY);
+  else if (snapshot.listening) await chrome.storage.local.set({ [LISTENING_KEY]: snapshot.listening });
   await restoreActivity(snapshot.activity);
-  if (snapshot.bookmarks) await chrome.storage.local.set({ [BOOKMARKS_KEY]: snapshot.bookmarks });
+  if (snapshot.bookmarks) await chrome.storage.local.set({ [marksKey]: snapshot.bookmarks });
   if (snapshot.backgroundImage === undefined) await chrome.storage.local.remove(BG_IMAGE_KEY);
   else await chrome.storage.local.set({ [BG_IMAGE_KEY]: snapshot.backgroundImage });
   await chrome.storage.local.set({ [PRESETS_KEY]: snapshot.presets });
@@ -86,7 +94,7 @@ async function exportBackup(): Promise<void> {
     data.presets = sanitizeCustomPresets(stored[PRESETS_KEY]);
   }
   if (checkbox('exportActivity')) data.activity = await currentActivity();
-  if (checkbox('exportBookmarks')) data.bookmarks = await loadBookmarks();
+  if (checkbox('exportBookmarks')) data.bookmarks = await loadBookmarks(marksKey);
   if (checkbox('exportBackground')) {
     const stored = await chrome.storage.local.get(BG_IMAGE_KEY);
     if (typeof stored[BG_IMAGE_KEY] === 'string') data.backgroundImage = stored[BG_IMAGE_KEY];
@@ -156,7 +164,7 @@ function previewLines(data: BackupData, plan: ReturnType<typeof planBackup>): st
     data.wallpapers ? `壁纸：新增 ${plan.newWallpapers} 项，跳过 ${plan.existingWallpapers} 项已有项目` : '',
     data.media?.length ? `媒体：恢复 ${data.media.length} 个文件` : '',
     data.webFiles?.length ? `网页壁纸资源：恢复 ${data.webFiles.length} 个文件` : '',
-    plan.hasListening ? '聆听数据：恢复队列、歌单、最近播放与续播位置' : '',
+    plan.hasListening ? '聆听数据：替换队列、歌单、最近播放与续播位置，支持回滚' : '',
     data.bookmarks ? '时间点书签：合并 ' + data.bookmarks.length + ' 条，同一位置保留较新备注' : '',
   ];
   return lines.filter(Boolean);
@@ -199,14 +207,14 @@ async function selectBackup(file: File): Promise<void> {
 
 async function applyBackup(): Promise<void> {
   if (!pending) return;
-  const current = await snapshot();
+  const current = await snapshot(pending.data.listening !== undefined);
   await chrome.storage.local.set({ [ROLLBACK_KEY]: current });
   rollbackAvailable = true;
   const { data, files } = pending;
   try {
     if (data.settings) await replaceSettings(data.settings);
     if (data.activity && Object.keys(data.activity).length) await importActivity(data.activity);
-    if (data.bookmarks) await chrome.storage.local.set({ [BOOKMARKS_KEY]: cleanBookmarks([...(current.bookmarks ?? []), ...data.bookmarks]) });
+    if (data.bookmarks) await chrome.storage.local.set({ [marksKey]: cleanBookmarks([...(current.bookmarks ?? []), ...data.bookmarks]) });
     if (data.backgroundImage !== undefined) await chrome.storage.local.set({ [BG_IMAGE_KEY]: data.backgroundImage });
     if (data.presets) {
       const existing = current.presets;
@@ -249,14 +257,53 @@ async function applyBackup(): Promise<void> {
     $<HTMLButtonElement>('applyBtn').disabled = true;
     status(`恢复完成${restored ? `，新增 ${restored} 项壁纸` : ''}。如需撤销，可点击“回滚上次恢复”。`);
   } catch (error) {
-    await restoreSnapshot(current).catch(() => {});
+    try { await restoreSnapshot(current); }
+    catch { throw new Error('恢复失败，自动回滚未完成。请保留备份并重试回滚'); }
     throw error;
   }
 }
 
 let rollbackAvailable = false;
-for (const method of ['GET', 'PUT'] as const) {
-  $(method === 'GET' ? 'davGet' : 'davPut').onclick = async () => {
+const profile = $<HTMLSelectElement>('profile');
+const split = $<HTMLInputElement>('splitLibrary');
+const timer = $<HTMLSelectElement>('davTimer');
+let schedule = 0;
+let release: (() => void)|undefined;
+const stopSchedule = () => {
+  clearInterval(schedule); schedule=0; timer.value='0';
+  release?.(); release=undefined;
+};
+window.addEventListener('pagehide',stopSchedule);
+profile.onchange = () => {
+  forgetRevisions();
+  stopSchedule();
+  marksKey = BOOKMARKS_KEY + profile.value;
+  LISTENING_KEY = LISTENING_LIBRARY_KEY + profile.value;
+  pending = null; $('preview').hidden = true; setBusy(false);
+};
+void chrome.storage.local.get('margin:split-library').then(data => { split.checked = data['margin:split-library'] === true; });
+void (chrome.storage.local.getKeys ? chrome.storage.local.getKeys() : chrome.storage.local.get(null).then(Object.keys)).then(keys => {
+  const ids = new Set(keys.map(k => k.match(/^margin:(?:video-bookmarks|listening-library):(\d+)$/)?.[1]));
+  for (const id of ids) if (id) profile.add(new Option('UID ' + id, ':' + id));
+});
+split.onchange = () => void chrome.storage.local.set({ 'margin:split-library': split.checked });
+
+for (const id of ['davUrl', 'davUser', 'davPass', 'davSecret']) $(id).oninput = stopSchedule;
+timer.onchange = () => {
+  const interval = Number(timer.value);
+  stopSchedule();
+  if (!interval) return;
+  timer.value=String(interval);
+  if (!confirm('仅本页打开时，定时在所填地址另存设置、足迹和书签。关闭页面即停止。未填写加密口令时将保存明文。确定启动？')) return stopSchedule();
+  schedule = window.setInterval(() => void transfer('PUT', true), interval * 3600000);
+  void transfer('PUT', true);
+};
+$('davArchive').onclick = () => {
+  if (confirm('将设置、足迹和书签另存为带时间戳的远程版本？')) void transfer('PUT', true);
+};
+$('davGet').onclick = () => void transfer('GET');
+$('davPut').onclick = () => void transfer('PUT');
+async function transfer(method: 'GET' | 'PUT', archive = false) {
     if (busy) return;
     if (method === 'GET') { pending = null; $('preview').hidden = true; }
     setBusy(true); status('正在连接 WebDAV…');
@@ -264,13 +311,15 @@ for (const method of ['GET', 'PUT'] as const) {
       const file = await webdav(method, $<HTMLInputElement>('davUrl').value, $<HTMLInputElement>('davUser').value,
         $<HTMLInputElement>('davPass').value, async () => ({
           app: 'margin', format: 2, version: chrome.runtime.getManifest().version, exportedAt: new Date().toISOString(),
-          settings: await loadStoredSettings(), activity: await currentActivity(), bookmarks: await loadBookmarks(),
-        }));
+          settings: await loadStoredSettings(), activity: await currentActivity(), bookmarks: await loadBookmarks(marksKey),
+        }), $<HTMLInputElement>('davSecret').value, archive, schedule ? revoke => {
+          if (!schedule) revoke();
+          else release = revoke;
+        } : undefined);
       if (file) await selectBackup(file);
       else status('已上传到 WebDAV。');
-    } catch (err) { status('WebDAV：' + (err instanceof Error ? err.message : '连接失败')); }
+    } catch (err) { if (archive) stopSchedule(); status('WebDAV：' + (err instanceof Error ? err.message : '连接失败')); }
     finally { setBusy(false); }
-  };
 }
 
 $('exportMedia').addEventListener('change', () => {
@@ -305,7 +354,7 @@ $('rollbackBtn').addEventListener('click', async () => {
     await restoreSnapshot(value);
     await chrome.storage.local.remove(ROLLBACK_KEY);
     rollbackAvailable = false;
-    status(value.bookmarks ? '已回滚设置、足迹、书签、自定义背景和快照；恢复时新增的壁纸仍保留。'
+    status(value.bookmarks ? '已回滚设置、足迹、书签、自定义背景和快照' + (value.listening !== undefined ? '及聆听数据' : '') + '；恢复时新增的壁纸仍保留。'
       : '已回滚设置、足迹、自定义背景和快照；恢复时新增的壁纸仍保留。');
   } catch (error) { status(`回滚失败：${error instanceof Error ? error.message : '请重试'}`); }
   finally { setBusy(false); }

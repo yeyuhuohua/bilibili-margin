@@ -488,7 +488,7 @@ export interface ReplySailing {
 }
 
 export interface Reply {
-  rpid: string; name: string; face: string; mid: BiliId; text: string; emotes?: Record<string, string>; richText?: DynText[]; like: number; liked: boolean; ts: number; rcount: number;
+  rpid: string; parent?: string; name: string; face: string; mid: BiliId; text: string; emotes?: Record<string, string>; richText?: DynText[]; like: number; liked: boolean; ts: number; rcount: number;
   pics: string[];
   location?: string; level: number; senior: boolean; pendant?: string; nameplate?: { name: string; image: string }; top?: boolean;
   medal?: { name: string; level: number; color: string; endColor: string; borderColor: string; nameColor: string; levelColor: string; firstIcon: string; secondIcon: string };
@@ -561,8 +561,8 @@ function replyMentions(content: any, fallback: Record<string, BiliId>): Record<s
     }
   }
   if (Array.isArray(content?.members)) for (const member of content.members) {
-    const name = cleanText(member?.uname);
-    const mid = positiveId(member?.mid);
+    const name = cleanText(member?.uname ?? member?.name).replace(/^@/, '');
+    const mid = positiveId(member?.mid_str) ?? positiveId(member?.mid) ?? positiveId(member?.uid);
     if (name && mid) mentions[name] = mid;
   }
   return mentions;
@@ -577,11 +577,11 @@ export function toReply(r: any, fallbackMentions: Record<string, BiliId> = {}): 
     || m.user_sailing?.pendant?.image_enhance || m.user_sailing?.pendant?.image
     || m.user_sailing_v2?.pendant?.image_enhance || m.user_sailing_v2?.pendant?.image;
   const out: Reply = {
-    rpid: decimalId(r.rpid_str) ?? decimalId(r.rpid) ?? '', name: m.uname ?? '', face: https(m.avatar), mid: mid && mid.length > 15 ? mid : Number(mid ?? 0),
+    parent: decimalId(r.parent_str) ?? decimalId(r.parent), rpid: decimalId(r.rpid_str) ?? decimalId(r.rpid) ?? '', name: m.uname ?? '', face: https(m.avatar), mid: mid && mid.length > 15 ? mid : Number(mid ?? 0),
     text, emotes,
     pics: (Array.isArray(r.content?.pictures) ? r.content.pictures : [])
       .map((p: any) => https(p?.img_src)).filter((url: string) => /^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(url)),
-    richText: inlineParts(text, replyMentions(r.content, fallbackMentions), emotes),
+    richText: inlineParts(text, replyMentions(r.content, replyMentions(r, fallbackMentions)), emotes),
     like: Math.max(Number(r.like) || 0, 0), liked: r.action === 1, ts: r.ctime ?? 0, rcount: r.rcount ?? 0,
     location: typeof r.reply_control?.location === 'string' ? r.reply_control.location.trim() || undefined : undefined,
     level: Math.max(0, Math.min(6, Math.trunc(Number(m.level_info?.current_level) || 0))),
@@ -607,8 +607,8 @@ export function toReply(r: any, fallbackMentions: Record<string, BiliId> = {}): 
   return out;
 }
 /** 热门评论按页读取；置顶只在第一页合并，避免挤掉该页最后一条普通评论。 */
-export async function dynReplies(type: number, oid: string, ps = 8, pn = 1): Promise<{ list: Reply[]; count: number; more: boolean }> {
-  const d = await getJSON<any>('/x/v2/reply', { type, oid, sort: 1, ps, pn });
+export async function dynReplies(type: number, oid: string, ps = 8, pn = 1, sort: 0 | 1 = 1): Promise<{ list: Reply[]; count: number; more: boolean }> {
+  const d = await getJSON<any>('/x/v2/reply', { type, oid, sort, ps, pn });
   const seen = new Set<string>();
   const rows = d.replies ?? [];
   const pinned: any[] = pn === 1 ? [...(d.top_replies ?? []), ...(d.upper?.top ? [d.upper.top] : [])] : [];

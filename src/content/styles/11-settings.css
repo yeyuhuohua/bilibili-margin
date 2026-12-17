@@ -52,6 +52,50 @@
 .stg-sub { margin: 24px 0 6px; font: 600 15px/1.4 var(--sans); letter-spacing: .025em; color: var(--ink); }
 .stg-main [hidden] { display: none !important; }
 
+/* 保留原生表单语义，设置项右侧按同一列对齐。 */
+.stg-main :is(.city-in, .row > input, select, .chips) {
+  min-width: 0; max-width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--ink); background: var(--chip); box-shadow: none; outline: none;
+  transition: border-color .15s var(--ease-out), background-color .15s var(--ease-out), box-shadow .15s var(--ease-out);
+}
+.stg-main :is(.city-in, .row > input, select) {
+  height: 36px; padding: 0 11px; font: 400 13px/1.4 var(--sans); font-variant-numeric: tabular-nums; caret-color: var(--accent-text);
+}
+.stg-main .row > input[type="text"] { flex: none; width: 256px; }
+.stg-main :is(.stg-picker, input[type="time"]) { flex: none; width: 160px; max-width: 100%; }
+.stg-main input[type="time"]::-webkit-calendar-picker-indicator { opacity: .72; cursor: pointer; }
+.stg :is(.stg-main, .stg-search) input::placeholder { color: var(--muted); opacity: .85; }
+.stg-main :is(.city-in, .row > input, select, .chips):not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.stg-main :is(.city-in, .row > input, select, .chips):not(:disabled):focus-within, .stg-search:focus-within {
+  border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.stg-picker { position: relative; }
+.stg-main .stg-picker select {
+  appearance: none; display: flex; align-items: center; width: 100%; padding-right: 36px; cursor: pointer;
+}
+.stg-picker svg {
+  position: absolute; top: 10px; right: 11px; width: 16px; height: 16px; pointer-events: none; color: var(--muted);
+}
+.stg-picker select:open + svg { transform: rotate(180deg); color: var(--accent-text); }
+.stg-picker option { background: var(--surface); color: var(--ink); }
+@supports (appearance: base-select) {
+  .stg-main .stg-picker select, .stg-picker select::picker(select) { appearance: base-select; }
+  .stg-picker select::picker-icon { display: none; }
+  .stg-picker select::picker(select) {
+    margin-block: 5px; padding: 4px; border: 1px solid var(--line); border-radius: 8px;
+    color: var(--ink); background: var(--surface); box-shadow: var(--sh-sm);
+  }
+  .stg-picker option { padding: 7px 9px; border-radius: 5px; gap: 8px; font: 400 13px/20px var(--sans); }
+  .stg-picker option::checkmark { order: 1; margin-inline-start: auto; }
+  .stg-picker option:is(:hover, :focus-visible) { background: var(--chip); outline-offset: -2px; }
+  .stg-picker option:checked { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 500; }
+}
+@media (forced-colors: active) {
+  .stg-main :is(input, select):focus-visible { outline: 2px solid Highlight; }
+}
+
 .stg-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--ink); font: 12px/1.6 var(--sans); }
 .stg-warn .ghost.small { flex: none; }
 .stg-note { margin: 6px 0; font: 12px/1.6 var(--sans); color: var(--muted); }
@@ -95,6 +139,10 @@
   .stg-main .seg { overflow-x: auto; scrollbar-width: none; }
 }
 @media (max-width: 480px) {
+  .stg-main .row:has(> input[type="text"], > input[type="time"], > .stg-picker) {
+    flex-direction: column; align-items: stretch; gap: 8px;
+  }
+  .stg-main .row > :is(input[type="text"], input[type="time"], .stg-picker) { width: 100%; }
   .stg-main .seg-opt { padding: 6px 9px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -15,6 +15,8 @@ import { decorateSendButton } from './send-button';
 import { observeDynamicGlass } from './dynamic-glass';
 import { commentTools } from './comment-tools';
 import { toast } from './controls';
+import { linkedText, replyMenu } from './comment-links';
+import { textDraft } from './drafts';
 
 const img = (src: string, w: number, hgt?: number) => h('img', { src: src ? `${src}@${w}w${hgt ? `_${hgt}h_1c` : ''}.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
 const faceUrl = (src: string) => (!src ? '' : /^data:|[@?]/i.test(src) ? src : `${src}@80w_80h_1c.webp`);
@@ -84,7 +86,7 @@ function authorHeader(d: Dyn, nested: boolean, openEl: HTMLElement | null, badge
     openEl);
 }
 
-function replyText(text: string, emotes: Record<string, string> = {}): (Node | string)[] {
+function replyText(text: string, emotes: Record<string, string> = {}, video?: string): (Node | string)[] {
   const out: (Node | string)[] = [];
   let rest = text;
   while (rest) {
@@ -94,8 +96,8 @@ function replyText(text: string, emotes: Record<string, string> = {}): (Node | s
       const i = rest.indexOf(key);
       if (i >= 0 && (at < 0 || i < at || (i === at && key.length > token.length))) { at = i; token = key; }
     }
-    if (at < 0) { out.push(rest); break; }
-    if (at) out.push(rest.slice(0, at));
+    if (at < 0) { out.push(...linkedText(rest, video)); break; }
+    if (at) out.push(...linkedText(rest.slice(0, at), video));
     out.push(h('img', { class: 'dy-rem', src: emotes[token], alt: token, title: token, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }));
     rest = rest.slice(at + token.length);
   }
@@ -154,10 +156,10 @@ function mentionLink(text: string, mid: BiliId): HTMLAnchorElement | string {
   return id ? h('a', { class: 'dy-mention', href: `https://space.bilibili.com/${id}`, ...ext }, text) : text;
 }
 
-function richText(text: string, parts?: DynText[]): (Node | string)[] {
-  return parts?.length ? parts.map((part) => {
+function richText(text: string, parts?: DynText[], video?: string): (Node | string)[] {
+  return parts?.length ? parts.flatMap<Node | string>((part) => {
     if (part.mentionMid) return mentionLink(part.text, part.mentionMid);
-    if (!part.emoji) return part.text;
+    if (!part.emoji) return linkedText(part.text, video);
     const emoji = h('img', { class: 'dy-emoji dy-rem', src: part.emoji, alt: part.text, title: part.text,
       loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
       onerror: () => emoji.replaceWith(document.createTextNode(part.text)),
@@ -501,13 +503,14 @@ function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply
       r.pendant ? h('img', { class: 'dy-r-pendant', src: r.pendant, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }) : null),
     h('div', { class: 'dy-r-b' },
       replyUser(r, ownerMid, !isSub),
-      h('p', {}, ...(r.richText ? richText(r.text, r.richText) : replyText(r.text, r.emotes))),
+      h('p', {}, ...(r.richText ? richText(r.text, r.richText, type === 1 ? 'av' + oid : undefined) : replyText(r.text, r.emotes, type === 1 ? 'av' + oid : undefined))),
       pictures,
       h('span', { class: 'dy-r-meta' }, [fmtAgo(r.ts), r.location].filter(Boolean).join(' · '), like,
+        replyMenu(r, type, oid),
         onReply ? h('button', { type: 'button', class: 'dy-r-reply', 'aria-label': `回复 ${r.name}`, onclick: onReply }, '回复') : null)));
 }
 
-type AppendReply = (reply: Reply | HTMLElement) => void;
+type AppendReply = (reply: Reply | HTMLElement, parent: string) => void;
 
 /** 21st 嵌套回复的缩进与收起交互；B 站楼中楼按根评论分页，首次展开才请求。 */
 function replyThread(r: Reply, type: number, oid: string, active: () => boolean, ownerMid: BiliId,
@@ -521,6 +524,52 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
   const list = h('div', { class: 'dy-sublist', hidden: '' }, status, more);
   const authors = new Map([[r.rpid, { mid: r.mid, name: r.name }]]);
   let page = 0, busy = false;
+  const nodes = new Map<string, HTMLElement>([[r.rpid, row]]);
+  const parents = new Map<string, string>();
+  const insert = (reply: Reply | HTMLElement, parent: string) => {
+    const local = reply instanceof HTMLElement;
+    const id = local ? 'pending-' + nodes.size : reply.rpid;
+    if (nodes.has(id)) return;
+    if (!local) authors.set(id, { mid: reply.mid, name: reply.name });
+    const child = local ? reply : replyRow(reply, ownerMid, type, oid, () => choose(reply), true);
+    nodes.set(id, child);
+    parents.set(id, parent);
+    child.dataset.replyId = id;
+    if (parent !== r.rpid) {
+      child.classList.add('dy-deeper');
+      child.querySelector('.dy-r-meta')?.append(h('button', {
+        type: 'button', class: 'dy-context', onclick: () => {
+          const el = nodes.get(parent);
+          if (!el) { status.textContent = '原回复尚未加载或已删除'; return; }
+          el.scrollIntoView({ block: 'center' });
+          el.animate([{ background: 'var(--chip)' }, { background: 'transparent' }], { duration: 1200 });
+        },
+      }, '查看上文'));
+    }
+  };
+  // 每页仍是扁平时间序。保留原节点和同级顺序，让跨页才出现的父评论也能接回子树。
+  const arrange = () => {
+    const byParent = new Map<string, string[]>();
+    for (const [id, parent] of parents) {
+      const key = nodes.has(parent) && parent !== id ? parent : r.rpid;
+      const siblings = byParent.get(key) ?? [];
+      siblings.push(id);
+      byParent.set(key, siblings);
+    }
+    const seen = new Set<string>();
+    let cursor: Element | null = list.firstElementChild;
+    const visit = (id: string, depth: number) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const child = nodes.get(id)!;
+      child.classList.toggle('dy-third', depth > 1);
+      if (child !== cursor) list.insertBefore(child, cursor);
+      cursor = child.nextElementSibling;
+      for (const next of byParent.get(id) ?? []) visit(next, depth + 1);
+    };
+    for (const id of byParent.get(r.rpid) ?? []) visit(id, 0);
+    for (const id of parents.keys()) visit(id, 0);
+  };
   const load = async () => {
     if (busy || !active()) return;
     busy = true; more.disabled = true; status.textContent = '加载中…';
@@ -528,11 +577,8 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
       const result = await dynSubReplies(type, oid, r.rpid, page + 1, authors);
       if (!active()) return;
       page++;
-      for (const reply of result.list) {
-        if (authors.has(reply.rpid)) continue;
-        authors.set(reply.rpid, { mid: reply.mid, name: reply.name });
-        list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply), true), status);
-      }
+      for (const reply of result.list) insert(reply, reply.parent && reply.parent !== '0' ? reply.parent : r.rpid);
+      arrange();
       status.textContent = authors.size > 1 ? '' : '暂无回复';
       more.textContent = '加载更多回复';
       if (!result.more) {
@@ -546,14 +592,11 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     } finally { busy = false; more.disabled = false; }
   };
   more.addEventListener('click', () => void load());
-  const append: AppendReply = (reply) => {
+  const append: AppendReply = (reply, parent) => {
     if (!active()) return;
     if (!page && r.rcount) void load();
-    if (reply instanceof HTMLElement) list.insertBefore(reply, status);
-    else if (!authors.has(reply.rpid)) {
-      authors.set(reply.rpid, { mid: reply.mid, name: reply.name });
-      list.insertBefore(replyRow(reply, ownerMid, type, oid, () => choose(reply), true), status);
-    }
+    insert(reply, parent);
+    arrange();
     r.rcount++; toggle.hidden = false; toggle.textContent = '收起回复'; toggle.setAttribute('aria-expanded', 'true'); list.hidden = false;
     status.textContent = '';
     if (!page && r.rcount === 1) more.hidden = true;
@@ -620,18 +663,33 @@ function actions(d: Dyn): HTMLElement {
     const send = h('button', { type: 'button', class: 'dy-send', disabled: '' }, '发布') as HTMLButtonElement;
     let replyTo: { target: Reply; root: string; append: AppendReply } | null = null;
     const replyLabel = h('span');
-    const clearReply = () => { replyTo = null; replyContext.hidden = true; ta.placeholder = '发一条友善的评论'; };
+    let pendingTarget = '';
+    const clearReply = () => { pendingTarget = ''; replyTo = null; replyContext.hidden = true; ta.placeholder = '发一条友善的评论'; };
     const replyContext = h('div', { class: 'dy-reply-context', hidden: '' }, replyLabel,
-      h('button', { type: 'button', class: 'dy-reply-cancel', onclick: () => { clearReply(); ta.focus({ preventScroll: true }); } }, '取消回复'));
+      h('button', { type: 'button', class: 'dy-reply-cancel', onclick: () => { clearReply(); saveDraft(); ta.focus({ preventScroll: true }); } }, '取消回复'));
     const chooseReply = (target: Reply, root: string, append: AppendReply) => {
       replyTo = { target, root, append }; replyLabel.replaceChildren('回复 ', mentionLink(`@${target.name}`, target.mid)); replyContext.hidden = false;
-      ta.placeholder = `回复 @${target.name}`; ta.focus();
+      pendingTarget = ''; saveDraft(); ta.placeholder = `回复 @${target.name}`; ta.focus();
     };
     const tools = commentTools(ta, say);
+    const saveDraft = textDraft('reply:' + d.id, () => ta.value, (value, context) => {
+      if (!ta.isConnected || replyTo) return;
+      ta.value = value;
+      for (const [name, mid] of Object.entries(context?.mentions ?? {})) tools.mentions.set(name, mid);
+      pendingTarget = context?.target ?? '';
+      if (pendingTarget) {
+        replyContext.hidden = false;
+        replyLabel.textContent = '草稿原回复 @' + pendingTarget + '，请重新选择回复对象';
+      }
+      say('已恢复文字草稿');
+    }, () => ({target: replyTo?.target.name || pendingTarget, mentions: Object.fromEntries(tools.mentions)}));
+    ta.addEventListener('input', saveDraft);
+    const { order } = tools;
     let posting = false;
     const post = async () => {
       const msg = ta.value.trim();
       if ((!msg && !tools.hasPictures()) || posting || send.disabled || !d.cmtType || !d.cmtOid) return;
+      if (pendingTarget) { say('请重新选择回复对象，或取消回复后发为主评论'); return; }
       const target = replyTo;
       posting = true; tools.el.disabled = true; send.disabled = true; send.setAttribute('aria-busy', 'true'); send.dataset.marginSending = '';
       try {
@@ -640,13 +698,13 @@ function actions(d: Dyn): HTMLElement {
         const reply = await dynReply(d.cmtType!, d.cmtOid!, msg, target ? { root: target.root, parent: target.target.rpid } : undefined, fields);
         if (gen !== commentGen || !cmtBox.isConnected) return;
         tools.clear();
-        if (ta.value.trim() === msg && replyTo === target) { ta.value = ''; clearReply(); }
+        if (ta.value.trim() === msg && replyTo === target) { ta.value = ''; saveDraft(); clearReply(); }
         d.stat.comment++; cmt.textContent = `评论 ${fmtCount(d.stat.comment)}`;
         status.textContent = '';
         const posted = reply ?? h('div', { class: 'dy-r mine' }, h('div', { class: 'dy-r-b' },
           h('b', {}, target ? '我 回复 ' : '我', target ? mentionLink(`@${target.target.name}`, target.target.mid) : null),
           h('p', {}, ...richText(msg, inlineParts(msg, fields.mentions)))));
-        if (target) target.append(posted);
+        if (target) target.append(posted, target.target.rpid);
         else list.prepend(posted instanceof HTMLElement ? posted
           : replyThread(posted, d.cmtType!, d.cmtOid!, () => gen === commentGen && !!cmtBox?.isConnected, d.mid, chooseReply));
       } catch (err) { say(`发布失败：${(err as Error).message}`); }
@@ -666,13 +724,13 @@ function actions(d: Dyn): HTMLElement {
     const seen = new Set<string>();
     const load = async () => {
       if (loading) return;
-      loading = true; more.disabled = true; status.textContent = '加载中…';
+      loading = true; order.disabled = true; more.disabled = true; status.textContent = '加载中…';
       try {
         const target = await dynCommentTarget(d);
         if (!target) throw new Error('暂时无法读取此动态的评论，请稍后重试');
         if (gen !== commentGen || !cmtBox?.isConnected) return;
         send.disabled = posting;
-        const result = await dynReplies(target.type, target.oid, 8, pn + 1);
+        const result = await dynReplies(target.type, target.oid, 8, pn + 1, order.value === '0' ? 0 : 1);
         if (gen !== commentGen || !cmtBox?.isConnected) return;
         pn++;
         for (const reply of result.list) if (!seen.has(reply.rpid)) {
@@ -681,7 +739,11 @@ function actions(d: Dyn): HTMLElement {
         status.textContent = seen.size ? '' : '还没有评论'; more.hidden = !result.more; more.textContent = '加载更多评论';
       } catch (err) {
         if (gen === commentGen && cmtBox?.isConnected) { status.textContent = `评论加载失败：${(err as Error).message}`; more.hidden = false; more.textContent = '重试加载评论'; }
-      } finally { loading = false; more.disabled = false; }
+      } finally { loading = false; order.disabled = false; more.disabled = false; }
+    };
+    order.onchange = () => {
+      if (replyTo) { order.value = order.value === '1' ? '0' : '1'; say('请先完成或取消回复'); return; }
+      pn = 0; seen.clear(); list.replaceChildren(); void load();
     };
     more.addEventListener('click', () => { void load(); });
     void load();

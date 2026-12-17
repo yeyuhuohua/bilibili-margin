@@ -98,6 +98,7 @@ export interface Settings {
   /** 首页顶部「B 站足迹」热力图（关掉只是不显示，后台照样记录） */
   footprint: boolean;
   /** 每日停留提醒（分钟）；0 = 关闭，只使用本机计时，不含历史估算。 */
+  breakMinutes: number;
   dailyLimitMinutes: number;
   /** 首页顶部天气卡（关掉就不请求天气和定位） */
   weather: boolean;
@@ -215,6 +216,11 @@ export interface Settings {
   showHomeFeed: boolean;
   watchedStyle: 'off' | 'progress' | 'dim' | 'hide';
   reduceRepeats: boolean;
+  repeatDays: 1 | 3 | 7;
+  watchedPercent: 0 | 50 | 80 | 95;
+  creatorAllow: string;
+  quietStart: string;
+  quietEnd: string;
   filterHype: boolean;
   weatherHours: boolean;
   weatherDays: boolean;
@@ -270,6 +276,7 @@ export const DEFAULTS: Settings = {
   pageOff: [],
   intro: false,
   footprint: true,
+  breakMinutes: 0,
   dailyLimitMinutes: 0,
   weather: true,
   privacyExternal: false,
@@ -332,7 +339,7 @@ export const DEFAULTS: Settings = {
   msgRemind: true,
   dynamicVideoOnly: false,
   homeOrder: [...HOME_SECTIONS],
-  resumeVideos: false, showHomeFeed: true, watchedStyle: 'off', reduceRepeats: false, filterHype: false,
+  resumeVideos: false, showHomeFeed: true, watchedStyle: 'off', reduceRepeats: false, filterHype: false, repeatDays: 3, watchedPercent: 0, creatorAllow: '', quietStart: '', quietEnd: '',
   weatherHours: true, weatherDays: true, moduleSize: 'normal', mutedCreators: [],
   messageKeywords: '', mergeNotices: false,
   appFeed: false,
@@ -373,6 +380,14 @@ function librarySettings(r: Record<string, unknown>) {
   const options = ['resumeVideos', 'showHomeFeed', 'reduceRepeats', 'filterHype', 'weatherHours', 'weatherDays', 'mergeNotices'] as const;
   const out: Partial<Settings> = {};
   for (const key of options) out[key] = typeof r[key] === 'boolean' ? r[key] : DEFAULTS[key];
+  out.breakMinutes = typeof r.breakMinutes === 'number' && [20,30,45,60,90].includes(r.breakMinutes) ? r.breakMinutes : 0;
+  out.repeatDays = r.repeatDays === 1 || r.repeatDays === 7 ? r.repeatDays : 3;
+  out.watchedPercent = r.watchedPercent === 50 || r.watchedPercent === 80 || r.watchedPercent === 95 ? r.watchedPercent : 0;
+  out.creatorAllow = typeof r.creatorAllow === 'string' ? r.creatorAllow.trim().slice(0,2000) : '';
+  for (const key of ['quietStart','quietEnd'] as const) {
+    const t = r[key];
+    out[key] = typeof t === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t) ? t : '';
+  }
   out.watchedStyle = r.watchedStyle === 'progress' || r.watchedStyle === 'dim' || r.watchedStyle === 'hide' ? r.watchedStyle : 'off';
   out.moduleSize = r.moduleSize === 'compact' || r.moduleSize === 'wide' ? r.moduleSize : 'normal';
   out.messageKeywords = typeof r.messageKeywords === 'string' ? r.messageKeywords.slice(0, 500) : '';

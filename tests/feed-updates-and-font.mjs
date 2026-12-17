@@ -26,7 +26,7 @@ try {
     return { code: 0, data: {
       has_more: false, offset: '', update_baseline: `baseline-${loads}`,
       items: [{
-        id_str: String(loads), type: 'DYNAMIC_TYPE_WORD',
+        id_str: '900001', type: 'DYNAMIC_TYPE_WORD', basic:{comment_type:17,comment_id_str:'900001'},
         modules: { module_author: { mid: 1, name: '测试 UP' }, module_dynamic: { desc: { text: `动态版本 ${loads}` } } },
       }],
     } };
@@ -74,6 +74,18 @@ try {
   await body.filter({ hasText: `动态版本 ${manualRead + 1}` }).waitFor();
   assert.deepEqual(polls.at(-1), ['all', `baseline-${manualRead}`]);
   assert.equal(await pill.isVisible(), false);
+  await page.locator('.fd-list .dy-act').filter({hasText:'评论'}).first().click();
+  const editor = page.locator('.fd-list .dy-cbox textarea');
+  await editor.fill('自动更新时保留这段文字');
+  await editor.blur();
+  await app.evaluate(el => el.scrollTo({ top: 0, behavior: 'instant' }));
+  const draftRead = loads;
+  await pill.waitFor({timeout:70_000});
+  assert.equal(loads,draftRead);
+  assert.equal(await editor.inputValue(),'自动更新时保留这段文字');
+  await page.reload();
+  await page.locator('.fd-list .dy-act').filter({hasText:'评论'}).first().click();
+  await page.waitForFunction(() => document.querySelector('#margin-root')?.shadowRoot.querySelector('.fd-list .dy-cbox textarea')?.value==='自动更新时保留这段文字',undefined,{timeout:6000});
   assert.equal(hotRequests, 0);
   await setSettings({ hideHotSearch: false });
   await hot.locator('ol').waitFor();

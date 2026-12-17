@@ -4,7 +4,28 @@
 import { parseVideoUrl, readVideoPosition, type VideoPosition } from '../shared/video-modal';
 import { emptyListeningLibrary, LISTENING_LIBRARY_KEY, resumeKey, sanitizeListeningLibrary, type ListeningLibrary, type SavedPlaylist } from '../shared/listening-library';
 
-export const queueKey = 'margin:listen-queue';
+import { libraryScope } from './library-scope';
+export let queueKey = 'margin:listen-queue';
+let libraryKey: string = LISTENING_LIBRARY_KEY;
+let ready: Promise<void> | undefined;
+export function prepareQueue() {
+  return ready ??= libraryScope().then(async scope => {
+    libraryKey = LISTENING_LIBRARY_KEY + scope;
+    queueKey = 'margin:listen-queue' + scope;
+    // Extension storage also receives restores from the backup page across Bilibili origins.
+    const sync = (raw: unknown) => {
+      const next = sanitizeListeningLibrary(raw).queue;
+      if (JSON.stringify(readQueue()) === JSON.stringify(next)) return;
+      localStorage.setItem(queueKey,JSON.stringify(next));
+      notifyQueue();
+    };
+    const stored = await chrome.storage.local.get(libraryKey);
+    if (stored[libraryKey] !== undefined) sync(stored[libraryKey]);
+    chrome.storage.onChanged.addListener((changes,area) => {
+      if(area==='local' && changes[libraryKey]) sync(changes[libraryKey].newValue);
+    });
+  }).catch(error => { ready = undefined; throw error; });
+}
 export type QueueMode = 'list' | 'shuffle' | 'single';
 
 export function readQueue(): VideoPosition[] {
@@ -16,17 +37,19 @@ export function readQueue(): VideoPosition[] {
 
 export async function readListeningLibrary(): Promise<ListeningLibrary> {
   try {
-    const stored = await chrome.storage.local.get(LISTENING_LIBRARY_KEY);
-    return sanitizeListeningLibrary(stored[LISTENING_LIBRARY_KEY]);
+    await prepareQueue();
+    const stored = await chrome.storage.local.get(libraryKey);
+    return sanitizeListeningLibrary(stored[libraryKey]);
   } catch { return emptyListeningLibrary(); }
 }
 
 async function updateListeningLibrary(update: (data: ListeningLibrary) => void): Promise<ListeningLibrary> {
-  return navigator.locks.request(LISTENING_LIBRARY_KEY, async () => {
+  await prepareQueue();
+  return navigator.locks.request(libraryKey, async () => {
     const data = await readListeningLibrary();
     update(data);
     const clean = sanitizeListeningLibrary(data);
-    await chrome.storage.local.set({ [LISTENING_LIBRARY_KEY]: clean });
+    await chrome.storage.local.set({ [libraryKey]: clean });
     return clean;
   });
 }
@@ -40,6 +63,7 @@ function notifyQueue(): void {
 }
 
 export async function editQueue(item: VideoPosition, remove = false): Promise<string> {
+  await prepareQueue();
   return navigator.locks.request(queueKey, () => {
     let queue = readQueue();
     if (remove) queue = queue.filter(entry => entry.bvid !== item.bvid);
@@ -55,6 +79,7 @@ export async function editQueue(item: VideoPosition, remove = false): Promise<st
 }
 
 export async function replaceQueue(items: VideoPosition[]): Promise<number> {
+  await prepareQueue();
   const queue = sanitizeListeningLibrary({ queue: items }).queue;
   await navigator.locks.request(queueKey, () => {
     localStorage.setItem(queueKey, JSON.stringify(queue));
@@ -74,6 +99,7 @@ export async function addCurrentTrack(): Promise<string> {
 export async function saveQueueAsPlaylist(name: string): Promise<SavedPlaylist> {
   const cleanName = name.trim().slice(0, 40);
   if (!cleanName) throw new Error('请输入歌单名称');
+  await prepareQueue();
   const items = readQueue();
   if (!items.length) throw new Error('当前列表为空');
   const playlist: SavedPlaylist = {
@@ -101,7 +127,8 @@ const progressWrites = new Map<string, number>();
 export async function recordListeningProgress(raw: VideoPosition, playing: boolean): Promise<void> {
   const item = readVideoPosition(raw);
   if (!item) return;
-  const now = Date.now(), key = resumeKey(item), previous = progressWrites.get(key) ?? 0;
+  await prepareQueue();
+  const now = Date.now(), key = libraryKey + ':' + resumeKey(item), previous = progressWrites.get(key) ?? 0;
   if (now - previous < 10_000) return;
   progressWrites.set(key, now);
   let updatedQueue: VideoPosition[] | null = null;
@@ -113,8 +140,8 @@ export async function recordListeningProgress(raw: VideoPosition, playing: boole
   });
   if (updatedQueue) mirrorQueue(updatedQueue);
   await updateListeningLibrary(data => {
-    data.resume[key] = item;
-    if (playing) data.recent = [{ playedAt: now, item }, ...data.recent.filter(entry => resumeKey(entry.item) !== key)].slice(0, 50);
+    data.resume[resumeKey(item)] = item;
+    if (playing) data.recent = [{ playedAt: now, item }, ...data.recent.filter(entry => resumeKey(entry.item) !== resumeKey(item))].slice(0, 50);
   });
 }
 

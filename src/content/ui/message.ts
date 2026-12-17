@@ -9,6 +9,7 @@ import { parseVideoUrl } from '../../shared/video-modal';
 import { nav } from '../api/http';
 import { canRecallMessage, recallMessage, removeSession, ackSession, ats, fillPeople, likes, markMsgRead, onMsgRead, maxSeq, mergeMessages, messages, readAllMessages, readAllSessions, replies, replyNotice, sessions, system, systemRead, unread, type MessageEmote, type Msg, type MsgCard, type Notice, type Page, type ReplyTarget, type Session, type Unread } from '../api/msg';
 import { onPersonalDispose } from '../api/account';
+import { libraryDialog } from './library-dialog';
 import { dayBucket, fmtAgo, h, icon, ICONS } from '../dom';
 import { openLightbox } from './lightbox';
 import { toast } from './controls';
@@ -73,6 +74,15 @@ export class MessageApp {
   private nav!: HTMLElement;
   private pane!: HTMLElement;
   private me: Msg['sender'] = 0;
+  private noticeGrouping = '';
+  private starred = new Set<string>();
+  private pinned = new Set<string>();
+  private muted = new Set<string>();
+  private toggleChat(id:string, set:Set<string>) {
+    if(set.has(id)) set.delete(id); else set.add(id);
+    void chrome.storage.local.set({['margin:conversations:'+this.me]:{pins:[...this.pinned],muted:[...this.muted]}})
+      .then(()=>this.refreshSessions?.()).catch(()=>toast(this.shell.app,'会话偏好保存失败'));
+  }
   private readonly lifetime = new AbortController();
   private chatDispose?: () => void;
   private whisperDispose?: () => void;
@@ -251,10 +261,17 @@ export class MessageApp {
       if (v && v !== this.view) { this.view = v; this.show(); }
       else if (!v && this.shownAt) void this.hardRefresh('manual');
     }, { signal: this.lifetime.signal });
-    nav().then((n) => {
+    nav().then(async (n) => {
       if (this.lifetime.signal.aborted) return;
       if (!n?.isLogin) { this.pane.replaceChildren(this.empty('登录后查看消息', h('a', { class: 'sp-follow', href: 'https://passport.bilibili.com/login', target: '_blank', rel: 'noopener' }, '去登录'))); return; }
       this.me = n.mid ?? 0;
+      const key = 'margin:conversations:'+this.me;
+      const library = 'margin:feed-library:'+this.me;
+      const stored = await chrome.storage.local.get([key,library]);
+      this.starred=new Set(Object.keys((stored[library] as {stars?:Record<string,string>})?.stars ?? {}));
+      const prefs = stored[key] as {pins:string[]; muted:string[]}|undefined;
+      if (this.lifetime.signal.aborted) return;
+      this.pinned = new Set(prefs?.pins); this.muted = new Set(prefs?.muted);
       markAll.disabled = false;
       this.refreshUnread();
       this.show();
@@ -328,16 +345,31 @@ export class MessageApp {
     this.feedPage = 1;
     this.nav.querySelectorAll<HTMLElement>('.ms-item').forEach((b) => b.toggleAttribute('data-selected', b.dataset.view === this.view));
     const [, label, eb] = VIEWS.find((x) => x[0] === this.view)!;
-    // 刷新按钮：列表更新偶尔慢半拍，手动一下立刻重拉
     this.pane.replaceChildren(h('header', { class: 'ms-head' },
-      h('div', { class: 'eyebrow' }, h('span', { class: 'en' }, eb)), h('h2', {}, label),
-      h('button', { class: 'ghost small ms-refresh', type: 'button', title: '重新拉取最新消息', onclick: () => void this.hardRefresh('manual') }, '刷新')));
+      h('div', {}, h('div', { class: 'eyebrow' }, h('span', { class: 'en' }, eb)), h('h2', {}, label)),
+      h('div', { class: 'ms-head-tools' },
+        this.view === 'whisper' ? null : this.noticePicker(),
+        h('button', { class: 'ghost ms-refresh', type: 'button', title: '刷新消息', 'aria-label': '刷新',
+          onclick: () => void this.hardRefresh('manual') }, icon(ICONS.refresh)))));
     if (this.view === 'whisper') this.whisper();
     else this.feed(restoreTop);
   }
 
   private empty(text: string, extra?: Node): HTMLElement {
     return h('div', { class: 'ms-empty' }, h('p', {}, text), extra ?? null);
+  }
+
+  private noticePicker(): HTMLElement {
+    const groupBy = h('select', { 'aria-label': '通知分组' },
+      new Option('默认分组', ''), new Option('按日期', 'date'), new Option('按用户', 'user'), new Option('按视频', 'video'));
+    groupBy.value = this.noticeGrouping;
+    groupBy.onchange = () => {
+      if (this.pane.querySelector('.ms-reply-box')) { groupBy.value = this.noticeGrouping; return; }
+      this.noticeGrouping = groupBy.value;
+      this.show();
+      this.pane.querySelector<HTMLSelectElement>('.ms-group-by select')?.focus({ preventScroll: true });
+    };
+    return h('div', { class: 'tk-select ms-group-by' }, groupBy, icon(ICONS.chevronDown));
   }
 
   // ---- 通知流 ----
@@ -372,17 +404,26 @@ export class MessageApp {
             seenReplyIds.add(id);
           }
           const b = dayBucket(n.time, true);
-          const key = JSON.stringify([b, n.kind, n.title, n.content, n.url, n.kind === 'system' ? '' : n.quote]);
+          const by = this.noticeGrouping;
+          const user = n.kind==='system' ? null : n.users[0];
+          const subject = by==='user' ? user?.name : by==='video' ? n.title : by==='date' ? b : '';
+          const key = by==='user' && user ? 'user:'+user.mid : by==='video' && n.url ? 'video:'+n.url.split(/[?#]/)[0]
+            : by==='date' ? 'day:'+b : JSON.stringify([b,n.kind,n.title,n.content,n.url,n.kind==='system'?'':n.quote]);
+          const row = this.row(n);
+          if (user && this.starred.has(String(user.mid))) {
+            row.classList.add('ms-starred');
+            row.querySelector('.ms-name')?.after(h('small',{class:'ms-star-label'},'特别关注'));
+          }
           const group = groups.get(key);
           if (group) {
-            group.entries.append(this.row(n));
-            group.button.textContent = '同类通知 ' + (++group.count) + ' 条';
+            group.entries.append(row);
+            group.button.textContent = (subject || '同类通知')+' · ' + (++group.count) + ' 条';
             group.button.hidden = false;
             return;
           }
-          if (b !== bucket) { bucket = b; list.append(h('div', { class: 'ms-day' }, h('span', {}, b))); }
-          list.append(this.row(n));
-          if (this.shell.settings.mergeNotices) {
+          if (by!=='user' && by!=='video' && b !== bucket) { bucket = b; list.append(h('div', { class: 'ms-day' }, h('span', {}, b))); }
+          list.append(row);
+          if (by || this.shell.settings.mergeNotices) {
             const entries = h('div', { hidden: true });
             const button = h('button', { type: 'button', class: 'ghost small', hidden: true, 'aria-expanded': 'false',
               onclick: () => { entries.hidden = !entries.hidden; button.setAttribute('aria-expanded', String(!entries.hidden)); } });
@@ -702,11 +743,11 @@ export class MessageApp {
           }
         }
         const top = list.scrollTop, focused = rowsWrap.querySelector<HTMLElement>(':focus');
-        const rows = [...models.values()].sort((a, b) => b.ts - a.ts);
+        const rows = [...models.values()].sort((a,b) => Number(this.pinned.has(String(b.talker)))-Number(this.pinned.has(String(a.talker))) || b.ts-a.ts);
         const nodes: HTMLElement[] = [];
         let bucket = '';
         for (const s of rows) {
-          const b = s.ts ? dayBucket(s.ts) : '';
+          const b = this.pinned.has(String(s.talker)) ? '置顶' : s.ts ? dayBucket(s.ts) : '';
           if (b && b !== bucket) { bucket = b; nodes.push(h('div', { class: 'wh-day' }, b)); }
           const key = String(s.talker);
           let row = rowByTalker.get(key);
@@ -717,7 +758,8 @@ export class MessageApp {
           row.querySelector('.wh-sl')!.textContent = s.last;
           row.querySelector('time')!.textContent = s.ts ? fmtAgo(s.ts) : '';
           const dot = row.querySelector('.wh-dot');
-          if (!s.unread) dot?.remove();
+          row.classList.toggle('wh-muted',this.muted.has(key));
+          if (!s.unread || this.muted.has(key)) dot?.remove();
           else if (dot) dot.textContent = String(s.unread);
           else row.append(h('i', { class: 'wh-dot' }, String(s.unread)));
           nodes.push(row);
@@ -761,6 +803,10 @@ export class MessageApp {
       event.preventDefault();
       const box = b.getBoundingClientRect();
       this.shell.contextMenu.show(event.clientX || box.left, event.clientY || box.bottom, [{
+        label:this.pinned.has(String(s.talker))?'取消置顶':'置顶会话',icon:ICONS.top, run:()=>this.toggleChat(String(s.talker),this.pinned),
+      },{
+        label:this.muted.has(String(s.talker))?'恢复会话角标':'会话静音（隐藏角标）',icon:ICONS.message,run:()=>this.toggleChat(String(s.talker),this.muted),
+      },{
         label: '删除会话', icon: ICONS.close, danger: true,
         disabled: this.deletingSessions.has(String(s.talker)), run: () => void this.deleteConversation(s),
       }], b);
@@ -847,8 +893,29 @@ export class MessageApp {
     this.chatDispose = () => { closeMenu?.(); composer.dispose(); };
     const remove = h('button', { class: 'ghost small wh-remove', type: 'button' }, '删除会话');
     remove.onclick = () => void this.deleteConversation(s);
+    const search = h('button',{type:'button',class:'ghost small',title:'查找聊天记录','aria-label':'查找聊天记录',onclick:()=>{
+      const {dialog,tools,body,status}=libraryDialog(chat,'查找已加载消息');
+      const q=h('input',{type:'search',placeholder:'关键词','aria-label':'消息关键词'});
+      const date=h('input',{type:'date','aria-label':'消息日期'});
+      tools.append(q,date);
+      const show=()=>{
+        body.replaceChildren();
+        cache.list.forEach((msg,i)=>{
+          const time = new Date(msg.ts*1000);
+          const day = [time.getFullYear(),String(time.getMonth()+1).padStart(2,'0'),String(time.getDate()).padStart(2,'0')].join('-');
+          if(date.value && date.value!==day || !msg.text.toLowerCase().includes(q.value.trim().toLowerCase()))return;
+          const target=log.children[i];
+          body.append(h('div',{class:'lib-row'},h('span',{},msg.text||'[图片]',h('small',{},time.toLocaleString())),h('button',{onclick:()=>{
+            dialog.close();target?.scrollIntoView({block:'center'});
+            target?.animate([{background:'var(--chip)'},{background:'transparent'}],{duration:1000});
+          }},'定位')));
+        });
+        status.textContent='匹配 '+body.childElementCount+' 条';
+      };
+      q.oninput=date.onchange=show; show();q.focus();
+    }},icon(ICONS.search));
     chat.replaceChildren(
-      h('header', { class: 'wh-head' }, h('a', { href: `https://space.bilibili.com/${s.talker}`, target: '_blank', rel: 'noopener' }, name), h('span', { class: 'eyebrow' }, `UID ${s.talker}`), remove),
+      h('header', { class: 'wh-head' }, h('a', { href: `https://space.bilibili.com/${s.talker}`, target: '_blank', rel: 'noopener' }, name), h('span', { class: 'eyebrow' }, `UID ${s.talker}`), search, remove),
       log, composer.el);
     let renderedSig = '';
     const paint = (list: Msg[], bottom = false) => {

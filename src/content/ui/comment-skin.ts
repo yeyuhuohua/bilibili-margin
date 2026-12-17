@@ -7,6 +7,7 @@
 import { every } from '../sched';
 import { loadSettings, onSettingsChange } from '../../shared/settings';
 import { decorateSendButton } from './send-button';
+import { decorateCommentMentions } from './mention';
 // B 站原生评论（bili-comments，lit 组件，多层 open shadow root）外层 CSS 进不去：
 // 找到关键组件后往它们的 shadowRoot 里追加一张样式表，变量从 html 继承（--m-*）。
 const TAG_SKIN = `
@@ -21,6 +22,10 @@ const TAG_SKIN = `
 `;
 
 const SKINS: Record<string, string> = {
+  'bili-rich-text': `
+    #contents a:is(.dy-mention,.dy-mention-search) { color: var(--m-accent, #00aeec) !important; cursor: pointer; text-underline-offset: .18em; }
+    #contents a:is(.dy-mention,.dy-mention-search):is(:hover,:focus-visible) { text-decoration: underline !important; }
+  `,
   'bili-comments-vote-card': `
     #duel { --option-color: var(--margin-duel-ink, var(--Pi10_u)); }
   `,
@@ -268,6 +273,7 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
   if (!sr) { queueShadowRetry(el, depth); return; }
   pendingShadow.delete(el);
   const tag = el.tagName.toLowerCase();
+  if (tag === 'bili-rich-text' && !done.has(sr)) decorateCommentMentions(sr);
   if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
   if (tag === 'bili-comment-action-buttons-renderer') {
     el.toggleAttribute('data-margin-hd-actions', document.documentElement.classList.contains('margin-watch-hd-active'));
@@ -291,6 +297,7 @@ function skinElement(el: Element, depth: number, pullLocation = true): void {
     // 只扫描新插入的子树；迟延挂载的 shadow root 由 queueShadowRetry 与定时补扫补齐。
     observeChild((records) => {
       if (disposed()) return;
+      if (tag === 'bili-rich-text') decorateCommentMentions(sr);
       if (tag === 'bili-comment-box') sr.querySelectorAll<HTMLButtonElement>('#pub button').forEach(decorateSendButton);
       let resyncLocation = false;
       let resyncSailing = false;

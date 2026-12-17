@@ -34,7 +34,10 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 export interface Palette { el: HTMLElement; open: (q?: string, origin?: HTMLElement) => void; close: () => void; isOpen: () => boolean }
 
+import { draftBox } from './drafts';
+import { personalSearch } from './personal-search';
 export function createCommandPalette(commands: Command[], available = () => true): Palette {
+  commands = [...commands, {id:'drafts',title:'本机草稿箱',cat:'操作',icon:ICONS.book,run:()=>void draftBox(el)}, { id:'personal-search', title:'搜索个人内容', cat:'操作', keys:['书签','历史','收藏','稍后再看'], icon:ICONS.search, run:()=>personalSearch(el) }];
   const input = h('input', { type: 'text', placeholder: '搜索视频、UP 主', autocomplete: 'off', spellcheck: 'false', 'aria-label': '搜索', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cp-list' }) as HTMLInputElement;
   const list = h('div', { class: 'cp-list', id: 'cp-list', role: 'listbox', 'aria-label': '搜索' });
   const side = h('div', { class: 'cp-side', role: 'listbox', 'aria-label': '命令' });
@@ -142,6 +145,7 @@ export function createCommandPalette(commands: Command[], available = () => true
       out.push(['搜索', [
         { id: 'go', title: `搜索「${q}」`, cat: '搜索', icon: ICONS.search, shortcut: direct.length ? undefined : '↵', run: () => go(q) },
         ...sugg.filter((s) => s.title !== q),
+        { id:'library', title:'在个人内容中搜索', cat:'搜索', icon:ICONS.book, run:()=>{ close(true); personalSearch(el,q); } },
       ]]);
     }
     return out.filter(([, r]) => r.length);

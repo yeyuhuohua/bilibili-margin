@@ -14,6 +14,8 @@
 <main>
   <h1>备份中心</h1>
   <p>本地备份只在本机生成。WebDAV 同步仅在你主动操作时连接指定服务器。</p>
+  <label><input id="splitLibrary" type="checkbox">按账号隔离书签和聆听库（刷新 B 站页面后生效）</label>
+  <label>备份与恢复范围 <select id="profile"><option value="">原共享库</option></select></label>
   <h2>导出</h2>
   <fieldset>
     <label><input id="exportSettings" type="checkbox" checked>设置与自定义快照<small>包含基础模式、外观、过滤和快捷键。</small></label>
@@ -26,14 +28,16 @@
   </fieldset>
   <div class="actions"><button id="exportBtn">生成备份</button></div>
   <details>
-    <summary>WebDAV 手动同步</summary>
-    <p>同步设置（含屏蔽规则）、足迹和时间点书签。远端文件为未加密的 JSON，请使用自己的私有目录。密码不保存。</p>
+    <summary>WebDAV 同步</summary>
+    <p>同步设置（含屏蔽规则）、足迹和时间点书签。口令留空时为明文 JSON。加密口令遗失后无法找回。密码不保存。</p>
     <div class="dav">
       <input id="davUrl" type="url" aria-label="WebDAV 文件地址" placeholder="https://dav.example.com/backup/margin.json">
       <input id="davUser" autocomplete="off" aria-label="WebDAV 用户名" placeholder="用户名">
       <input id="davPass" type="password" autocomplete="off" aria-label="WebDAV 应用密码" placeholder="应用密码">
+      <input id="davSecret" type="password" autocomplete="off" aria-label="备份加密口令" placeholder="备份加密口令（可选，至少 10 位）">
+      <label>定时另存版本（仅本页打开时）<select id="davTimer"><option value="0">关闭</option><option value="1">每小时</option><option value="6">每 6 小时</option><option value="24">每天</option></select></label>
     </div>
-    <div class="actions"><button id="davGet">下载并预览</button><button class="secondary" id="davPut">上传到 WebDAV</button></div>
+    <div class="actions"><button id="davGet">下载并预览</button><button class="secondary" id="davPut">上传到 WebDAV</button><button id="davArchive" class="secondary">另存历史版本</button></div>
   </details>
   <h2>恢复</h2>
   <p>先预览变更，再决定是否执行。足迹按规则合并；已有壁纸不会被覆盖。执行前自动保存当前设置、足迹、背景和快照，便于回滚。</p>

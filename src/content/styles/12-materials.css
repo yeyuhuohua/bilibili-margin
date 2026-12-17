@@ -724,7 +724,7 @@
     0 1px 2px rgb(0 0 0 / .14);
 }
 .top .upload[data-material] { border-radius: 999px; }
-.top .upload[data-material] > * { position: relative; z-index: 1; }
+.top .upload[data-material] > :not(.lg-ripples) { position: relative; z-index: 1; }
 
 /* ── 简洁平面（flat）：纯净实底，彻底关闭液态玻璃、高光丝、光池、水波纹与水滴动效 ── */
 .app[data-glass="flat"] .top [data-material]:not(.upload) {

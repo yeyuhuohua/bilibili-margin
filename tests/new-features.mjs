@@ -35,7 +35,9 @@ function manifestFromZip(path) {
 }
 
 try {
-  await installMocks(context);
+  await installMocks(context,url=>{
+    if(new URL(url).pathname==='/x/web-interface/view') return {code:0,data:{pages:[{part:'上集',cid:1},{part:'下集',cid:2}]}};
+  });
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   await worker.evaluate(() => chrome.storage.local.set({ 'margin:settings': {
     intro: false, basicMode: false, glass: 'liquid', hoverPreview: true, watchHdLayout: true, reduceMotion: false, uiEffects: true,
@@ -99,6 +101,24 @@ try {
       await backup.getByText(/已回滚设置/).waitFor();
       assert.equal((await stored(worker)).theme, 'dark');
     });
+    await check('回滚还原原歌单及未建立的资料库', async () => {
+      const key = 'margin:listening-library';
+      const library = name => ({v:1,queue:[],recent:[],resume:{},playlists:[{id:'a',name,createdAt:1,items:[]}]});
+      const read = () => worker.evaluate(async key=>(await chrome.storage.local.get(key))[key],key);
+      for (const before of [library('恢复前'),undefined]) {
+        await worker.evaluate(({key,before})=>before ? chrome.storage.local.set({[key]:before}):chrome.storage.local.remove(key),{key,before});
+        const listening = library('恢复后');
+        await backup.locator('#importFile').setInputFiles({name:'library.json',mimeType:'application/json',
+          buffer:Buffer.from(JSON.stringify({app:'margin',format:2,listening}))});
+        await backup.locator('#preview').waitFor({state:'visible'});
+        await backup.locator('#applyBtn').click();
+        await backup.locator('#status').filter({hasText:/恢复完成/}).waitFor();
+        assert.deepEqual(await read(),listening);
+        await backup.locator('#rollbackBtn').click();
+        await backup.locator('#status').filter({hasText:/已回滚/}).waitFor();
+        assert.deepEqual(await read(),before);
+      }
+    });
     await check('ZIP 媒体导出与新增恢复', async () => {
       await backup.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
@@ -148,8 +168,13 @@ try {
         chrome.permissions.remove = async () => true;
         window.fetch = async (url, options) => {
           if (String(url) !== 'https://dav.example.org/test.json' || options.credentials !== 'omit' || options.redirect !== 'error') throw new Error('invalid DAV request');
-          if (options.method === 'PUT') { window.uploaded = options.body; return new Response(null, { status: 201 }); }
-          return new Response(window.uploaded);
+          if (options.method === 'PUT') {
+            if (!window.uploaded && options.headers.get('if-none-match')!=='*') throw new Error('missing precondition');
+            if (window.uploaded && options.headers.get('if-match')!=='"v1"') throw new Error('missing etag');
+            if (window.conflict) return new Response(null,{status:412});
+            window.uploaded=options.body; return new Response(null,{status:201,headers:{etag:'"v1"'}});
+          }
+          return new Response(window.uploaded,{headers:{etag:'"v1"'}});
         };
       });
       const marks = [{ video: 'BV1xx411c7mD', page: 2, title: '视频', note: '备注', second: 12, updated: 123 }];
@@ -176,7 +201,170 @@ try {
       await dav.locator('#rollbackBtn').click();
       await dav.locator('#status').filter({ hasText: /已回滚.*书签/ }).waitFor({ timeout: 4000 });
       assert.deepEqual(await readMarks(), []);
+      await dav.locator('#davSecret').fill('sample-test-only');
+      dav.once('dialog', d=>d.accept());
+      await dav.locator('#davPut').click();
+      await dav.locator('#status').filter({hasText:'已上传'}).waitFor();
+      const ciphertext = await dav.evaluate(()=>window.uploaded);
+      assert.equal(JSON.parse(ciphertext).encrypted,'margin-v1');
+      assert(!ciphertext.includes('sample-test-only'));
+      await dav.locator('#davSecret').fill('');
+      await dav.locator('#davPut').click();
+      await dav.locator('#status').filter({hasText:'覆盖为明文'}).waitFor();
+      await dav.locator('#davSecret').fill('sample-test-only');
+      await dav.locator('#davGet').click();
+      await dav.locator('#preview').waitFor({state:'visible'});
+      await dav.evaluate(()=>{ window.conflict=true; });
+      dav.once('dialog', d=>d.accept());
+      await dav.locator('#davPut').click();
+      await dav.locator('#status').filter({hasText:'已更改'}).waitFor();
+      assert.equal(await dav.evaluate(()=>window.uploaded),ciphertext);
     } finally { await dav.close(); }
+  });
+  await check('视频页在正文创建前启动，设置控件正常显示', async () => {
+    const watch = await context.newPage();
+    watch.setDefaultTimeout(6000);
+    const url = 'https://www.bilibili.com/video/BV1xx411c7mD/';
+    let resume;
+    const gate = new Promise(resolve => { resume = resolve; });
+    try {
+      // 同步脚本暂停 HTML 解析，让扩展先在 document.body 为空时挂载。
+      await watch.route(url, route => route.fulfill({
+        contentType: 'text/html', body: '<!doctype html><head><script src="/wait-for-watch.js"></script></head><body></body>',
+      }));
+      await watch.route('**/wait-for-watch.js', async route => {
+        await gate;
+        await route.fulfill({ contentType: 'text/javascript', body: '' });
+      });
+      await watch.goto(url, { waitUntil: 'commit' });
+      const host = watch.locator('#margin-watch-top');
+      await host.locator('.app .uc-card').waitFor({ state: 'attached' });
+      assert(await watch.evaluate(() => document.body === null));
+      resume();
+      await watch.waitForLoadState('domcontentloaded');
+      assert.equal(await watch.locator('#margin-recovery').count(), 0);
+      await host.locator('[aria-label="设置"]:visible').first().click();
+      const dialog = host.locator('.sheet.stg');
+      await dialog.locator('.stg-nav button').filter({ hasText: '首页' }).click();
+      const watched = dialog.getByLabel('看过的视频', { exact: true });
+      await watched.waitFor();
+      const sizes = await dialog.locator('select:visible').evaluateAll(els => els.map(el => [el.offsetWidth, el.offsetHeight]));
+      assert(sizes.length >= 5 && sizes.every(([w, h]) => w === sizes[0][0] && h >= 32));
+      await dialog.locator('.stg-nav button').filter({ hasText: '搜索与顶栏' }).click();
+      const words = dialog.getByLabel('通知屏蔽词', { exact: true });
+      await words.focus();
+      assert(await words.evaluate(el => el.offsetHeight >= 32 && el.clientWidth > 200));
+    } finally { resume(); await watch.close(); }
+  });
+  await check('合集筛选、定位、向上展开不被弹幕列表遮挡和切组重置', async () => {
+    const watch = await context.newPage();
+    watch.setDefaultTimeout(6000);
+    try {
+      await watch.goto('https://www.bilibili.com/video/BV1xx411c7mD/');
+      await watch.locator('#margin-watch-top .app').waitFor({ state: 'attached' });
+      await watch.evaluate(() => {
+        const rail = document.createElement('div');
+        rail.className = 'right-container';
+        rail.style.cssText = 'position:fixed;top:140px;left:16px;width:350px;z-index:1000';
+        rail.innerHTML = '<div id="danmukuBox" style="position:absolute;top:-100px;width:100%;z-index:100">' +
+          '<div class="bui-collapse-wrap" style="height:46px">弹幕列表</div></div>';
+        const pod = document.createElement('div');
+        pod.className = 'video-pod';
+        pod.style.isolation = 'isolate';
+        const groups = Array.from({ length: 10 }, (_, i) =>
+          '<div class="slide-item ' + (i ? '' : 'active') + '">分组' + i + '</div>').join('');
+        pod.innerHTML = '<div class="video-pod__slide"><div class="pod-slide">' +
+          '<div class="slide-viewport"><div class="slide-inner" style="display:flex">' + groups + '</div></div>' +
+          '<div class="show-more"><button class="show-more-btn"></button></div>' +
+          '<div class="pod-slide-more-panel" hidden><div class="pod-slide-more-dropdown">' + groups + '</div></div></div></div>' +
+          '<div class="video-pod__body" style="height:220px;overflow:auto"><div class="video-pod__list section"></div></div>';
+        const list = pod.querySelector('.video-pod__list');
+        for (let i = 1; i <= 80; i++) list.insertAdjacentHTML('beforeend',
+          '<div class="pod-item ' + (i === 60 ? 'active' : '') + '" style="height:50px"><span class="title-txt">第' + i + '集</span></div>');
+        const panel = pod.querySelector('.pod-slide-more-panel');
+        pod.querySelector('.show-more-btn').onclick = () => { panel.hidden = !panel.hidden; };
+        panel.querySelectorAll('.slide-item').forEach((item, i) => item.onclick = () => {
+          pod.querySelectorAll('.slide-inner .slide-item').forEach((tab, j) => tab.classList.toggle('active', i === j));
+          panel.hidden = true;
+        });
+        rail.append(pod);
+        document.body.prepend(rail);
+      });
+      const pod = watch.locator('.video-pod').first();
+      const input = pod.getByLabel('搜索本组视频');
+      await input.fill('第12集');
+      assert.equal(await pod.locator('.pod-item:visible').count(), 1);
+      await pod.getByLabel('定位当前播放').click();
+      assert.equal(await input.inputValue(), '');
+      await watch.waitForFunction(() => document.querySelector('.video-pod__body').scrollTop > 2600);
+      await input.fill('无匹配项');
+      await pod.evaluate(el => { el.parentElement.style.top = '78vh'; });
+      await pod.getByLabel('全部分组').click();
+      const menu = pod.locator('.pod-slide[data-margin-up] .pod-slide-more-panel');
+      await menu.waitFor();
+      assert((await menu.boundingBox()).y < (await pod.getByLabel('全部分组').boundingBox()).y);
+      const danmaku = watch.locator('#danmukuBox .bui-collapse-wrap');
+      const hit = () => danmaku.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.textContent;
+      });
+      const group = await hit();
+      assert.match(group, /^分组\d+$/);
+      await menu.getByText(group, { exact: true }).click();
+      await pod.locator('[data-margin-up]').waitFor({ state: 'detached' });
+      assert.equal(await hit(), '弹幕列表');
+      await pod.locator('.pod-item').first().waitFor();
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await pod.locator('.pod-item:visible').count(), 80);
+    } finally { await watch.close(); }
+  });
+  await check('播放工具、分集、字幕、书签时间线和导出', async () => {
+    const watch=await context.newPage();
+    watch.setDefaultTimeout(6000);
+    try {
+      await watch.goto('https://www.bilibili.com/video/BV1xx411c7mD/');
+      await watch.locator('#margin-watch-top .app').waitFor({state:'attached'});
+      await watch.evaluate(async()=>{
+        const wrap=document.createElement('div');
+        wrap.className='bpx-player-video-wrap';
+        const video=document.createElement('video');
+        // Real in-memory PCM media, visible in both the page and extension worlds.
+        const size=8000*90;
+        const wav=new Uint8Array(44+size).fill(128), header=new DataView(wav.buffer);
+        const write=(i,text)=>wav.set(new TextEncoder().encode(text),i);
+        write(0,'RIFF');header.setUint32(4,size+36,true);write(8,'WAVEfmt ');
+        header.setUint32(16,16,true);header.setUint16(20,1,true);header.setUint16(22,1,true);
+        header.setUint32(24,8000,true);header.setUint32(28,8000,true);
+        header.setUint16(32,1,true);header.setUint16(34,8,true);write(36,'data');header.setUint32(40,size,true);
+        video.src=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+        await new Promise((resolve,reject)=>{video.onloadedmetadata=resolve;video.onerror=()=>reject(new Error('test media'));});
+        video.currentTime=30;
+        wrap.append(video);document.body.prepend(wrap);
+        const track=video.addTextTrack('captions','中文');
+        track.mode='hidden';track.addCue(new VTTCue(77,81,'回归字幕测试'));
+      });
+      await watch.keyboard.press('Alt+b');
+      const panel=watch.locator('dialog.lib-dialog[open]');
+      await panel.getByLabel('书签备注').fill('第一段 #笔记');
+      await panel.getByRole('button',{name:/保存 .*:30/}).click();
+      await panel.locator('.mark-track button').waitFor();
+      const download=watch.waitForEvent('download');
+      await panel.getByText('Markdown',{exact:true}).click();
+      assert.match((await download).suggestedFilename(),/\.md$/);
+      await panel.getByText('分集',{exact:true}).click();
+      await panel.getByLabel('P1 已看').check();
+      assert.match(await panel.getByText('下一未看 · P2').getAttribute('href'),/p=2/);
+      await panel.getByText('字幕与播放工具').click();
+      await panel.getByText('读取字幕').click();
+      await panel.getByText('回归字幕测试').waitFor();
+      for(const width of [1280,390]){
+        await watch.setViewportSize({width,height:850});
+        await panel.screenshot({path:join(out,'bookmarks-'+width+'.png')});
+        assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      }
+      await panel.getByRole('button',{name:/1:17/}).click();
+      assert.equal(await watch.locator('.bpx-player-video-wrap video').first().evaluate(el=>el.currentTime),77);
+    } finally {await watch.close();}
   });
   await check('模块失败后进入基础模式恢复', async () => {
     const recovery = await context.newPage(); recovery.setDefaultTimeout(15_000);

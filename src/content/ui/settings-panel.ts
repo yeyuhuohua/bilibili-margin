@@ -49,7 +49,55 @@ export function createSettingsPanel(get: () => Settings, currentShader: () => Sh
 }
 
 function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentShader: () => ShaderId | null): SettingsPanel {
-  const save = (patch: Parameters<typeof saveSettings>[0]) => saveSettings(patch);
+  const changes: { before: Partial<Settings>; after: Partial<Settings> }[] = [];
+  const undo = h('button',{type:'button',class:'ghost small',disabled:true},'撤销');
+  function paintUndo() {
+    undo.disabled = !changes.length;
+    undo.textContent = changes.length ? '撤销上次修改（'+changes.length+'）' : '撤销';
+  }
+  const save = async (patch: Parameters<typeof saveSettings>[0]) => {
+    const keys = Object.keys(patch) as (keyof Settings)[];
+    const pick = (s: Settings) => Object.fromEntries(keys.map(k => [k,s[k]])) as Partial<Settings>;
+    const before = pick(get());
+    const result = await saveSettings(patch);
+    const after = pick(result);
+    if (JSON.stringify(before)!==JSON.stringify(after)) {
+      changes.push({before,after});
+      if (changes.length>20) changes.shift();
+      paintUndo();
+    }
+    return result;
+  };
+  undo.onclick = async () => {
+    const entry = changes.at(-1);
+    if (!entry) return;
+    const current = get();
+    if ((Object.keys(entry.after) as (keyof Settings)[]).some(k=>JSON.stringify(current[k])!==JSON.stringify(entry.after[k]))) {
+      changes.length=0; paintUndo(); say('设置已在其他位置更新，已停止撤销'); return;
+    }
+    undo.disabled=true;
+    try { panel.sync(await saveSettings(entry.before)); changes.pop(); say('已撤销'); }
+    catch { say('撤销失败'); }
+    finally { paintUndo(); }
+  };
+  const diagnostics = h('small',{role:'status'});
+  const cacheKeys = async () => {
+    const storage = chrome.storage.local;
+    const keys = storage.getKeys ? await storage.getKeys() : Object.keys(await storage.get(null));
+    return keys.filter(key=>/^margin:(?:fav-index:\d+|home-library:\d+:seen)$/.test(key));
+  };
+  const inspect = h('button',{type:'button', class:'ghost small', onclick:async()=>{
+    try {
+      const keys = await cacheKeys();
+      const size = await chrome.storage.local.getBytesInUse(keys);
+      diagnostics.textContent = 'v'+chrome.runtime.getManifest().version+' · '+(navigator.onLine?'在线':'离线')+' · 可清理 '+Math.ceil(size/1024)+' KB';
+    } catch {diagnostics.textContent = '无法读取缓存信息';}
+  }},'诊断');
+  const clean = h('button',{type:'button', class:'ghost small', onclick:async()=>{
+    if(!confirm('清理所有账号的推荐去重和收藏索引缓存？不影响实际收藏、草稿、书签与歌单。'))return;
+    try {await chrome.storage.local.remove(await cacheKeys());inspect.click();say('缓存已清理，刷新后生效');}
+    catch {say('清理失败');}
+  }},'清理缓存');
   const say = (t: string) => toast((sheet.el.closest('.app') as HTMLElement | null) ?? sheet.el, t);
   const s0 = get();
   const version = chrome.runtime.getManifest().version_name || chrome.runtime.getManifest().version;
@@ -104,6 +152,22 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     ['showHomeFeed', '首页视频流'],
   ] as const;
   const switches = Object.fromEntries(extras.map(([key, label]) => [key, toggle(s0[key], label, value => save({ [key]: value }))]));
+  const picker = (control: HTMLSelectElement) => h('div', { class: 'stg-picker' }, control, icon(ICONS.chevronDown));
+  const options = (name: string, pairs: [number,string][]) => h('select',{'aria-label':name}, ...pairs.map(([value,label])=>h('option',{value},label)));
+  const breaks = options('连续观看提醒',[[0,'关闭'],[20,'20 分钟'],[30,'30 分钟'],[45,'45 分钟'],[60,'60 分钟'],[90,'90 分钟']]);
+  breaks.value=String(s0.breakMinutes); breaks.onchange=()=>save({breakMinutes:Number(breaks.value)});
+  const days = options('去重周期', [[1,'1 天'],[3,'3 天'],[7,'7 天']]);
+  const percent = options('已看判定', [[0,'有观看进度'],[50,'50%'],[80,'80%'],[95,'95%']]);
+  days.onchange = () => save({repeatDays:Number(days.value) as Settings['repeatDays']});
+  percent.onchange = () => save({watchedPercent:Number(percent.value) as Settings['watchedPercent']});
+  const allow = h('input',{type:'text',placeholder:'昵称或 UID，逗号分隔','aria-label':'推荐白名单',maxlength:2000});
+  allow.onchange = () => save({creatorAllow:allow.value});
+  const quietStart = h('input',{type:'time','aria-label':'免打扰开始'});
+  const quietEnd = h('input',{type:'time','aria-label':'免打扰结束'});
+  quietStart.onchange = () => save({quietStart:quietStart.value});
+  quietEnd.onchange = () => save({quietEnd:quietEnd.value});
+  days.value=String(s0.repeatDays); percent.value=String(s0.watchedPercent);
+  allow.value=s0.creatorAllow; quietStart.value=s0.quietStart; quietEnd.value=s0.quietEnd;
   const watched = h('select', { 'aria-label': '看过的视频' }, ...['不处理','显示进度','进度并置灰','隐藏'].map((s,i) =>
     h('option', { value: ['off','progress','dim','hide'][i] }, s)));
   watched.value = s0.watchedStyle;
@@ -946,6 +1010,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('其他页面重设计', '首页以外的总开关。搜索、空间、消息、历史、专栏等页面由此控制', watch),
     block('按页面重设计', '首页控制站点首页。动态包括动态列表、单条动态和图文，直播包括直播首页和直播间，播放页包括视频、播放列表和番剧。取消选中可恢复原站，也可在扩展弹窗重新开启', pages),
     block('明暗', '跟随系统时随浏览器的深浅色自动切换', theme),
+    row('免打扰开始','按本机时间暂停顶栏未读提醒',quietStart),
+    row('免打扰结束','留空关闭免打扰',quietEnd),
     row('消息提醒', '关闭后停止轮询消息和动态未读数，同时隐藏顶栏的消息和动态角标', msgT),
     h('div', { class: 'row' },
       h('div', { class: 'row-label' },
@@ -1015,11 +1081,15 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('换一批按钮', null, refreshT),
     row('首页视频流', '推荐、热门、关注和老片回顾', switches.showHomeFeed),
     row('继续观看', '最近记录中未看完的 5 个视频', switches.resumeVideos),
-    row('看过的视频', '根据最近的观看历史标记首页视频', watched),
+    row('看过的视频', '根据最近的观看历史标记首页视频', picker(watched)),
+    row('已看判定', '影响已看隐藏和置灰，未看完的视频仍可显示进度', picker(percent)),
+    row('去重周期', '近期重复推荐的保留时间', picker(days)),
+    row('推荐白名单','跳过首页重复、营销和已看过滤；手动屏蔽规则仍生效',allow),
     row('隐藏近期重复推荐', '本机最近展示过的推荐', switches.reduceRepeats),
     row('过滤疑似标题党和营销视频', '按标题和推广标记判断', switches.filterHype),
-    row('模块尺寸', null, size),
+    row('模块尺寸', null, picker(size)),
     row('足迹热力图', '关掉只是不显示，足迹照样在本机记录', foot),
+    row('连续观看提醒', '当前页面连续播放达到指定时长时提醒休息', picker(breaks)),
     row('每日时长提醒', '默认关闭。达到所选本机停留时长时提示一次；不使用历史估算，不发送通知到其他设备', dailyLimit),
     row('天气', '显示首页天气卡片；关闭后隐藏卡片且不再请求天气和城市定位', wxT),
     drawer('天气城市与卡片信息', () => { const l = savedLoc(); return l?.manual ? l.name : '自动定位'; },
@@ -1100,6 +1170,8 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
         h('small', {}, '轻量 JSON 保留原导出方式；完整备份可选背景、聆听数据、壁纸清单及媒体')),
       h('div', { class: 'data-acts' }, exportBtn, importBtn, backupCenterBtn), json),
     row('浏览器账号同步', '默认关闭。开启后将界面偏好与屏蔽词自动同步到浏览器账号（不含自定义背景图、足迹、搜索记录与 App 授权）', syncT),
+    row('本页设置历史', '本次打开期间，保留最近 20 次常规设置修改', undo),
+    row('本机诊断', diagnostics, h('div',{class:'data-acts'}, inspect, clean)),
     row('手动同步', syncStatus, h('div', { class: 'data-acts' }, syncPushBtn, syncPullBtn)));
 
   sheet.section('lab', '实验功能', '可能随版本调整的功能，默认关闭。',
@@ -1145,11 +1217,12 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     [accent, 'accent'], [glass, 'glass', 'glassPreset'], [preview, 'hoverPreview'], [effects, 'uiEffects'], [reduceM, 'reduceMotion'], [intro, 'intro'],
     [fontS, 'titleFont'], [fontIn, 'bodyFont'], [monoT, 'monoNum'], [zoomS, 'zoom'], [radS, 'radius'],
     [favD, 'favDirect'], [favCols, 'favColumns'], [idD, 'idDrag'], [followListT, 'feedFollowList'], [feedLayout, 'feedLayout'],
+    [days,'repeatDays'], [percent,'watchedPercent'], [allow,'creatorAllow'], [quietStart,'quietStart'], [quietEnd,'quietEnd'],
     [dfsS, 'dynamicSize'], [feedAutoT, 'feedAutoRefresh'], [mode, { bg: 'mode' }], [swatches, { bg: 'shader' }],
     [poolBox, { bg: 'pool' }], [intensity, { bg: 'intensity' }],
     [wpBlur, { bg: 'blur' }], [wpFit, { bg: 'fit' }], [wpRate, { bg: 'rate' }], [wpRotate, { bg: 'rotate' }],
     [searchT, { homeHide: ['search'] }], [dateT, { homeHide: ['date'] }], [refreshT, { homeHide: ['refresh'] }],
-    [foot, 'footprint'], [dailyLimit, 'dailyLimitMinutes'], [wxT, 'weather'], [cardBits, { homeHide: CARD_BITS.map(([bit]) => bit) }],
+    [foot, 'footprint'], [breaks,'breakMinutes'], [dailyLimit, 'dailyLimitMinutes'], [wxT, 'weather'], [cardBits, { homeHide: CARD_BITS.map(([bit]) => bit) }],
     [cols, 'cols'], [homeDefaultTab, 'homeDefaultTab'], [classicSources, 'classicSources'], [homeWidth, 'homeWidth'],
     [orderBox, 'homeOrder'], [batchNavT, 'batchNav'], [batchAutoSizeT, 'batchAutoSize'], [batchSizeIn, 'batchSize'],
     [batchPrefetchT, 'batchPrefetch'], [batchRefreshT, 'batchRefresh'], [tabRefreshT, 'tabRefresh'],
@@ -1229,9 +1302,12 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       watch.setAttribute('aria-checked', String(s.watch));
       pages.set(REDESIGN_PAGES.filter(p => !s.pageOff.includes(p)));
       foot.setAttribute('aria-checked', String(s.footprint));
-      dailyLimit.set(String(s.dailyLimitMinutes));
+      breaks.value = String(s.breakMinutes); dailyLimit.set(String(s.dailyLimitMinutes));
       wxT.setAttribute('aria-checked', String(s.weather));
       extras.forEach(([key]) => switches[key].setAttribute('aria-checked', String(s[key])));
+      days.value = String(s.repeatDays); percent.value = String(s.watchedPercent);
+      if (!allow.matches(':focus')) allow.value = s.creatorAllow;
+      quietStart.value = s.quietStart; quietEnd.value = s.quietEnd;
       watched.value = s.watchedStyle; size.value = s.moduleSize;
       if (!words.matches(':focus')) words.value = s.messageKeywords;
       searchT.setAttribute('aria-checked', String(!s.homeHide.includes('search')));

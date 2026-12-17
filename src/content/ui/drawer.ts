@@ -41,14 +41,16 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
   const grouped = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const sort = h('select', { 'aria-label': '按剩余时长排序' },
     h('option', { value: '' }, '添加顺序'), h('option', { value: 'asc' }, '剩余最短'), h('option', { value: 'desc' }, '剩余最长'));
-  sort.onchange = () => { body.scrollTop = 0; if (raw) renderNow(raw); };
+  const budget = h('select',{'aria-label':'可用观看时间'},h('option',{value:0},'不限时长'),
+    ...[15,30,60].map(n=>h('option',{value:n},n+' 分钟内')));
+  budget.onchange = sort.onchange = () => { body.scrollTop = 0; if (raw) renderNow(raw); };
   const unfinishedOnly = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const tools = h('div', { class: 'dw-tools', hidden: true },
     searchBox,
     h('div', { class: 'dw-tools-row' },
       creator,
       h('label', {}, grouped, '按 UP 主分组'),
-      h('label', {}, unfinishedOnly, '仅看未看完'), sort));
+      h('label', {}, unfinishedOnly, '仅看未看完'), sort, budget));
   let searchQuery = '';
   let visibleItems: LaterItem[] = [];
   let lastRandomBvid = '';
@@ -195,6 +197,14 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
       ? byStatus.filter(it => it.title.toLowerCase().includes(searchQuery) || it.author.toLowerCase().includes(searchQuery) || it.bvid.toLowerCase().includes(searchQuery))
       : byStatus;
     if (sort.value) visible = [...visible].sort((a,b) => (remaining(a) - remaining(b)) * (sort.value === 'asc' ? 1 : -1));
+    if (Number(budget.value)) {
+      let seconds = Number(budget.value)*60;
+      visible = visible.filter(v => {
+        const duration = remaining(v);
+        if (!duration || duration > seconds) return false;
+        seconds -= duration; return true;
+      });
+    }
     visibleItems = visible;
     tools.hidden = !shown.length;
     randomBtn.hidden = !visible.length;
@@ -203,7 +213,7 @@ export function createLaterDrawer(toastRoot: () => HTMLElement, filter?: FilterR
     sub.textContent = '全部剩余 ' + total(list) + (visible.length === list.length ? '' : ' · 筛选后 ' + total(visible));
     if (!shown.length) { body.replaceChildren(h('div', { class: 'dw-empty' }, icon(ICONS.later), h('p', {}, list.length ? '都被屏蔽词藏起来了' : '列表是空的'))); return; }
     if (!visible.length) {
-      const msg = searchQuery ? `没有匹配「${searchInput.value.trim()}」的视频` : '当前筛选下没有未看完的视频';
+      const msg = Number(budget.value) ? '当前时间内没有合适的未看完视频' : searchQuery ? `没有匹配「${searchInput.value.trim()}」的视频` : '当前筛选下没有未看完的视频';
       body.replaceChildren(h('div', { class: 'dw-empty' }, icon(ICONS.search), h('p', {}, msg)));
       return;
     }

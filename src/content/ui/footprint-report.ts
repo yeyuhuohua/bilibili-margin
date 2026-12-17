@@ -36,6 +36,7 @@ export function openDay(root: HTMLElement, date: string) {
   void load();
 }
 
+import { exportFile } from './study';
 export function openReport(root: HTMLElement, activity: Activity) {
   const { tools, body, status } = libraryDialog(root, '观看报告');
   const now = dayKey(new Date());
@@ -45,6 +46,8 @@ export function openReport(root: HTMLElement, activity: Activity) {
     h('option', { value }, value.length === 4 ? value + ' 年报' : value + ' 月报')));
   const canvas = h('canvas', { width: 1200, height: 1220, role: 'img' });
   const ctx = canvas.getContext('2d')!;
+  const insights = h('div');
+  const rows = () => Object.entries(activity).filter(([key])=>key.startsWith(pick.value) && key<=now).sort(([a],[b])=>a.localeCompare(b));
   function draw() {
     const key = pick.value;
     const [year, month] = key.split('-').map(Number);
@@ -96,6 +99,24 @@ export function openReport(root: HTMLElement, activity: Activity) {
     }
     label('总时长含历史估算，小时和偏好仅统计本机可识别记录。', 24, 591, 12, muted);
     canvas.setAttribute('aria-label', key + ' 观看报告，' + duration(total));
+    const prior = month ? dayKey(new Date(year,month-2,1)).slice(0,7) : String(year-1);
+    const previous = new Map<string, number>();
+    for (const [date, entry] of Object.entries(activity)) {
+      if (date.startsWith(prior)) for(const [name, seconds] of Object.entries(entry.topics??{})) previous.set(name,(previous.get(name)??0)+seconds);
+    }
+    const average=(weekend:boolean)=>{
+      const days=daily.filter((_,i)=>[0,6].includes(new Date(year,(month||1)-1,i+1).getDay())===weekend);
+      return days.length?duration(days.reduce((sum,v)=>sum+v,0)/days.length):'暂无记录';
+    };
+    const peak = daily.indexOf(Math.max(...daily));
+    insights.replaceChildren(h('div',{class:'lib-row'},'周一至周五日均 '+average(false),'周末日均 '+average(true)));
+    if(total) insights.append(h('div',{class:'lib-row'},'最长观看日 '+dayKey(new Date(year,(month||1)-1,peak+1)),duration(daily[peak])));
+    const authors=[...topics].filter(([name])=>name.startsWith('UP:')).sort((a,b)=>b[1]-a[1]).slice(0,5);
+    if(authors.length)insights.append(h('strong',{},'常看 UP 主 · 对比 '+prior));
+    for(const [name,sec] of authors){
+      const diff=sec-(previous.get(name)??0);
+      insights.append(h('div',{class:'lib-row'},name.slice(3),duration(sec),previous.has(name)?(diff===0?'持平':(diff>0?'+':'−')+duration(Math.abs(diff))):'上期无记录'));
+    }
   }
   pick.onchange = draw;
   tools.append(pick, h('button', { type: 'button', onclick: () => {
@@ -107,5 +128,7 @@ export function openReport(root: HTMLElement, activity: Activity) {
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     });
   } }, icon(ICONS.download), '导出图片'));
-  body.append(canvas); draw();
+  tools.append(h('button',{onclick:()=>exportFile('margin-'+pick.value+'.csv','\uFEFF日期,时长（秒）\r\n'+rows().map(([key,v])=>key+','+secondsOf(v)).join('\r\n'),'text/csv')},'CSV'),
+    h('button',{onclick:()=>exportFile('margin-'+pick.value+'.json',JSON.stringify(Object.fromEntries(rows()),null,2),'application/json')},'JSON'));
+  body.append(canvas,insights); draw();
 }

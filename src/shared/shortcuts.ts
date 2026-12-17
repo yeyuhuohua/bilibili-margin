@@ -1,16 +1,16 @@
-export const SHORTCUT_ACTIONS = ['command', 'commandSecondary', 'help', 'listenAdd', 'speedDown', 'speedUp', 'speedReset', 'hdr', 'hd', 'hdTab', 'pip', 'screenshot'] as const;
+export const SHORTCUT_ACTIONS = ['command', 'commandSecondary', 'help', 'listenAdd', 'speedDown', 'speedUp', 'speedReset', 'hdr', 'hd', 'hdTab', 'pip', 'screenshot', 'bookmarks', 'focus'] as const;
 export type ShortcutAction = typeof SHORTCUT_ACTIONS[number];
 export type ShortcutMap = Record<ShortcutAction, string>;
 
 export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   command: '打开命令面板', commandSecondary: '打开命令面板（备用）', help: '快捷键速查', listenAdd: '加入聆听列表',
   speedDown: '倍速降低 0.1×', speedUp: '倍速提高 0.1×', speedReset: '倍速恢复 1×', hdr: '切换 HDR 增强',
-  hd: '切换 HD 分栏', hdTab: '切换 HD 右栏页签', pip: '切换画中画', screenshot: '截取视频画面',
+  hd: '切换 HD 分栏', hdTab: '切换 HD 右栏页签', pip: '切换画中画', screenshot: '截取视频画面', bookmarks: '书签与字幕', focus: '专注模式',
 };
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
   command: 'Ctrl+K', commandSecondary: '/', help: 'Shift+/', listenAdd: 'Alt+Q',
-  speedDown: 'X', speedUp: 'C', speedReset: 'Z', hdr: 'Alt+H', hd: 'Alt+D', hdTab: 'Alt+T', pip: 'Alt+P', screenshot: 'Shift+S',
+  speedDown: 'X', speedUp: 'C', speedReset: 'Z', hdr: 'Alt+H', hd: 'Alt+D', hdTab: 'Alt+T', pip: 'Alt+P', screenshot: 'Shift+S', bookmarks: 'Alt+B', focus: 'Alt+F',
 };
 
 const RESERVED = new Set(['Ctrl+L', 'Ctrl+N', 'Ctrl+R', 'Ctrl+T', 'Ctrl+W', 'Ctrl+Q', 'Ctrl+Shift+I', 'Ctrl+Shift+J', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'F5', 'Escape']);

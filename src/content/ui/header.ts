@@ -213,8 +213,17 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
     tabsNav.thumb.style.order = '-1';
     if (tabsNav.thumb.hasAttribute('data-on')) tabsNav.place();
   };
-  loadSettings().then(st => { applyPrefs(st); syncShortcut(st.cmdK); tabsNav.setHover(st.headHover); }).catch(() => {});
+  let quietStart = '', quietEnd = '';
+  const quiet = () => {
+    const now = new Date(), time = [now.getHours(),now.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':');
+    return quietStart && quietEnd && (quietStart < quietEnd ? time >= quietStart && time < quietEnd :
+      quietStart !== quietEnd && (time >= quietStart || time < quietEnd));
+  };
+  loadSettings().then(st => { quietStart=st.quietStart; quietEnd=st.quietEnd; applyPrefs(st); syncShortcut(st.cmdK); tabsNav.setHover(st.headHover); }).catch(() => {});
   onSettingsChange((n, p) => {
+    if (n.quietStart !== p.quietStart || n.quietEnd !== p.quietEnd) {
+      quietStart=n.quietStart; quietEnd=n.quietEnd; refreshBadges?.();
+    }
     if (n.headHover !== p.headHover) tabsNav.setHover(n.headHover);
     if (n.cmdK !== p.cmdK) syncShortcut(n.cmdK);
     if (n.courseEnabled !== p.courseEnabled || n.headLabels !== p.headLabels || n.headHide.join() !== p.headHide.join() || n.headOrder.join() !== p.headOrder.join()) applyPrefs(n);
@@ -291,12 +300,14 @@ export function createHeader(o: { tabs: TabItem[]; onTheme: (theme: BinaryTheme)
     // 消息提醒同时管动态：关闭后消息和动态的角标都不再轮询。
     let polled = 0;
     const pollMsg = (force = false) => {
+      if (quiet()) { unreadGeneration++; tabsNav.badge('msg',0); return; }
       if (signal.aborted || !msgOn || (document.hidden && !force)) return;
       polled = Date.now();
       const generation = ++unreadGeneration;
       unreadTotal().then((n) => { if (!signal.aborted && msgOn && generation === unreadGeneration) tabsNav.badge('msg', n); }).catch(() => {});
     };
     const pollDyn = () => {
+      if (quiet()) { dynamicGeneration++; tabsNav.badge('dyn',0); return; }
       if (signal.aborted || !msgOn || document.hidden) return;
       polled = Date.now();
       const generation = ++dynamicGeneration;

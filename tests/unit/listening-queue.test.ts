@@ -3,6 +3,7 @@ import { editQueue, exportListeningLibrary, readListeningLibrary, readQueue, rec
 
 const local = new Map<string, string>();
 const extension = new Map<string, unknown>();
+let notify: (changes:Record<string,unknown>,area:string)=>void;
 
 describe('聆听队列与本地库写入', () => {
   beforeEach(() => {
@@ -13,7 +14,9 @@ describe('聆听队列与本地库写入', () => {
     });
     vi.stubGlobal('navigator', { locks: { request: async <T>(_name: string, callback: () => T | Promise<T>) => await callback() } });
     vi.stubGlobal('window', { dispatchEvent: vi.fn() });
-    vi.stubGlobal('chrome', { storage: { local: {
+    vi.stubGlobal('chrome', { storage: {
+      onChanged: { addListener: (handler:typeof notify)=>{notify=handler;} },
+      local: {
       get: async (key: string) => extension.has(key) ? { [key]: extension.get(key) } : {},
       set: async (values: Record<string, unknown>) => { for (const [key, value] of Object.entries(values)) extension.set(key, value); },
     } } });
@@ -31,6 +34,18 @@ describe('聆听队列与本地库写入', () => {
     expect(data.resume['BV1mock00001:2']?.t).toBe(123);
     expect(data.recent[0].item.t).toBe(123);
     expect(data.queue[0].t).toBe(123);
+  });
+
+  it('同步恢复与回滚的队列，不读取其他账号的变更', async () => {
+    await readListeningLibrary();
+    const track = { bvid:'BV1mock00001', p:1, t:10, title:'恢复的歌曲' };
+    const change = {newValue:{queue:[track]}};
+    notify({'margin:listening-library:987':change},'local');
+    expect(readQueue()).toEqual([]);
+    notify({'margin:listening-library':change},'local');
+    expect(readQueue()).toEqual([track]);
+    notify({'margin:listening-library':{}},'local');
+    expect(readQueue()).toEqual([]);
   });
 
   it('重复视频和空歌单名称不会写入', async () => {

@@ -21,7 +21,17 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
     const tokens = `${el.getAttribute('rel') ?? ''} noopener${sameSite ? '' : ' noreferrer'}`.trim().split(/\s+/);
     el.setAttribute('rel', [...new Set(sameSite ? tokens.filter((t) => t !== 'noreferrer') : tokens)].join(' '));
   }
-  if (tag === 'img') el.setAttribute('referrerpolicy', 'no-referrer');
+  if (tag === 'img') {
+    el.setAttribute('referrerpolicy', 'no-referrer');
+    const image = el as HTMLImageElement;
+    image.addEventListener('error', () => {
+      const src = image.src;
+      if (!/^https:\/\/i\d+\.hdslb\.com\//.test(src)) return;
+      window.setTimeout(() => {
+        if (image.isConnected && !image.naturalWidth && image.src === src) image.src = src;
+      }, 1200);
+    }, {once:true});
+  }
   return el;
 }
 

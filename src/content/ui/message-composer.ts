@@ -5,6 +5,7 @@
 import { messageEmotes, messageNow, sendImage, sendText, uploadMessageImage, validateMessageImage, type EmotePack, type MessageImage, type Msg } from '../api/msg';
 import { h, icon, ICONS } from '../dom';
 import { uiReducedMotion as reducedMotion } from '../motion';
+import { textDraft } from './drafts';
 import { createMessageEditor } from './message-editor';
 
 /** 21st Emoji Picker / File Attachment 的轻量原生适配；数据与发送使用 B 站接口。 */
@@ -50,6 +51,10 @@ export function createMessageComposer(o: { me: Msg['sender']; to: Msg['sender'];
     send.textContent = busy ? '发送中…' : '发送';
     resizeInput();
   };
+  const saveDraft = textDraft('chat:'+o.to, editor.value, value => {
+    if (active && !busy && value.length <= 500) { input.textContent = value; sync(); }
+  });
+  input.addEventListener('input',saveDraft);
   const closePicker = (focus = false) => {
     panelAnimation?.cancel(); panelAnimation = null;
     panel.hidden = true; emoji.setAttribute('aria-expanded', 'false');
@@ -106,7 +111,7 @@ export function createMessageComposer(o: { me: Msg['sender']; to: Msg['sender'];
           e.url ? h('img', { src: e.url, alt: e.text, loading: 'lazy', referrerpolicy: 'no-referrer' }) : h('span', { class: 'wh-emote-text' }, e.text));
         b.onclick = () => {
           if (editor.value().length - (end - start) + e.text.length > 500) { o.say('消息不能超过 500 字'); return; }
-          editor.insert(e.text, e); selectedEmotes.add(e.text); remember(); sync(); closePicker(); input.focus();
+          editor.insert(e.text, e); selectedEmotes.add(e.text); saveDraft(); remember(); sync(); closePicker(); input.focus();
         };
         return b;
       }));
@@ -167,7 +172,7 @@ export function createMessageComposer(o: { me: Msg['sender']; to: Msg['sender'];
         if (!result.ok) throw new Error(result.message || '文字发送失败，请重试');
         o.onSent({ sender: o.me, type: 1, text, image: '', ts: messageNow(), seq: '0', key: result.key ?? '', pendingKey: !result.key });
         if (!active) return;
-        editor.clear(); selectedEmotes.clear(); start = end = 0; sent = true;
+        editor.clear(); saveDraft(); selectedEmotes.clear(); start = end = 0; sent = true;
       }
     } catch (e) { if (active) o.say((e as Error).message || '发送失败，请重试'); }
     finally {

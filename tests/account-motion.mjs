@@ -18,8 +18,21 @@ try {
  page.on('pageerror',e=>errors.push(e.message));
  await page.emulateMedia({reducedMotion:'no-preference'});
  for(const draggable of [false,true]){
-  await worker.evaluate(idDrag=>chrome.storage.local.set({'margin:settings':{theme:'dark',idDrag,intro:false,bg:{mode:'off'}}}),draggable);
+  await worker.evaluate(idDrag=>chrome.storage.local.set({'margin:settings':{theme:'dark',glass:idDrag?'soft':'liquid',uiEffects:true,idDrag,intro:false,bg:{mode:'off'}}}),draggable);
   await page.goto('https://www.bilibili.com/',{waitUntil:'domcontentloaded'});
+  const upload=page.locator('#margin-root .top .upload');
+  await upload.waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  const metrics=()=>upload.evaluate(el=>[el.offsetWidth,el.offsetLeft]);
+  const beforeHover=await metrics();
+  await upload.hover();
+  await upload.locator('.lg-ripples').waitFor({state:'attached'});
+  const hovering=await metrics();
+  await page.mouse.move(12,200);
+  const afterHover=await metrics();
+  console.log('upload before, hover, leave:',beforeHover,hovering,afterHover);
+  assert.deepEqual(hovering,beforeHover,'upload changed layout on hover');
+  assert.deepEqual(afterHover,beforeHover,'upload changed layout after pointer leave');
   await page.locator('#margin-root .user.in').hover();
   const card=page.locator('#margin-root .idcl-card');await card.waitFor();await page.waitForTimeout(2200);
   const initial=await page.locator('#margin-root .idcl-chain').evaluate(c=>{

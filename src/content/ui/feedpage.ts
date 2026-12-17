@@ -20,6 +20,7 @@ import { uiReducedMotion as reducedMotion } from '../motion';
 import { toast } from './controls';
 import { every } from '../sched';
 import { attachTabsIndicator } from './tabs-indicator';
+import { FeedLibrary } from './feed-library';
 import { attachUserCard } from './user-card';
 
 type FeedTab = FeedType | 'posts';
@@ -36,9 +37,9 @@ const ext = { target: '_blank', rel: 'noopener' };
 const face = (src: string, cls: string, w = 96) => h('img', { class: cls, src: src ? `${src}@${w}w_${w}h_1c.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
 const FEED_FILTERS_KEY = 'margin:feed-filters';
 
-function readFeedFilters(): { repost: boolean; reserve: boolean } {
+function readFeedFilters(mid: BiliId): { repost: boolean; reserve: boolean } {
   try {
-    const raw = localStorage.getItem(FEED_FILTERS_KEY);
+    const raw = localStorage.getItem(FEED_FILTERS_KEY + ':' + mid);
     if (!raw) return { repost: false, reserve: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     return { repost: parsed?.repost === true, reserve: parsed?.reserve === true };
@@ -47,10 +48,12 @@ function readFeedFilters(): { repost: boolean; reserve: boolean } {
   }
 }
 
-function writeFeedFilters(repost: boolean, reserve: boolean): void {
+function writeFeedFilters(mid: BiliId, repost: boolean, reserve: boolean): void {
   try {
-    if (!repost && !reserve) localStorage.removeItem(FEED_FILTERS_KEY);
-    else localStorage.setItem(FEED_FILTERS_KEY, JSON.stringify({ repost, reserve }));
+    if (!mid) return;
+    const key = FEED_FILTERS_KEY + ':' + mid;
+    if (!repost && !reserve) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify({ repost, reserve }));
   } catch {}
 }
 
@@ -70,6 +73,7 @@ export class FeedApp {
   private gen = 0;
   private baseline = '';
   private readKey = '';
+  private library = new FeedLibrary(() => this.applyLocalFilters());
   private lastRead = '';
   private currentRead = '';
   private resume = h('button', {
@@ -175,13 +179,11 @@ export class FeedApp {
       b.addEventListener('click', () => { onToggle(); b.setAttribute('aria-pressed', String(getVal())); this.applyLocalFilters(); });
       return b;
     };
-    const savedFilters = readFeedFilters();
-    this.hideRepost = savedFilters.repost;
-    this.hideReserve = savedFilters.reserve;
+
     this.hideCharging = Boolean(s.settings.filters.hideCharging);
     const repostBtn = filterChip('隐藏转发', () => this.hideRepost, () => {
       this.hideRepost = !this.hideRepost;
-      writeFeedFilters(this.hideRepost, this.hideReserve);
+      writeFeedFilters(this.meMid, this.hideRepost, this.hideReserve);
     });
     const chargingBtn = filterChip('隐藏充电', () => this.hideCharging, () => {
       this.hideCharging = !this.hideCharging;
@@ -190,7 +192,7 @@ export class FeedApp {
     this.feedChargingBtn = chargingBtn;
     const reserveBtn = filterChip('隐藏预约', () => this.hideReserve, () => {
       this.hideReserve = !this.hideReserve;
-      writeFeedFilters(this.hideRepost, this.hideReserve);
+      writeFeedFilters(this.meMid, this.hideRepost, this.hideReserve);
     });
     const qIn = h('input', {
       type: 'search', class: 'fd-q-in', placeholder: '筛选当前动态…',
@@ -207,9 +209,10 @@ export class FeedApp {
       onclick: () => {
         this.hideRepost = false;
         this.hideReserve = false;
+        this.library.reset();
         this.feedQuery = '';
         qIn.value = '';
-        writeFeedFilters(false, false);
+        writeFeedFilters(this.meMid, false, false);
         repostBtn.setAttribute('aria-pressed', 'false');
         reserveBtn.setAttribute('aria-pressed', 'false');
         if (this.hideCharging) {
@@ -235,7 +238,7 @@ export class FeedApp {
         h('div', {}, h('div', { class: 'eyebrow' }, h('span', { class: 'en' }, 'Following'), h('span', {}, '关注的人')), h('h1', { class: 'fd-h1' }, '动态')),
         post),
       this.strip,
-      h('div', { class: 'bar-row fd-bar' }, this.tabs, h('div', { class: 'fd-bar-acts' }, refresh, this.autoButton)),
+      h('div', { class: 'bar-row fd-bar' }, this.tabs, h('div', { class: 'fd-bar-acts' }, this.library.button, refresh, this.autoButton)),
       filterBar,
       this.newPill, this.list, this.status, this.sentinel);
     s.main.append(h('div', { class: 'fd' }, left, center, this.rightAside));
@@ -253,7 +256,7 @@ export class FeedApp {
     signal.addEventListener('abort', () => { pages.disconnect(); stopFilters(); clearTimeout(st); }, { once: true });
 
     this.syncHot();
-    nav().then((n) => {
+    nav().then(async (n) => {
       if (signal.aborted) return;
       if (!n?.isLogin) {
         this.done = true;
@@ -262,6 +265,12 @@ export class FeedApp {
         return;
       }
       this.meMid = n.mid ?? 0;
+      await this.library.init(String(this.meMid)).catch(() => {});
+      if (signal.aborted) return;
+      const saved = readFeedFilters(this.meMid);
+      this.hideRepost = saved.repost; this.hideReserve = saved.reserve;
+      repostBtn.setAttribute('aria-pressed', String(this.hideRepost));
+      reserveBtn.setAttribute('aria-pressed', String(this.hideReserve));
       refresh.disabled = false;
       this.startPolling();
       this.renderMe(left);
@@ -302,7 +311,9 @@ export class FeedApp {
     finally { if (this.updateRequest === request) this.updateRequest = null; }
     if (request.signal.aborted || document.hidden) return;
     const { app, settings } = this.shell;
-    if (count > 0 && settings.feedAutoRefresh && app.scrollTop <= 40 && !app.querySelector('.sheet-layer[data-open="true"]')) {
+    const editing = !!this.list.querySelector('.dy-attach-item, .dy-send[aria-busy="true"], .dy-in:focus')
+      || [...this.list.querySelectorAll<HTMLTextAreaElement>('.dy-in')].some(input => input.value.trim());
+    if (!editing && count > 0 && settings.feedAutoRefresh && app.scrollTop <= 40 && !app.querySelector('.sheet-layer[data-open="true"]')) {
       this.reload();
       toast(app, `已自动更新 ${count} 条新动态`);
     } else this.setPending(count);
@@ -461,6 +472,8 @@ export class FeedApp {
       const b = h('button', { class: 'fd-up', type: 'button', title: fresh ? `${name} · 有新动态` : name, 'aria-pressed': String(String(mid) === String(this.host)) }, h('span', { class: 'fd-up-face' }, img), h('span', { class: 'fd-up-name' }, name));
       b.dataset.mid = String(mid);
       if (fresh) b.classList.add('fresh');
+      b.dataset.creatorId=String(mid);
+      if(this.library.star({mid})) b.classList.add('fd-starred');
       b.addEventListener('click', () => {
         this.selectUp(mid, this.shell.settings.feedLayout === 'sidebar');
         b.classList.remove('fresh');
@@ -485,7 +498,7 @@ export class FeedApp {
     row.addEventListener('scroll', updateScroll, { passive: true, signal });
     const size = new ResizeObserver(updateScroll);
     size.observe(row);
-    const sorted = [...ups].sort((x, y) => Number(y.fresh) - Number(x.fresh));
+    const sorted = [...ups].sort((x, y) => Number(this.library.star(y))-Number(this.library.star(x)) || Number(y.fresh) - Number(x.fresh));
     const paint = (list: Up[], empty = '') => {
       row.replaceChildren(...list.map((u) => mk(u.mid, u.name, face(u.face, '', 96), u.fresh)));
       if (!list.length && empty) row.append(h('span', { class: 'fd-ups-empty' }, empty));
@@ -565,6 +578,7 @@ export class FeedApp {
       const id = card.dataset.feedId!;
       if (id !== this.currentRead) {
         this.currentRead = id;
+        this.library.mark(id);
         void chrome.storage.local.set({ [this.readKey]: id }).catch(() => {});
       }
       break;
@@ -640,6 +654,10 @@ export class FeedApp {
         });
         card.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
         card.dataset.feedId = d.id;
+        this.library.attach(card, d);
+        if (!this.offset && this.library.star(d) && d.ts*1000 > Date.now()-86400000 && !card.hasAttribute('data-margin-filtered')) {
+          this.library.notify(this.shell.app,d,this.shell.settings);
+        }
         this.list.append(card);
       });
       this.syncFilterMeta();
@@ -667,6 +685,7 @@ export class FeedApp {
   }
 
   private matchesLocalFilter(d: Dyn): boolean {
+    if (!this.library.accepts(d)) return false;
     if (this.hideRepost && d.orig) return false;
     if (this.hideReserve && d.reserve) return false;
     if (this.hideCharging && (d.blocked?.charging || /充电/.test(d.badge || '') || d.orig?.blocked?.charging || /充电/.test(d.orig?.badge || ''))) return false;
@@ -682,7 +701,7 @@ export class FeedApp {
 
   private syncFilterMeta(): void {
     if (!this.filterMeta || !this.filterCount) return;
-    const active = this.hideRepost || this.hideReserve || this.hideCharging || !!this.feedQuery;
+    const active = this.library.active || this.hideRepost || this.hideReserve || this.hideCharging || !!this.feedQuery;
     if (!active) {
       this.filterMeta.hidden = true;
       return;
@@ -693,11 +712,16 @@ export class FeedApp {
   }
 
   private applyLocalFilters(): void {
+    const row=this.strip.querySelector('.fd-ups-row');
+    row?.querySelectorAll<HTMLElement>('[data-creator-id]').forEach(button=>{
+      button.classList.toggle('fd-starred',this.library.star({mid:button.dataset.creatorId!}));
+    });
     this.marker.remove();
     const keep = compileDynFilter(this.shell.settings.filters, cachedTags);
     this.list.querySelectorAll<HTMLElement>(':scope > .dy').forEach((card) => {
       const d = dynData.get(card);
       if (!d) return;
+      this.library.sync(card, d);
       card.toggleAttribute('data-margin-filtered', !keep(d) || !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
     });
     this.markRead();

@@ -59,7 +59,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .lib-head, .lib-tools, .lib-row { display: flex; align-items: center; gap: 10px; }
 .lib-head { font-size: 17px; justify-content: space-between; margin-bottom: 12px; }
 .lib-tools { flex-wrap: wrap; margin-bottom: 12px; }
-.lib-dialog :is(input:not([type=checkbox]),select) { min-width: 0; max-width: 100%; background: var(--canvas); color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+.lib-dialog :is(input:not([type=checkbox]),select:not(.tk-select > select)) { min-width: 0; max-width: 100%; background: var(--canvas); color: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .lib-dialog input:not([type=checkbox]) { flex: 1 1 160px; }
 .lib-dialog button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:32px; padding: 4px 8px; color: var(--accent-text); border-radius: 6px; }
 .lib-dialog button:hover { background:var(--chip); }
@@ -70,6 +70,46 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .lib-row a:hover { color:var(--accent-text); }
 .lib-row small { display:block; }
 .lib-dialog canvas { width:100%; display:block; }
+.lib-dialog .lib-tools label {display:flex; align-items:center; gap:4px; white-space:nowrap}
+.lib-dialog .lib-body > strong {display:block; margin:12px 0 6px}
+.fd-extra, .dy-context {color:var(--muted); font:12px var(--sans)}
+.fd-extra {display:inline-grid; place-items:center; width:30px; height:30px; border-radius:50%}
+.fd-extra svg {width:16px;height:16px}
+.fd-extra:is(:hover,[data-active],[aria-pressed=true]),.dy-context:hover,.dy-inline-link {color:var(--accent-text)}
+.fd-extra[aria-pressed=true] {background:var(--chip)}
+.dy-deeper {margin-inline-start:16px; border-inline-start:2px solid var(--line); padding-inline-start:10px}
+.dy-deeper.dy-third {margin-inline-start:min(9%, 36px)}
+@media (max-width: 640px) { .dy-deeper {margin-inline-start:5px; padding-inline-start:5px} .dy-deeper.dy-third {margin-inline-start:12px} }
+.dy-inline-link:hover {text-decoration:underline}
+.fd-seen:not(:hover):not(:focus-within) > .dy-body {opacity:.68}
+.fd-list > .dy:nth-child(n+15):not(:focus-within) {content-visibility:auto; contain-intrinsic-size:auto 400px}
+.lib-row > button {flex:none}
+.lib-row:has(>input) {flex-wrap:wrap}
+.lib-dialog select {max-width:100%}
+.lib-dialog button:focus-visible {outline:2px solid var(--accent)}
+.lib-dialog :is(select,input) {accent-color:var(--accent)}
+.app .video-hint {position:fixed; z-index:1000; pointer-events:none; width:min(340px,calc(100vw - 16px)); max-height:45dvh; overflow:hidden; padding:14px 16px; display:grid; gap:6px; border-radius:8px; border:1px solid var(--line); background:var(--surface); color:var(--muted); box-shadow:var(--sh-md); overflow-wrap:anywhere; font:13px/1.55 var(--sans)}
+.video-hint strong {color:var(--ink); font-size:14px}
+.video-hint small,.ms-star-label {color:var(--accent-text)}
+.ms-star-label {margin-inline:6px}
+.app .fd-ups-row .fd-starred {order:-1;color:var(--accent-text)}
+.app .fd-list .fd-starred {border-inline-start:3px solid var(--accent)}
+.app .fd-bar-acts .fd-extra,.app .dy-acts .fd-extra {display:inline-flex;align-items:center;justify-content:center;flex:none}
+.app .dy-r-menu {color:var(--muted);padding:2px 6px;line-height:1;border-radius:5px}
+.app .dy-r-menu:hover {background:var(--chip);color:var(--ink)}
+.app .dy-acts,.app .wh-head {flex-wrap:wrap;height:auto;row-gap:6px}
+.app .wh-muted {opacity:.76}
+.app :is(.hi-conditions,.dw-tools-row) select {padding:5px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font:13px var(--sans);max-width:100%}
+.app .study-tools {margin:8px 0 12px; border-block:1px solid var(--line);padding:8px 0}
+.app .study-tools summary {cursor:pointer;color:var(--accent-text);font-weight:600}
+.app .study-tools[open] summary {margin-bottom:10px}
+.app .study-tools input[type=number] {flex:0 1 86px}
+.app .study-tools button[aria-pressed=true] {background:var(--chip)}
+.app .mark-track {position:relative; margin:16px 6px 22px; height:4px;background:var(--line)}
+.app .lib-dialog .mark-track button {position:absolute;top:50%;transform:translate(-50%,-50%);min-height:16px;width:6px;padding:0;background:var(--accent)}
+.app .lib-dialog .mark-track button:hover {background:var(--ink)}
+.app .study-parts {max-height:30dvh;overflow:auto}
+.app .study-tools > div:last-child {max-height:32dvh;overflow:auto}
 .fp-report-link { display: inline-flex; align-items:center; vertical-align:middle; margin-left:8px; color:var(--accent-text); font-size:12px; }
 .fp-cells [role=button] { cursor:pointer; }
 .fd-read-marker { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--accent-text); }

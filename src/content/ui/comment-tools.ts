@@ -127,9 +127,12 @@ export function commentTools(input: HTMLTextAreaElement, say: (text: string) => 
     e.preventDefault();
     addFiles(files);
   });
-  const el = h('fieldset', { class: 'dy-comment-tools', 'aria-label': '评论工具' }, emoji, pickImage, at, fileInput, panel, attachments) as HTMLFieldSetElement;
+  const order = h('select', { class: 'dy-sort', 'aria-label': '评论排序' },
+    h('option', { value: '1' }, '最热'), h('option', { value: '0' }, '最新'));
+  const el = h('fieldset', { class: 'dy-comment-tools', 'aria-label': '评论工具' },
+    emoji, pickImage, at, fileInput, h('div', { class: 'tk-select' }, order, icon(ICONS.chevronDown)), panel, attachments);
   el.addEventListener('keydown', e => { if (e.key === 'Escape') { close(); input.focus({ preventScroll: true }); } });
-  return { el, hasPictures: () => images.length > 0, async fields(message: string) {
+  return { el, order, mentions, hasPictures: () => images.length > 0, async fields(message: string) {
     const mapped = Object.fromEntries([...mentions].filter(([name]) => (message + ' ').includes('@' + name + ' ')));
     for (const image of images) {
       image.uploaded ??= await uploadDynamicImage(image.file, 'new_dyn');

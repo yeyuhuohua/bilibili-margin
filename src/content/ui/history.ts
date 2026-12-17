@@ -34,6 +34,9 @@ export class HistoryApp {
   private kind: HistKind = 'all';
   private keyword = '';
   private unfinishedOnly = false;
+  private progress = '';
+  private since = 0;
+  private readonly repeats = new Map<string,number>();
   private batchMode = false;
   private selected = new Set<HTMLElement>();
   private lastCheckedRow: HTMLElement | null = null;
@@ -144,10 +147,23 @@ export class HistoryApp {
       this.batchCount,
       h('div', { class: 'hi-batch-acts' }, selectAllBtn, clearSelBtn, this.batchDelBtn, doneBatchBtn));
     const bar = h('div', { class: 'hi-bar' }, seg, h('div', { class: 'hi-bar-r' }, unfinishedBtn, view, search));
+    const period = h('select',{'aria-label':'观看日期'}, new Option('全部日期','0'),new Option('今天','1'),
+      new Option('近 7 天','7'),new Option('近 30 天','30'));
+    const progress = h('select',{'aria-label':'观看进度与次数'},new Option('全部进度',''),
+      new Option('进度不足 50%','partial'),new Option('已看过半','half'),new Option('已看完','done'),
+      new Option('重复观看（已加载）','repeat'));
+    period.onchange = progress.onchange = () => {
+      const date = new Date();
+      date.setDate(date.getDate()+1-Number(period.value));
+      this.since = Number(period.value) ? date.setHours(0,0,0,0)/1000 : 0;
+      this.progress = progress.value;
+      if(this.progress==='done') { this.unfinishedOnly=false; unfinishedBtn.setAttribute('aria-pressed','false'); }
+      this.applyFilters();
+    };
     this.list = h('div', { class: 'hi-list' });
     this.status = h('div', { class: 'status' });
     this.sentinel = h('div', { class: 'sentinel' });
-    wrap.append(head, bar, this.batchBar, this.list, this.status, this.sentinel);
+    wrap.append(head, bar, h('div',{class:'lib-tools hi-conditions'},period,progress), this.batchBar, this.list, this.status, this.sentinel);
     s.main.append(wrap);
     const pages = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) void this.load(); }, { root: s.app, rootMargin: '900px 0px' });
     pages.observe(this.sentinel);
@@ -174,6 +190,7 @@ export class HistoryApp {
   }
 
   private reload(): void {
+    this.repeats.clear();
     if (this.lifetime.signal.aborted) return;
     this.gen++;
     this.selected.clear();
@@ -321,7 +338,12 @@ export class HistoryApp {
       await this.shell.filter.prepare(items.map((it) => bvidFromHref(it.url)));
       if (gen !== this.gen) return;
       sk.forEach((n) => n.remove());
-      for (const it of items) this.add(it);
+      for (const it of items) {
+        const id = bvidFromHref(it.url) || it.url;
+        this.repeats.set(id,(this.repeats.get(id) || 0)+1);
+        this.add(it);
+      }
+      if (this.progress==='repeat') this.applyFilters();
       this.syncGroupVisibility();
       this.total += items.length;
       this.updateCount();
@@ -433,7 +455,11 @@ export class HistoryApp {
   }
 
   private allowsRow(it: HistItem): boolean {
-    if (this.unfinishedOnly && isHistDone(it)) return false;
+    if (it.viewAt < this.since || (this.unfinishedOnly && isHistDone(it))) return false;
+    if (this.progress==='done' && !isHistDone(it)) return false;
+    if (this.progress==='partial' && (it.duration<=0 || isHistDone(it) || it.progress>=it.duration/2)) return false;
+    if (this.progress==='half' && (it.duration<=0 || isHistDone(it) || it.progress<it.duration/2)) return false;
+    if (this.progress==='repeat' && (this.repeats.get(bvidFromHref(it.url)||it.url) || 0)<2) return false;
     return this.shell.filter.allows(targetOfHistory(it));
   }
 
@@ -458,7 +484,11 @@ export class HistoryApp {
       if (gen !== this.gen) return;
       this.list.querySelectorAll<HTMLElement>('.hi-row').forEach((li) => {
         const it = histData.get(li);
-        if (it) li.toggleAttribute('data-margin-filtered', !this.allowsRow(it));
+        if (it) {
+          const hide = !this.allowsRow(it);
+          li.toggleAttribute('data-margin-filtered', hide);
+          if (hide && this.selected.has(li)) this.setRowSelected(li,false);
+        }
       });
       this.syncGroupVisibility();
     });

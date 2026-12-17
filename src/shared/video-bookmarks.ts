@@ -17,6 +17,6 @@ export function cleanBookmarks(raw: unknown): VideoBookmark[] {
   return [...unique.values()].sort((a,b) => b.updated - a.updated).slice(0, 2000);
 }
 
-export async function loadBookmarks() {
-  return cleanBookmarks((await chrome.storage.local.get(BOOKMARKS_KEY))[BOOKMARKS_KEY]);
+export async function loadBookmarks(key: string = BOOKMARKS_KEY) {
+  return cleanBookmarks((await chrome.storage.local.get(key))[key]);
 }

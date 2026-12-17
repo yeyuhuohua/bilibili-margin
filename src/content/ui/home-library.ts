@@ -10,7 +10,10 @@ export class HomeLibrary {
   readonly el = h('section', { class: 'home-resume', hidden: true, 'aria-label': '继续观看' });
   readonly review = h('button', { class: 'ghost small', type: 'button', hidden: true, onclick: () => this.showHidden() }, '已过滤');
   private watched = new Map<string, HistItem>();
-  private repeats = new Set<string>();
+  private repeats = new Map<string,number>();
+  private historyScope = '';
+  private older: HistItem[] = [];
+  private historyUntil = 0;
   private displayed = new Set<string>();
   private ignored = new Set<string>();
   private timer = 0;
@@ -43,7 +46,10 @@ export class HomeLibrary {
 
   private persist() {
     if (!this.scope || !this.displayed.size || !this.get().reduceRepeats) return;
-    void chrome.storage.local.set({ [this.scope + ':seen']: [...new Set([...this.repeats, ...this.displayed])].slice(-800) }).catch(() => {});
+    const now = Date.now();
+    const next = new Map(this.repeats);
+    for (const id of this.displayed) { next.delete(id); next.set(id,now); }
+    void chrome.storage.local.set({ [this.scope + ':seen']: [...next].filter(([,at])=>now-at<7*86400000).slice(-3000) }).catch(() => {});
   }
 
   async sync() {
@@ -66,10 +72,33 @@ export class HomeLibrary {
       if (key !== this.scope) {
         this.displayed.clear(); this.scope = key;
         const strings = (value: unknown) => new Set<string>(Array.isArray(value) ? value.filter(x => typeof x === 'string') : []);
-        this.repeats = strings(stored[key + ':seen']);
+        this.repeats.clear();
+        const records = stored[key + ':seen'];
+        if (Array.isArray(records)) for (const entry of records) {
+          if (typeof entry === 'string') this.repeats.set(entry, Date.now());
+          else if (Array.isArray(entry) && typeof entry[0] === 'string' && Number.isFinite(entry[1])) this.repeats.set(entry[0],entry[1]);
+        }
         this.ignored = strings(stored[key + ':ignore']);
       }
-      const history = s.resumeVideos || s.watchedStyle !== 'off' ? (await historyList('archive', null)).list : [];
+      const first = s.resumeVideos || s.watchedStyle !== 'off' ? await historyList('archive', null) : null;
+      if (g !== this.generation) return;
+      const history = first?.list ?? [];
+      if (first && s.watchedStyle !== 'off') {
+        if (key !== this.historyScope || Date.now() >= this.historyUntil) {
+          const extra: HistItem[] = [];
+          let cursor = first.cursor;
+          for (let i=0; i<4 && cursor; i++) {
+            const page = await historyList('archive',cursor).catch(()=>null);
+            if (g !== this.generation) return;
+            if (!page) break;
+            extra.push(...page.list);
+            if (page.cursor?.max === cursor.max) break;
+            cursor = page.cursor;
+          }
+          this.older = extra; this.historyScope = key; this.historyUntil = Date.now()+180000;
+        }
+        history.push(...this.older);
+      }
       if (g !== this.generation) return;
       this.watched.clear();
       for (const item of history) {
@@ -99,11 +128,17 @@ export class HomeLibrary {
     })));
   }
 
+  private watchedEnough(v:Video) {
+    const item = this.watched.get(v.bvid);
+    const threshold = this.get().watchedPercent;
+    return !!item && (item.progress < 0 || (item.progress > 0 && (!threshold || (item.duration>0 && item.progress*100 >= threshold*item.duration))));
+  }
+
   decorate(card: HTMLElement, v: Video, recommend: boolean) {
     if (recommend && this.get().reduceRepeats) { card.dataset.recommendId = v.bvid; this.observer.observe(card); }
     const item = this.watched.get(v.bvid), mode = this.get().watchedStyle;
     if (!item || mode === 'off' || !item.progress) return;
-    card.classList.toggle('watched-dim', mode === 'dim');
+    card.classList.toggle('watched-dim', mode === 'dim' && this.watchedEnough(v));
     card.querySelector('.cover')?.append(h('progress', { max: Math.max(item.duration, 1), value: item.progress < 0 ? Math.max(item.duration, 1) : item.progress, 'aria-label': '观看进度' }));
   }
 
@@ -111,8 +146,9 @@ export class HomeLibrary {
     const s = this.get();
     if (!this.base(v)) return '屏蔽规则';
     if (s.mutedCreators.some(u => u.until > Date.now() && u.mid === String(v.mid))) return '临时屏蔽';
-    if (s.watchedStyle === 'hide' && this.watched.get(v.bvid)?.progress) return '已观看';
-    if (recommend && s.reduceRepeats && this.repeats.has(v.bvid)) return '重复推荐';
+    if (recommend && s.creatorAllow.split(/[,，;；\n]/).some(x=>x.trim() && (x.trim() === v.author || x.trim() === String(v.mid)))) return '';
+    if (s.watchedStyle === 'hide' && this.watchedEnough(v)) return '已观看';
+    if (recommend && s.reduceRepeats && Date.now() - (this.repeats.get(v.bvid) ?? 0) < s.repeatDays*86400000) return '重复推荐';
     if (recommend && s.filterHype && (v.ad || /震惊[!！]|不看后悔|看完.*惊呆|全网最低价|限时抢购|点击领取|最后一天.*优惠|错过.*后悔/.test(v.title))) return '疑似营销或标题党';
     return '';
   }

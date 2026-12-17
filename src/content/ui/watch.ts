@@ -4,6 +4,7 @@
  * Also assembles watch-page-specific features: HDR enhancement, HD split view, Listening Mode, the triple animation, Watch Later resume, and more.
  */
 import { addCurrentTrack } from '../listening-queue';
+import { installStudy } from './study';
 import { openBookmarks } from './bookmarks';
 import { matchesShortcut } from '../shortcuts';
 import { watchLights } from './watch-lights';
@@ -38,6 +39,8 @@ import { attachNavigationGlass } from './navigation-glass';
 import { BackgroundLayer } from '../bg/background';
 import { startTriple } from './triple';
 import { startWatchCard } from './watch-card';
+import { watchPod } from './watch-pod';
+import { attachUserCard } from './user-card';
 import { uiReducedMotion as reducedMotion } from '../motion';
 import { FilterRuntime } from '../filter-runtime';
 import { openBili } from '../navigation';
@@ -132,7 +135,18 @@ export class WatchSkin {
       if (!this.hd?.scrollTop(reducedMotion())) scrollTo({ top: 0, behavior: reducedMotion() ? 'auto' : 'smooth' });
     };
     const enqueue = () => void addCurrentTrack().then(message => toast(this.app, message));
-    const bookmarks = () => void openBookmarks(this.app, () => playerVideo(true));
+    if (isWatch) installStudy(() => playerVideo(true));
+    const bookmarks = () => void openBookmarks(this.app, () => playerVideo(true), {
+      start:this.abLoop.start, end:this.abLoop.end,
+      set:(start,end)=>{
+        this.clearAbLoop(true);
+        const v=playerVideo(true);
+        if (start===undefined || end===undefined || !v) return;
+        this.abLoop.start=start; this.abLoop.end=end;
+        this.abLoop.key=location.pathname+location.search;
+        this.attachAbListeners(v); this.paintAbBar(v);
+      },
+    });
     if (isWatch) document.addEventListener('keydown', event => {
       const el = event.composedPath()[0];
       if (event.defaultPrevented || event.repeat || event.isComposing || !matchesShortcut(event, 'listenAdd')) return;
@@ -274,6 +288,11 @@ export class WatchSkin {
       }
     }
     if (isWatch) { skinComments(); alignAuthorCard(); }
+    if (isWatch || kind === 'page') {
+      // document_start 时 body 可能尚未创建，原生评论事件从根节点委托。
+      const stop = attachUserCard(de, this.app);
+      document.addEventListener('margin:page-dispose', stop, { once: true });
+    }
     const lg = filtersIn(root);
     attachNavigationGlass(this.head, lg);
     const favGrid = this.fav.el.querySelector('.fav-grid') as HTMLElement | null;
@@ -287,7 +306,7 @@ export class WatchSkin {
     if (isWatch || kind === 'live') this.watchHeaderAutoHide();
     if (isWatch) {
       this.hd = new WatchHdController(settings);
-      this.ensureReplySeek(); startTriple(); podProgress(); startWatchCard();
+      this.ensureReplySeek(); startTriple(); watchPod(); startWatchCard();
     }
     if (isWatch || kind === 'live') {
       document.addEventListener('keydown', (e) => {
@@ -297,7 +316,12 @@ export class WatchSkin {
         if (this.app.classList.contains('sheeted')
           || this.app.querySelector('.cp[data-open="true"], .lb, .sh-layer[data-open="true"], .vm-layer[data-state="open"]')
           || document.documentElement.classList.contains('margin-listening-bg')) return;
-        if (matchesShortcut(e, 'pip')) {
+        if (this.app.querySelector('dialog[open]')) return;
+        if (isWatch && matchesShortcut(e, 'bookmarks')) {
+          e.preventDefault(); bookmarks();
+        } else if (isWatch && matchesShortcut(e, 'focus')) {
+          e.preventDefault(); de.classList.toggle('margin-focus');
+        } else if (matchesShortcut(e, 'pip')) {
           e.preventDefault();
           void this.togglePip();
         } else if (matchesShortcut(e, 'screenshot')) {
@@ -1376,21 +1400,4 @@ function alignAuthorCard(): void {
     scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; if (scrollY <= 1) place(); });
   }, { passive: true });
   schedule();
-}
-
-/** 选集进度条：把「（3/14）」换算成 0–1 写到 .video-pod__header 的 --pod-p。
- *  只在切集时变，所以每 2 秒读一次那行文字（页面隐藏时不跑），不挂 MutationObserver。 */
-function podProgress(): void {
-  let last = '';
-  every(2000, () => {
-    const amt = document.querySelector<HTMLElement>('.video-pod__header .amt');
-    const t = amt?.textContent ?? '';
-    if (t === last) return;
-    last = t;
-    const m = t.match(/(\d+)\s*\/\s*(\d+)/);
-    const head = amt?.closest<HTMLElement>('.video-pod__header');
-    if (!head) return;
-    if (m) head.style.setProperty('--pod-p', String(Math.min(1, +m[1] / Math.max(1, +m[2]))));
-    else head.style.removeProperty('--pod-p');
-  }, { immediate: true });
 }

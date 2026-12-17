@@ -26,13 +26,13 @@ function watchTopics(): string[] {
   return [...(author ? [`UP:${author}`] : []), ...(category ? [`分区:${category}`] : [])];
 }
 
-function timeNotice(seconds: number, limit: number): void {
+function timeNotice(seconds: number, limit: number, continuous=false): void {
   const key = `${dayKey(new Date())}:${limit}`;
-  try { if (localStorage.getItem('margin:time-notice') === key) return; localStorage.setItem('margin:time-notice', key); } catch { /* 当前标签仍可提示 */ }
+  if (!continuous) try { if (localStorage.getItem('margin:time-notice') === key) return; localStorage.setItem('margin:time-notice', key); } catch { /* 当前标签仍可提示 */ }
   const note = document.createElement('div');
   note.dataset.marginExt = ''; note.setAttribute('role', 'status');
   note.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;padding:12px 16px;border-radius:14px;background:#17181a;color:#fff;font:13px/1.5 system-ui,"PingFang SC",sans-serif;box-shadow:0 8px 30px rgb(0 0 0/.25)';
-  note.textContent = `今日 B 站停留已达 ${limit} 分钟。休息一下，或稍后再继续。`;
+  note.textContent = continuous ? `连续播放已达 ${limit} 分钟，休息一下吧。` : `今日 B 站停留已达 ${limit} 分钟。休息一下，或稍后再继续。`;
   const close = document.createElement('button'); close.type = 'button'; close.textContent = '知道了';
   close.style.cssText = 'margin-left:12px;border:0;border-radius:99em;padding:5px 10px;cursor:pointer';
   close.onclick = () => note.remove();
@@ -41,9 +41,13 @@ function timeNotice(seconds: number, limit: number): void {
 }
 
 export function startTracking(): void {
-  let lastInput = Date.now(), dailyLimit = 0;
-  void loadSettings().then(settings => { dailyLimit = settings.enabled ? settings.dailyLimitMinutes : 0; }).catch(() => {});
-  if (chrome.storage?.onChanged) onSettingsChange(settings => { dailyLimit = settings.enabled ? settings.dailyLimitMinutes : 0; });
+  let lastInput = Date.now(), dailyLimit = 0, interval = 0, watched = 0;
+  const limits = (settings:Awaited<ReturnType<typeof loadSettings>>) => {
+    dailyLimit = settings.enabled ? settings.dailyLimitMinutes : 0;
+    interval = settings.enabled ? settings.breakMinutes : 0;
+  };
+  void loadSettings().then(limits).catch(() => {});
+  if (chrome.storage?.onChanged) onSettingsChange(limits);
   const send = (m: FpMessage) => {
     try {
       chrome.runtime.sendMessage(m).then(reply => {
@@ -65,6 +69,10 @@ export function startTracking(): void {
   let last = active() ? Date.now() : 0;
   const beat = () => {
     const now = Date.now();
+    if (interval && playing(false) && last && now-last<=70000) {
+      watched += now-last;
+      if (watched >= interval*60000) { timeNotice(watched/1000,interval,true); watched = 0; }
+    } else watched = 0;
     if (!active()) { last = 0; return; }
     const from = last && now - last <= 70_000 ? last : now - BEAT;
     last = now;

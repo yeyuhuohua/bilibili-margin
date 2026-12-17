@@ -24,6 +24,7 @@ import { shouldPlayIntro, setIntroActive } from '../intro-gate';
 import { createHeroSearch } from './hero-search';
 import { createFootprintCard } from './footprint';
 import { createWeather } from './weather';
+import { videoHint } from './video-hint';
 import { HomeLibrary } from './home-library';
 import type { BinaryTheme, SunMoon } from './sun-moon';
 import { attachPreview } from './preview';
@@ -152,7 +153,7 @@ export class MarginApp {
     if (prev.footprint !== s.footprint || prev.weather !== s.weather || prev.homeOrder.join() !== s.homeOrder.join()) this.syncDash();
     this.syncLibrarySettings();
     if (s.showHomeFeed && !prev.showHomeFeed && !this.items.length) void this.load();
-    if (prev.resumeVideos !== s.resumeVideos || prev.watchedStyle !== s.watchedStyle || prev.reduceRepeats !== s.reduceRepeats) {
+    if (prev.resumeVideos !== s.resumeVideos || prev.watchedStyle !== s.watchedStyle || prev.reduceRepeats !== s.reduceRepeats || prev.watchedPercent !== s.watchedPercent || prev.repeatDays !== s.repeatDays || prev.creatorAllow !== s.creatorAllow) {
       this.cardCache.clear(); this.repaint(); void this.library.sync();
     } else if (prev.filterHype !== s.filterHype || JSON.stringify(prev.mutedCreators) !== JSON.stringify(s.mutedCreators)) this.repaint();
     if (prev.cols !== s.cols) this.app.dataset.cols = String(s.cols || "auto");
@@ -249,6 +250,11 @@ export class MarginApp {
     else {
       card = videoCard(v, index, this.cardOpts());
       this.library.decorate(card, v, this.tab === 'rcmd');
+      const title = card.querySelector<HTMLElement>('.title');
+      if (title) videoHint(title,v.bvid,v.reason || (this.tab==='rcmd' ? (this.settings.appFeed?'App 推荐':'网页推荐') : '分类推荐'),()=>this.settings.hoverPreview);
+      if (title) title.title = [v.title, v.reason || (this.tab === 'rcmd' ? '首页推荐' : '分类推荐'), v.author,
+        v.pubdate ? new Date(v.pubdate*1000).toLocaleDateString() : v.publishText,
+        v.views + ' 播放 · ' + v.danmaku + ' 弹幕'].filter(Boolean).join('\n');
     }
     this.cardCache.set(v, card);
     if (this.cardCache.size > 240) this.cardCache.delete(this.cardCache.keys().next().value!);

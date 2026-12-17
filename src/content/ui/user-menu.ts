@@ -20,12 +20,13 @@ import { LANYARD_STEP_MS, LanyardClock, lanyardCardBounds, lanyardEase, type Lan
  */
 
 const NUM_POINTS = 13;
-const REST_LENGTH = 70;
+const REST_LENGTH = 140;
+const BEAD_R = 2, BEAD_GAP = 5.5;
 const CARD_WIDTH = 260;
 const CARD_HEIGHT = 506;
 const SEGMENT_LENGTH = REST_LENGTH / (NUM_POINTS - 1);
 const GRAVITY = 0.55;
-const FRICTION = 0.97;
+const FRICTION = 0.98;
 const CONSTRAINT_ITERATIONS = 6;
 const TAP_THRESHOLD = 6;
 const MAX_TILT = 9;
@@ -113,7 +114,7 @@ function getBeadSprite(dark: boolean): HTMLCanvasElement | null {
   let c = beadSprites.get(dark);
   if (c) return c;
   c = document.createElement('canvas');
-  const scale = 2, r = 3.2, pad = 3, size = Math.ceil((r + pad) * 2);
+  const scale = 2, r = BEAD_R, pad = 3, size = Math.ceil((r + pad) * 2);
   c.width = size * scale; c.height = size * scale;
   const sctx = c.getContext('2d');
   if (!sctx) return null;
@@ -236,7 +237,7 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
   const clock = new LanyardClock();
   // 链长会随视口/头像位置变化：头像贴右边缘时静止点被夹回视口内，链子必须同步变长，
   // 否则水平重力过大，卡片会被甩到页面中间（YouTube 顶栏暴露了这个边界情况）
-  let restLen = REST_LENGTH, segLen = SEGMENT_LENGTH;
+  let drop = REST_LENGTH, segLen = SEGMENT_LENGTH;
   let dragging = false, flipped = false, interacted = false;
   let downPos = { x: 0, y: 0 }, pointer = { x: 0, y: 0 }, lastPointer = { x: 0, y: 0 };
   const velocity = { x: 0, y: 0 };
@@ -269,20 +270,19 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     dpr = Math.min(2, devicePixelRatio || 1);
     canvasWidth = canvasHeight = 0;
     chainDirty = true;
-    // 珠链从头像底部垂下，穿进工牌顶上的孔；卡片太靠右会出视口，就让链子静止时往左斜一点
+    // 珠链从头像下沿垂下，靠近右边缘时只把工牌的静止点往左收。
     anchor.x = r.left + r.width / 2;
-    anchor.y = r.bottom - 3;
+    anchor.y = r.bottom - 1;
     restX = Math.min(anchor.x, innerWidth - CARD_WIDTH / 2 - 20);
     const dx = restX - anchor.x;
-    restLen = Math.max(REST_LENGTH, Math.hypot(dx, REST_LENGTH * 0.65));
-    const dy = Math.sqrt(Math.max(1, restLen ** 2 - dx * dx));
-    segLen = restLen / (NUM_POINTS - 1);
-    gx = GRAVITY * dx / dy;
-    restAngle = Math.atan2(dy, dx) - Math.PI / 2;
+    drop = Math.max(42, Math.min(REST_LENGTH, innerHeight - anchor.y - cardH + HOLE_Y - 12));
+    segLen = Math.hypot(dx, drop) / (NUM_POINTS - 1);
+    gx = GRAVITY * dx / drop;
+    restAngle = Math.atan2(drop, dx) - Math.PI / 2;
   };
-  const clamp = (p: { x: number; y: number }) => {
+  const clamp = (p: { x: number; y: number }, minDrop = 20) => {
     p.x = Math.max(18, Math.min(innerWidth - 18, p.x));
-    p.y = Math.max(anchor.y + 20, Math.min(innerHeight - 30, p.y));
+    p.y = Math.max(anchor.y + minDrop, Math.min(innerHeight - 30, p.y));
     return p;
   };
   const updatePoints = () => {
@@ -309,26 +309,31 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
         if (!(dragging && i + 1 === points.length - 1)) { p2.x += offX; p2.y += offY; }
       }
     }
-    for (let i = 1; i < points.length; i++) clamp(points[i]);
+    for (let i = 1; i < points.length; i++) clamp(points[i], 20 * i / (points.length - 1));
   };
-  // 珠链：沿绳子每 4.4px 一颗金属小珠，珠子之间一根细连杆
-  const BEAD_GAP = 4.4, BEAD_R = 1.9;
   let dirty = { l: 0, t: 0, r: 0, b: 0 };
   let canvasLeft = 0, canvasTop = 0, canvasWidth = 0, canvasHeight = 0;
   let chainDirty = true, chainDark: boolean | undefined;
   const drawn: { x: number; y: number }[] = [];
   const drawChain = () => {
     const dark = stage.closest('.app')?.getAttribute('data-theme') === 'dark';
-    if (!chainDirty && dark === chainDark && rendered.every((p, i) => p.x === drawn[i]?.x && p.y === drawn[i]?.y)) return;
-    chainDirty = false; chainDark = dark;
+    const last = rendered[rendered.length - 1];
+    // 只弯曲绘制路径，不让珠链的下垂改变工牌的角度和拖拽位置。
+    const sag = Math.min(14, Math.abs(last.x - anchor.x) * .14, Math.max(0, last.y - anchor.y) * .18);
+    let changed = chainDirty || dark !== chainDark;
     for (let i = 0; i < rendered.length; i++) {
-      const p = rendered[i];
-      if (drawn[i]) { drawn[i].x = p.x; drawn[i].y = p.y; } else drawn.push({ x: p.x, y: p.y });
+      const k = i / (rendered.length - 1);
+      const x = rendered[i].x, y = rendered[i].y + 4 * sag * k * (1 - k);
+      if (drawn[i]?.x === x && drawn[i].y === y) continue;
+      changed = true;
+      if (drawn[i]) { drawn[i].x = x; drawn[i].y = y; } else drawn.push({ x, y });
     }
+    if (!changed) return;
+    chainDirty = false; chainDark = dark;
     let l = Infinity, r = -Infinity, tp = Infinity, bt = -Infinity;
-    for (const p of rendered) { l = Math.min(l, p.x); r = Math.max(r, p.x); tp = Math.min(tp, p.y); bt = Math.max(bt, p.y); }
-    // 珠链只占头像附近的一小块区域。留出缓冲，避免每移动一像素就重建画布。
-    if (!canvasWidth || l - 8 < canvasLeft || tp - 8 < canvasTop || r + 8 > canvasLeft + canvasWidth || bt + 10 > canvasTop + canvasHeight) {
+    for (const p of drawn) { l = Math.min(l, p.x); r = Math.max(r, p.x); tp = Math.min(tp, p.y); bt = Math.max(bt, p.y); }
+    const pad = 8;
+    if (!canvasWidth || l - pad < canvasLeft || tp - pad < canvasTop || r + pad > canvasLeft + canvasWidth || bt + pad > canvasTop + canvasHeight) {
       canvasLeft = Math.floor((l - 24) / 32) * 32; canvasTop = Math.floor((tp - 24) / 32) * 32;
       canvasWidth = Math.ceil((r + 24 - canvasLeft) / 32) * 32;
       canvasHeight = Math.ceil((bt + 26 - canvasTop) / 32) * 32;
@@ -340,44 +345,31 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     ctx.setTransform(dpr, 0, 0, dpr, -canvasLeft * dpr, -canvasTop * dpr);
     // 只擦上一帧画过的范围（整屏 clearRect 在高分屏上每帧要清几百万像素）
     ctx.clearRect(dirty.l, dirty.t, dirty.r - dirty.l, dirty.b - dirty.t);
-    const beads: { x: number; y: number }[] = [];
-    let carry = 0;
-    for (let i = 0; i < rendered.length - 1; i++) {
-      const a = rendered[i], b = rendered[i + 1];
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      if (!len) continue;
-      let d = carry;
-      while (d <= len) { const k = d / len; beads.push({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }); d += BEAD_GAP; }
-      carry = d - len;
-    }
-    const last = rendered[rendered.length - 1];
-    beads.push({ x: last.x, y: last.y });
-    // 连杆
-    ctx.beginPath(); ctx.moveTo(rendered[0].x, rendered[0].y);
-    for (let i = 1; i < rendered.length; i++) ctx.lineTo(rendered[i].x, rendered[i].y);
-    ctx.strokeStyle = dark ? 'rgba(200,204,210,.55)' : 'rgba(90,94,100,.6)'; ctx.lineWidth = 0.8; ctx.stroke();
-    // 珠子
+    ctx.beginPath();
+    ctx.moveTo(drawn[0].x, drawn[0].y);
+    for (let i = 1; i < drawn.length; i++) ctx.lineTo(drawn[i].x, drawn[i].y);
+    ctx.strokeStyle = dark ? 'rgba(200,204,210,.65)' : 'rgba(90,94,100,.65)';
+    ctx.lineWidth = .85; ctx.stroke();
+
+    // 从挂孔向上等距排珠，跨过折点时沿用上一段剩下的间距。
     const sprite = getBeadSprite(dark);
-    if (sprite) {
-      const half = sprite.width / 4; // 2x DPI backing -> CSS radius half-box
-      const size = half * 2;
-      for (const b of beads) ctx.drawImage(sprite, b.x - half, b.y - half, size, size);
-    } else {
-      for (const b of beads) {
-        ctx.beginPath(); ctx.arc(b.x + 0.6, b.y + 1.2, BEAD_R, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fill();
-        const g = ctx.createRadialGradient(b.x - 0.7, b.y - 0.8, 0.2, b.x, b.y, BEAD_R);
-        if (dark) { g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#c9ccd2'); g.addColorStop(1, '#6d7178'); }
-        else { g.addColorStop(0, '#fafbfc'); g.addColorStop(0.45, '#a9adb4'); g.addColorStop(1, '#4f535a'); }
-        ctx.beginPath(); ctx.arc(b.x, b.y, BEAD_R, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+    let distance = 0;
+    for (let i = drawn.length - 1; i > 0; i--) {
+      const a = drawn[i], b = drawn[i - 1];
+      const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+      for (; distance < length; distance += BEAD_GAP) {
+        const x = a.x + dx * distance / length, y = a.y + dy * distance / length;
+        if (sprite) {
+          const size = sprite.width / 2;
+          ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+        } else {
+          ctx.fillStyle = dark ? '#c9ccd2' : '#92969d';
+          ctx.beginPath(); ctx.arc(x, y, BEAD_R, 0, Math.PI * 2); ctx.fill();
+        }
       }
+      distance -= length;
     }
-    // 末端扣环：穿过工牌的孔
-    ctx.save(); ctx.translate(last.x, last.y);
-    const prev = rendered[rendered.length - 2]; ctx.rotate(Math.atan2(last.y - prev.y, last.x - prev.x) - Math.PI / 2);
-    ctx.beginPath(); ctx.ellipse(0, 1.5, 3.2, 4.6, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = dark ? '#d5d8dd' : '#7c8087'; ctx.lineWidth = 1.4; ctx.stroke();
-    ctx.restore();
-    dirty = { l: l - 8, t: tp - 8, r: r + 8, b: bt + 10 };
+    dirty = { l: l - pad, t: tp - pad, r: r + pad, b: bt + pad };
   };
   const HOLE_Y = 20.5; // 孔中心离卡片顶部的距离（未缩放）
   // 卡片几何缓存：以前每帧先写 left/top 再读 offsetLeft/offsetWidth，强制同步重排，Firefox 上尤其卡（用户反馈）
@@ -423,10 +415,11 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     if (transform !== lastFlipperTransform) { flipper.style.transform = transform; lastFlipperTransform = transform; }
   };
   // 链子和卡片停稳后就不再每帧重算重画（以前打开期间一直 60fps 跑），指针一动或翻面再唤醒
-  let still = 0;
+  let still = 0, openingSwing = 0;
   const settled = () => {
     if (dragging) return false;
     if (overControl) return true;
+    if (openingSwing > 0) return false;
     for (const p of points) if (Math.abs(p.x - p.oldx) + Math.abs(p.y - p.oldy) > 0.02) return false;
     return Math.abs(flipTarget - flipCurrent) < 0.05 && Math.abs(tiltTarget.x - tiltCurrent.x) + Math.abs(tiltTarget.y - tiltCurrent.y) < 0.01;
   };
@@ -434,10 +427,13 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     for (let i = 0; i < points.length; i++) { previous[i].x = points[i].x; previous[i].y = points[i].y; }
     if (stage.classList.contains('idcl-fixed')) {
       // 固定模式不参与重力求解，否则即使初速度为零，约束误差仍会把卡片慢慢拉走。
-      const dx = restX - anchor.x, dy = Math.sqrt(Math.max(0, restLen ** 2 - dx * dx));
+      // 固定模式只有一次短暂的入场摆动；悬停链接时暂停，避免目标从指针下滑走。
+      if (!overControl) openingSwing = Math.max(0, openingSwing - LANYARD_STEP_MS / 1100);
+      const swing = Math.min(12, drop * .09) * Math.sin(3 * Math.PI * openingSwing) * openingSwing ** 2;
+      const dx = restX - anchor.x - swing;
       points.forEach((p, i) => {
         const k = i / (NUM_POINTS - 1);
-        p.x = p.oldx = anchor.x + dx * k; p.y = p.oldy = anchor.y + dy * k;
+        p.x = p.oldx = anchor.x + dx * k; p.y = p.oldy = anchor.y + drop * k;
       });
     } else if (overControl && !dragging) {
       // 链接下方的卡片不继续滑动或倾斜，避免光标在链接与拖拽表面间反复切换。
@@ -591,6 +587,7 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
   };
   const syncDragMode = () => {
     const fixed = !idDrag || reducedMotion();
+    openingSwing = 0;
     if (stage.classList.contains('idcl-fixed') === fixed) return;
     stage.classList.toggle('idcl-fixed', fixed);
     syncHint(fixed);
@@ -611,11 +608,12 @@ function mountCard(a: Account, wrap: HTMLElement, trigger: HTMLElement, face: (p
     points.length = previous.length = rendered.length = 0;
     pendingMove = null;
     const fixed = !idDrag || reducedMotion();
+    openingSwing = fixed && !reducedMotion() ? 1 : 0;
     // 按原长沿静止方向摆直，再给一点横向初速度，挂出来时轻轻晃一下
     {
-      const dx = restX - anchor.x, dy = Math.sqrt(Math.max(0, restLen ** 2 - dx * dx));
+      const dx = restX - anchor.x;
       for (let i = 0; i < NUM_POINTS; i++) {
-        const k = i / (NUM_POINTS - 1), x = anchor.x + dx * k, y = anchor.y + dy * k;
+        const k = i / (NUM_POINTS - 1), x = anchor.x + dx * k, y = anchor.y + drop * k;
         points.push({ x, y, oldx: fixed ? x : x + k * 1.5, oldy: y, pinned: i === 0 });
         previous.push({ x, y }); rendered.push({ x, y });
       }

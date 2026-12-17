@@ -408,9 +408,14 @@ export function attachUserCard(container: HTMLElement, app: HTMLElement, options
     });
   };
 
+  const triggerFor = (e: Event) => {
+    if (container !== document.documentElement) return resolveTrigger(e.target);
+    const link = e.composedPath().find(n => n instanceof HTMLAnchorElement && n.classList.contains('dy-mention'));
+    return link ? resolveTrigger(link) : null;
+  };
   container.addEventListener('pointerover', (e) => {
     if (e.pointerType === 'touch') return;
-    const hit = resolveTrigger(e.target);
+    const hit = triggerFor(e);
     if (!hit) return;
     if (activeEl === hit.el && !card.hidden && card.dataset.state === 'open') {
       clearTimeout(hideTimer);
@@ -423,7 +428,7 @@ export function attachUserCard(container: HTMLElement, app: HTMLElement, options
 
   container.addEventListener('pointerout', (e) => {
     if (e.pointerType === 'touch') return;
-    const hit = resolveTrigger(e.target);
+    const hit = triggerFor(e);
     if (!hit) return;
     const related = e.relatedTarget;
     if (related instanceof Node && (hit.el.contains(related) || card.contains(related))) return;
@@ -457,6 +462,7 @@ export function attachUserCard(container: HTMLElement, app: HTMLElement, options
   app.addEventListener('scroll', () => {
     if (!card.hidden && !hoverCard) hideNow();
   }, { passive: true, signal });
+  if (container === document.documentElement) window.addEventListener('scroll', hideNow, { passive: true, signal });
 
   addEventListener('pointerdown', (e) => {
     if (card.hidden) return;

@@ -7,7 +7,7 @@ import deckStyle from './records/binding.css?raw'
 import {icon as localIcon} from './records/icons.js'
 import {appendMarkup} from '../dom'
 import { findPrimaryVideo } from '../modal-media';
-import { addCurrentTrack, deletePlaylist, editQueue, exportListeningLibrary, loadPlaylist, nextTrack, queueKey, readListeningLibrary, readQueue, recordListeningProgress, saveQueueAsPlaylist, type QueueMode } from '../listening-queue';
+import { addCurrentTrack, deletePlaylist, editQueue, exportListeningLibrary, loadPlaylist, nextTrack, prepareQueue, queueKey, readListeningLibrary, readQueue, recordListeningProgress, saveQueueAsPlaylist, type QueueMode } from '../listening-queue';
 import { parseVideoUrl, type VideoPosition } from '../../shared/video-modal';
 import { resumeKey } from '../../shared/listening-library';
 import { ListeningPlayer } from './listening-player';
@@ -841,9 +841,13 @@ export function createMusicMode(onOpenChange: (active: boolean) => void, onTheme
   app.addEventListener('scroll',scheduleLayout,{passive:true});addEventListener('resize',()=>{scheduleLayout();drawSpectrum();},{passive:true});document.addEventListener('fullscreenchange',onFullscreen);document.addEventListener('visibilitychange',()=>{cancelAnimationFrame(spectrumFrame);spectrumFrame=0;if(opened&&!document.hidden)sync();});addEventListener('pagehide',close);
   return {theme,open(){if(opened)return;if(document.fullscreenElement)return;returnFocus=(document.activeElement?.shadowRoot?.activeElement||document.activeElement) as HTMLElement;spectrumWanted=true;spectrumLabel();status.textContent='原生视频与弹幕 · 播放时自动启用频谱';opened=true;
     queueEvents = new AbortController();
-    window.addEventListener('storage', e => { if (e.key === queueKey || !e.key) refreshQueue(); }, {signal:queueEvents.signal});
-    window.addEventListener(queueKey, refreshQueue, {signal:queueEvents.signal});
-    refreshQueue();
+    const { signal } = queueEvents;
     queueNotice.textContent = '';
+    void prepareQueue().then(() => {
+      if (signal.aborted || !opened) return;
+      window.addEventListener('storage', e => { if (e.key === queueKey || !e.key) refreshQueue(); }, { signal });
+      window.addEventListener(queueKey, refreshQueue, { signal });
+      refreshQueue();
+    }).catch(() => { if(!signal.aborted) queueNotice.textContent = '请登录后使用独立资料库'; });
     host.hidden=false;mountStudio();cardLayout.open();document.documentElement.classList.add('margin-listening-bg');onOpenChange?.(true);app.scrollTop=0;syncTheme();themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-margin-theme','data-margin-glass','data-margin-glass-preset','style']});bind();applyPresentation();for(const target of [stage,original,selectionStage,optionsPanel])ro.observe(target);layout();drawSpectrum();disposeGlass=[attachGlass(dockLens,filters,{profile:'panel'}),attachGlass(indicator,filters,{profile:'lens'}),attachGlassInteraction(dock,{ripple:false,large:true}),attachGlassInteraction(spectrumPanel,{ripple:false})];if(extra)app.focus();else{animateView();back.focus()}poll=window.setInterval(bind,1000);document.addEventListener('keydown',onKey,true);},close,state:()=>({opened,video,frame,spectrum:!!analyser,view,source:sourceKind,lines:lyrics.length,crop:{...crop},picking,visualizer:spectrumShape})};
 }
