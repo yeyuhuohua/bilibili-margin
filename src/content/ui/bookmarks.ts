@@ -37,32 +37,47 @@ export async function openBookmarks(root: HTMLElement, player: () => HTMLVideoEl
       parts.disabled=true;
       const partKey = 'margin:parts'+key.slice(BOOKMARKS_KEY.length)+':'+video;
       try {
-        const {pages} = await getJSON<{pages:{part:string}[]}>('/x/web-interface/view',{bvid:video});
-        if(!pages?.length || pages.length===1) {status.textContent='当前视频没有更多分集';return;}
-        const watched=new Set((await chrome.storage.local.get(partKey))[partKey] as number[]|undefined);
-        const href = (p:number)=>'https://www.bilibili.com/video/'+video+'?p='+p;
-        const next=h('a',{class:'ghost small'});
-        const update=()=>{
-          const unseen=pages.map((_,i)=>i+1).filter(p=>p!==page && !watched.has(p));
-          const p=unseen.find(i=>i>page) ?? unseen[0];
-          next.hidden=!p;
-          if(p){next.href=href(p);next.textContent='下一未看 · P'+p;}
+        const { pages } = await getJSON<{ pages: { part: string; duration?: number }[] }>('/x/web-interface/view', { bvid: video });
+        if (!pages?.length || pages.length === 1) { status.textContent = '当前视频没有更多分集'; return; }
+        const watched = new Set((await chrome.storage.local.get(partKey))[partKey] as number[] | undefined);
+        const href = (p: number) => 'https://www.bilibili.com/video/' + video + '?p=' + p;
+        const summary = h('small', { class: 'study-parts-summary' });
+        const next = h('a', { class: 'ghost small' });
+        const update = () => {
+          const unseen = pages.map((_, i) => i + 1).filter(p => p !== page && !watched.has(p));
+          const p = unseen.find(i => i > page) ?? unseen[0];
+          next.hidden = !p;
+          if (p) { next.href = href(p); next.textContent = '下一未看 · P' + p; }
+          const doneCount = pages.filter((_, i) => watched.has(i + 1)).length;
+          let totalSec = 0, doneSec = 0;
+          for (const [i, item] of pages.entries()) {
+            const sec = Number(item.duration);
+            if (Number.isFinite(sec) && sec > 0) {
+              totalSec += sec;
+              if (watched.has(i + 1)) doneSec += sec;
+            }
+          }
+          const pct = Math.round((totalSec > 0 ? doneSec / totalSec : doneCount / pages.length) * 100);
+          summary.textContent = totalSec > 0
+            ? `已看 ${doneCount}/${pages.length} 集（${pct}%）· 剩余 ${fmtDuration(Math.max(0, Math.round(totalSec - doneSec)))} / 总 ${fmtDuration(Math.round(totalSec))}`
+            : `已看 ${doneCount}/${pages.length} 集（${pct}%）`;
         };
-        panel.append(next);
-        pages.forEach((part,i)=>{
-          const p=i+1, box=h('input',{type:'checkbox','aria-label':'P'+p+' 已看'});
-          box.checked=watched.has(p);
-          box.onchange=async()=>{
-            if(box.checked)watched.add(p);else watched.delete(p);
+        panel.append(h('div', { class: 'lib-tools' }, summary, next));
+        pages.forEach((part, i) => {
+          const p = i + 1, box = h('input', { type: 'checkbox', 'aria-label': 'P' + p + ' 已看' });
+          box.checked = watched.has(p);
+          box.onchange = async () => {
+            if (box.checked) watched.add(p); else watched.delete(p);
             update();
-            try {await chrome.storage.local.set({[partKey]:[...watched]});}
-            catch {status.textContent='分集记录保存失败';}
+            try { await chrome.storage.local.set({ [partKey]: [...watched] }); }
+            catch { status.textContent = '分集记录保存失败'; }
           };
-          panel.append(h('div',{class:'lib-row'},h('a',{href:href(p)},(page===p?'当前 · ':'')+'P'+p+' '+part.part),
-            h('label',{},box,' 已看')));
+          const durText = Number(part.duration) > 0 ? ` (${fmtDuration(Math.round(Number(part.duration)))})` : '';
+          panel.append(h('div', { class: 'lib-row' }, h('a', { href: href(p) }, (page === p ? '当前 · ' : '') + 'P' + p + ' ' + part.part + durText),
+            h('label', {}, box, ' 已看')));
         });
-        update();panel.hidden=false;
-      } catch {status.textContent='分集加载失败';} finally {parts.disabled=false;}
+        update(); panel.hidden = false;
+      } catch { status.textContent = '分集加载失败'; } finally { parts.disabled = false; }
     };
   }
   body.before(h('div',{class:'lib-tools'},search,filter,download));

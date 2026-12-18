@@ -29,6 +29,7 @@ export class FeedLibrary {
     },250);
   }
   private tag = '';
+  private groupName = '';
   private period = '';
   private mode = '';
   private read = new Set<string>();
@@ -52,7 +53,14 @@ export class FeedLibrary {
     this.data.read = [...this.read]; this.save();
   }
   get active() { return !!(this.group || this.period || this.mode); }
-  reset() { this.tag = this.period = this.mode = ''; this.group = undefined; this.button.removeAttribute('data-active'); }
+  reset() { this.tag = this.groupName = this.period = this.mode = ''; this.group = undefined; this.button.removeAttribute('data-active'); }
+  summary(): string[] {
+    const out: string[] = [];
+    if (this.group) out.push(this.groupName || '关注分组');
+    if (this.period) out.push(this.period === 'today' ? '今天' : this.period === 'yesterday' ? '昨天' : '最近七天');
+    if (this.mode) out.push(this.mode === 'star' ? '特别关注' : this.mode === 'unread' ? '仅未读' : '已保存');
+    return out;
+  }
   accepts(d: Dyn) {
     if (this.group && !this.group.has(String(d.mid))) return false;
     if (this.mode === 'star' && !this.star(d)) return false;
@@ -130,7 +138,7 @@ export class FeedLibrary {
           }
         }
         if (!dialog.open) return;
-        this.group = ids; if (!group.disabled) this.tag = group.value;
+        this.group = ids; if (!group.disabled) { this.tag = group.value; this.groupName = group.value ? (group.selectedOptions[0]?.text ?? '') : ''; }
         this.period = period.value; this.mode = mode.value; this.data.dim = dim;
         this.button.toggleAttribute('data-active',this.active);
         this.save(); this.update(); dialog.close();

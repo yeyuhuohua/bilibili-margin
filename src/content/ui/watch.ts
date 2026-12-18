@@ -4,7 +4,7 @@
  * Also assembles watch-page-specific features: HDR enhancement, HD split view, Listening Mode, the triple animation, Watch Later resume, and more.
  */
 import { addCurrentTrack } from '../listening-queue';
-import { installStudy } from './study';
+import { hasUpPlayerPreference, installStudy } from './study';
 import { openBookmarks } from './bookmarks';
 import { matchesShortcut } from '../shortcuts';
 import { watchLights } from './watch-lights';
@@ -171,9 +171,9 @@ export class WatchSkin {
       { id: 'w-shot', title: '截取当前视频帧', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: settings.shortcuts.screenshot, run: () => { void this.captureVideoFrame(); } },
       { id: 'w-cover', title: '查看 / 下载视频封面', cat: '操作', icon: ICONS.image, keys: ['封面', '原图', 'cover'], run: () => { this.viewVideoCover(); } },
       { id: 'w-pip', title: '切换画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: settings.shortcuts.pip, run: () => { void this.togglePip(); } },
-      { id: 'w-ab-a', title: '设置 A-B 循环起点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '起点'], shortcut: 'Alt+[', run: () => { this.setAbPoint('a'); } },
-      { id: 'w-ab-b', title: '设置 A-B 循环终点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '终点'], shortcut: 'Alt+]', run: () => { this.setAbPoint('b'); } },
-      { id: 'w-ab-clear', title: '清除 A-B 循环', cat: '操作', icon: ICONS.close, keys: ['ab', '循环', '清除'], shortcut: 'Alt+\\', run: () => { this.setAbPoint('clear'); } },
+      { id: 'w-ab-a', title: '设置 A-B 循环起点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '起点'], shortcut: settings.shortcuts.abStart, run: () => { this.setAbPoint('a'); } },
+      { id: 'w-ab-b', title: '设置 A-B 循环终点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '终点'], shortcut: settings.shortcuts.abEnd, run: () => { this.setAbPoint('b'); } },
+      { id: 'w-ab-clear', title: '清除 A-B 循环', cat: '操作', icon: ICONS.close, keys: ['ab', '循环', '清除'], shortcut: settings.shortcuts.abClear, run: () => { this.setAbPoint('clear'); } },
     ] : kind === 'live' ? [
       { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
       { id: 'l-web', title: '直播网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏', '剧场'], run: () => clickSel('.bilibili-live-player-video-controller-web-fullscreen-btn button, [data-title="网页全屏"], .live-player-mounter [title*="网页全屏"]') },
@@ -335,20 +335,20 @@ export class WatchSkin {
           e.preventDefault();
           const next = this.hd.toggleTab();
           if (next) toast(this.app, next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐');
-        } else if (isWatch && !e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === 'BracketLeft') {
+        } else if (isWatch && matchesShortcut(e, 'abStart')) {
           e.preventDefault();
           this.setAbPoint('a');
-        } else if (isWatch && !e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === 'BracketRight') {
+        } else if (isWatch && matchesShortcut(e, 'abEnd')) {
           e.preventDefault();
           this.setAbPoint('b');
-        } else if (isWatch && !e.ctrlKey && !e.metaKey && e.altKey && !e.shiftKey && e.code === 'Backslash') {
+        } else if (isWatch && matchesShortcut(e, 'abClear')) {
           e.preventDefault();
           this.setAbPoint('clear');
-        } else if (isWatch && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === 'Comma' || e.code === 'Period')) {
+        } else if (isWatch && (matchesShortcut(e, 'frameBack') || matchesShortcut(e, 'frameForward'))) {
           const v = playerVideo(true);
           if (!v || !v.paused || !Number.isFinite(v.duration)) return;
           e.preventDefault();
-          const dir = e.code === 'Period' ? 1 : -1;
+          const dir = matchesShortcut(e, 'frameForward') ? 1 : -1;
           const next = Math.max(0, Math.min(v.duration, v.currentTime + dir / 30));
           v.currentTime = next;
           toast(this.app, `逐帧 ${dir > 0 ? '+1' : '-1'} 帧 · ${next.toFixed(2)}s`);
@@ -622,13 +622,13 @@ export class WatchSkin {
       this.paintAbBar(v);
       toast(this.app, this.abLoop.end !== null
         ? `A-B 循环：${fmtDuration(Math.floor(now))} → ${fmtDuration(Math.floor(this.abLoop.end))}`
-        : `已设 A 点 ${fmtDuration(Math.floor(now))}（按 Alt+] 设 B 点）`, this.abLoop.end !== null
+        : `已设 A 点 ${fmtDuration(Math.floor(now))}（按 ${this.settings.shortcuts.abEnd} 设 B 点）`, this.abLoop.end !== null
         ? { label: '清除', run: () => this.clearAbLoop(false) }
         : undefined);
       return;
     }
     if (this.abLoop.start === null) {
-      toast(this.app, '请先按 Alt+[ 设置起点 A');
+      toast(this.app, `请先按 ${this.settings.shortcuts.abStart} 设置起点 A`);
       return;
     }
     if (now <= this.abLoop.start + 0.1) {
@@ -1039,6 +1039,12 @@ export class WatchSkin {
     let appliedRemembered = '';
     const videoKey = () => location.pathname + '?p=' + (new URLSearchParams(location.search).get('p') || '1');
     let shortcut: { video: HTMLVideoElement; key: string; nativeDefault: number; rate: number } | undefined;
+    document.addEventListener('margin:up-speed', (event) => {
+      const rate = (event as CustomEvent<number>).detail;
+      if (!Number.isFinite(rate) || rate < 0.1 || rate > 16) return;
+      appliedRemembered = videoKey();
+      if (rate !== 1) lastRate = Math.round(rate * 10) / 10;
+    }, { signal });
     const releaseShortcut = () => {
       if (!shortcut) return;
       const { video, nativeDefault, rate } = shortcut;
@@ -1053,15 +1059,18 @@ export class WatchSkin {
       const key = videoKey();
       if (!v || v.readyState < 1 || appliedRemembered === key) return;
       appliedRemembered = key;
-      const saved = readSavedSpeed();
-      if (saved === 1 || Math.abs(v.playbackRate - saved) < 0.05) return;
-      lastRate = saved;
-      shortcut = { video: v, key, nativeDefault: v.defaultPlaybackRate, rate: saved };
-      v.defaultPlaybackRate = saved;
-      v.playbackRate = saved;
-      v.addEventListener('ratechange', checkShortcut);
-      v.addEventListener('loadstart', checkShortcut);
-      volTip(`已恢复 ${saved.toFixed(1)}×`);
+      void hasUpPlayerPreference().then(hasUp => {
+        if (hasUp || signal.aborted || videoKey() !== key || playerVideo(true) !== v) return;
+        const saved = readSavedSpeed();
+        if (saved === 1 || Math.abs(v.playbackRate - saved) < 0.05) return;
+        lastRate = saved;
+        shortcut = { video: v, key, nativeDefault: v.defaultPlaybackRate, rate: saved };
+        v.defaultPlaybackRate = saved;
+        v.playbackRate = saved;
+        v.addEventListener('ratechange', checkShortcut);
+        v.addEventListener('loadstart', checkShortcut);
+        volTip(`已恢复 ${saved.toFixed(1)}×`);
+      }).catch(() => {});
     };
     const checkShortcut = () => {
       if (!shortcut) return;

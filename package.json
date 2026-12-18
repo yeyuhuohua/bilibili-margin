@@ -11,6 +11,7 @@
     "check:release": "node scripts/release-check.mjs",
     "pack": "pnpm run build && cd dist && rm -f ../margin.zip && zip -9qrX ../margin.zip .",
     "pack:firefox": "pnpm run pack && node scripts/firefox.mjs",
+    "pack:safari": "pnpm run build && node scripts/safari.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "test:new-features": "node tests/new-features.mjs",
     "test:drawers": "node tests/drawers.mjs",

@@ -7,7 +7,7 @@ import { every } from './sched';
 import { decimalId } from '../shared/json';
 import { getJSON, getWbi } from './api/http';
 import { currentVideo } from './routes';
-import { parseSponsorChapters, sponsorRanges, type SponsorSegment } from '../shared/sponsor';
+import { parseSponsorChapters, sponsorNamedRanges, type SponsorNamedRange, type SponsorSegment } from '../shared/sponsor';
 
 interface VideoPart { page: number; cid: number | string; duration?: number }
 const chapters = new Map<string, { at: number; segments: SponsorSegment[] }>();
@@ -28,11 +28,18 @@ async function loadChapters(bvid: string, page: number, signal: AbortSignal): Pr
   return segments;
 }
 
+const CHAPTER_PROVIDER_KEY = Symbol.for('margin:sponsorChapterList');
+type ChapterGlobal = typeof globalThis & { [CHAPTER_PROVIDER_KEY]?: () => SponsorNamedRange[] };
+
 let stop: (() => void) | null = null;
+
+export function sponsorChapterList(): SponsorNamedRange[] {
+  return (globalThis as ChapterGlobal)[CHAPTER_PROVIDER_KEY]?.() ?? [];
+}
 
 /** 使用原生 video 的 timeupdate 事件，无逐帧扫描、额外播放器或统计上报。 */
 export function setSponsorSkip(enabled: boolean): void {
-  if (!enabled) { stop?.(); stop = null; return; }
+  if (!enabled) { stop?.(); stop = null; delete (globalThis as ChapterGlobal)[CHAPTER_PROVIDER_KEY]; return; }
   if (stop || !currentVideo()) return;
   let key = '', gen = 0, cid = '';
   let video: HTMLVideoElement | null = null;
@@ -47,7 +54,7 @@ export function setSponsorSkip(enabled: boolean): void {
   const paintBar = () => {
     const v = video;
     const dur = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-    const ranges = dur ? sponsorRanges(segments, cid, dur) : [];
+    const ranges = dur ? sponsorNamedRanges(segments, cid, dur) : [];
     const track = v?.closest('.bpx-player-container, #bilibili-player, .bilibili-player')?.querySelector<HTMLElement>('.bpx-player-progress-schedule')
       ?? document.querySelector<HTMLElement>('.bpx-player-progress-schedule');
     if (!track || !ranges.length) { clearBar(); return; }
@@ -63,6 +70,7 @@ export function setSponsorSkip(enabled: boolean): void {
       const width = Math.max(0.4, Math.min(100 - left, ((r.end - r.start) / dur) * 100));
       const mark = document.createElement('span');
       mark.dataset.range = `${r.start}:${r.end}`;
+      mark.title = `广告章节：${r.title}`;
       mark.style.cssText = `position:absolute;top:0;bottom:0;left:${left.toFixed(3)}%;width:${width.toFixed(3)}%;background:#2ecc71;opacity:.85;border-radius:2px`;
       wrap.append(mark);
     }
@@ -71,10 +79,14 @@ export function setSponsorSkip(enabled: boolean): void {
     barSig = sig;
   };
   const onMeta = () => { paintBar(); tick(); };
+  (globalThis as ChapterGlobal)[CHAPTER_PROVIDER_KEY] = () => {
+    const dur = video && Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    return dur ? sponsorNamedRanges(segments, cid, dur) : [];
+  };
   const tick = () => {
     const v = video;
     if (!v || v.paused || v.ended || v.seeking || !Number.isFinite(v.duration) || v.duration <= 0 || currentVideo()?.key !== key) return;
-    const range = sponsorRanges(segments, cid, v.duration).find((s) => v.currentTime >= s.start && v.currentTime < s.end && !ignored.has(`${s.start}:${s.end}`));
+    const range = sponsorNamedRanges(segments, cid, v.duration).find((s) => v.currentTime >= s.start && v.currentTime < s.end && !ignored.has(`${s.start}:${s.end}`));
     if (!range) return;
     const resume = v.currentTime, source = v, generation = gen;
     v.currentTime = range.end;
@@ -87,7 +99,7 @@ export function setSponsorSkip(enabled: boolean): void {
     const style = document.createElement('style');
     style.textContent = ':host{font:13px/1.5 system-ui;color:#fff}div{display:flex;gap:12px;align-items:center;padding:10px 14px;border-radius:10px;background:#202124;box-shadow:0 2px 12px #0004}button{font:inherit;border:0;border-radius:6px;padding:4px 8px;background:#fff;color:#202124;cursor:pointer}button:focus-visible{outline:2px solid #00aeec;outline-offset:2px}';
     const row = document.createElement('div'); row.setAttribute('role', 'status');
-    const text = document.createElement('span'); text.textContent = '已跳过广告章节';
+    const text = document.createElement('span'); text.textContent = range.title ? `已跳过广告章节（${range.title}）` : '已跳过广告章节';
     const undo = document.createElement('button'); undo.type = 'button'; undo.textContent = '撤销跳过';
     undo.addEventListener('click', () => {
       if (video === source && gen === generation && currentVideo()?.key === key) {

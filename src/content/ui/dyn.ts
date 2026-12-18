@@ -17,6 +17,7 @@ import { commentTools } from './comment-tools';
 import { toast } from './controls';
 import { linkedText, replyMenu } from './comment-links';
 import { textDraft } from './drafts';
+import { syncQuote, type QuoteReply } from './reply-quote';
 
 const img = (src: string, w: number, hgt?: number) => h('img', { src: src ? `${src}@${w}w${hgt ? `_${hgt}h_1c` : ''}.webp` : '', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
 const faceUrl = (src: string) => (!src ? '' : /^data:|[@?]/i.test(src) ? src : `${src}@80w_80h_1c.webp`);
@@ -467,6 +468,11 @@ function kindLabel(d: Dyn): string {
   return 'NOTE';
 }
 
+function replyBody(r: Reply, type: number, oid: string): (Node | string)[] {
+  const video = type === 1 ? 'av' + oid : undefined;
+  return r.richText ? richText(r.text, r.richText, video) : replyText(r.text, r.emotes, video);
+}
+
 function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply?: () => void, isSub = false): HTMLElement {
   const pictures = r.pics.length ? h('div', { class: `dy-r-pics n${Math.min(r.pics.length, 3)}` },
     ...r.pics.map((src, i) => {
@@ -503,7 +509,7 @@ function replyRow(r: Reply, ownerMid: BiliId, type: number, oid: string, onReply
       r.pendant ? h('img', { class: 'dy-r-pendant', src: r.pendant, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }) : null),
     h('div', { class: 'dy-r-b' },
       replyUser(r, ownerMid, !isSub),
-      h('p', {}, ...(r.richText ? richText(r.text, r.richText, type === 1 ? 'av' + oid : undefined) : replyText(r.text, r.emotes, type === 1 ? 'av' + oid : undefined))),
+      h('p', {}, ...replyBody(r, type, oid)),
       pictures,
       h('span', { class: 'dy-r-meta' }, [fmtAgo(r.ts), r.location].filter(Boolean).join(' · '), like,
         replyMenu(r, type, oid),
@@ -524,30 +530,50 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
   const list = h('div', { class: 'dy-sublist', hidden: '' }, status, more);
   const authors = new Map([[r.rpid, { mid: r.mid, name: r.name }]]);
   let page = 0, busy = false;
-  const nodes = new Map<string, HTMLElement>([[r.rpid, row]]);
+  const nodes = new Map<string, QuoteReply>([[r.rpid, { row, name: r.name, text: r.text, pictures: r.pics, renderText: () => replyBody(r, type, oid) }]]);
   const parents = new Map<string, string>();
+  const waiting = new Map<string, QuoteReply[]>();
+  const tree = () => !!list.closest('[data-reply-tree]');
+  const quote = (entry: QuoteReply) => syncQuote(entry.row.querySelector('.dy-r-b > p')!, entry);
   const insert = (reply: Reply | HTMLElement, parent: string) => {
     const local = reply instanceof HTMLElement;
     const id = local ? 'pending-' + nodes.size : reply.rpid;
     if (nodes.has(id)) return;
     if (!local) authors.set(id, { mid: reply.mid, name: reply.name });
     const child = local ? reply : replyRow(reply, ownerMid, type, oid, () => choose(reply), true);
-    nodes.set(id, child);
+    if (id === parent) parent = r.rpid;
+    const entry: QuoteReply = {
+      row: child, name: local ? '我' : reply.name,
+      text: local ? child.querySelector('p')?.textContent ?? '' : reply.text,
+      renderText: local ? undefined : () => replyBody(reply, type, oid),
+      pictures: local ? undefined : reply.pics,
+      get parent() { return nodes.get(parent); },
+    };
+    nodes.set(id, entry);
     parents.set(id, parent);
     child.dataset.replyId = id;
+    list.insertBefore(child, status);
     if (parent !== r.rpid) {
+      if (!entry.parent) {
+        const pending = waiting.get(parent) ?? [];
+        pending.push(entry);
+        waiting.set(parent, pending);
+      }
+      if (!tree()) quote(entry);
       child.querySelector('.dy-r-meta')?.append(h('button', {
-        type: 'button', class: 'dy-context', onclick: () => {
-          const el = nodes.get(parent);
+        type: 'button', class: 'dy-context', hidden: true, onclick: () => {
+          const el = entry.parent?.row;
           if (!el) { status.textContent = '原回复尚未加载或已删除'; return; }
           el.scrollIntoView({ block: 'center' });
           el.animate([{ background: 'var(--chip)' }, { background: 'transparent' }], { duration: 1200 });
         },
       }, '查看上文'));
     }
+    // 跨页补齐只更新等候此 ID 的引用，旧回复的顺序、缩进和高度都不变。
+    if (!tree()) for (const pending of waiting.get(id) ?? []) quote(pending);
+    waiting.delete(id);
   };
-  // 每页仍是扁平时间序。保留原节点和同级顺序，让跨页才出现的父评论也能接回子树。
-  const arrange = () => {
+  const arrangeTree = () => {
     const byParent = new Map<string, string[]>();
     for (const [id, parent] of parents) {
       const key = nodes.has(parent) && parent !== id ? parent : r.rpid;
@@ -560,7 +586,7 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     const visit = (id: string, depth: number) => {
       if (seen.has(id)) return;
       seen.add(id);
-      const child = nodes.get(id)!;
+      const child = nodes.get(id)!.row;
       // 只按当前能接上的上文缩进；父回复可能已删除，也可能在下一页。
       child.classList.toggle('dy-deeper', depth > 0);
       child.classList.toggle('dy-third', depth > 1);
@@ -572,6 +598,19 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     for (const id of byParent.get(r.rpid) ?? []) visit(id, 0);
     for (const id of parents.keys()) visit(id, 0);
   };
+  list.addEventListener('margin:reply-layout', () => {
+    const nested = tree();
+    for (const [id, parent] of parents) {
+      const entry = nodes.get(id)!;
+      if (parent !== r.rpid) syncQuote(entry.row.querySelector('.dy-r-b > p')!, nested ? undefined : entry);
+      if (!nested) {
+        entry.row.classList.remove('dy-deeper', 'dy-third');
+        entry.row.querySelector('.dy-context')?.setAttribute('hidden', '');
+        list.insertBefore(entry.row, status);
+      }
+    }
+    if (nested) arrangeTree();
+  });
   const load = async () => {
     if (busy || !active()) return;
     busy = true; more.disabled = true; status.textContent = '加载中…';
@@ -580,11 +619,11 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
       if (!active()) return;
       page++;
       for (const reply of result.list) insert(reply, reply.parent && reply.parent !== '0' ? reply.parent : r.rpid);
-      arrange();
+      if (tree()) arrangeTree();
       status.textContent = authors.size > 1 ? '' : '暂无回复';
       more.textContent = '加载更多回复';
       if (!result.more) {
-        if (more.matches(':focus')) toggle.focus();
+        if (more.matches(':focus')) toggle.focus({ preventScroll: true });
         more.remove();
       }
     } catch (err) {
@@ -598,7 +637,7 @@ function replyThread(r: Reply, type: number, oid: string, active: () => boolean,
     if (!active()) return;
     if (!page && r.rcount) void load();
     insert(reply, parent);
-    arrange();
+    if (tree()) arrangeTree();
     r.rcount++; toggle.hidden = false; toggle.textContent = '收起回复'; toggle.setAttribute('aria-expanded', 'true'); list.hidden = false;
     status.textContent = '';
     if (!page && r.rcount === 1) more.hidden = true;

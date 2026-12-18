@@ -29,12 +29,18 @@ async function run(file, label) {
     const expose = `globalThis.commentFixture = { skinComments, nest,
       tick: () => __tick(), settings: value => __listeners.forEach(fn => fn({ replyTree: value })) };`;
     const send = readFileSync('src/content/ui/send-button.ts', 'utf8').replace(/export function /g, 'function ');
-    const code = ts.transpileModule(shim + '\n' + send + '\n' + source + '\n' + expose, {
+    const quoteSource = ['src/content/icon-library.ts', 'src/content/dom.ts', 'src/content/ui/mention.ts', 'src/content/ui/reply-quote.ts'].map(path =>
+      readFileSync(path, 'utf8').replace(/^import .+;\r?\n/gm, '').replace(/^export /gm, '')).join('\n');
+    const code = ts.transpileModule([shim, quoteSource, send, source, expose].join('\n'), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText;
-    await page.setContent('<!doctype html><html><head></head><body></body></html>');
+    await page.setContent('<!doctype html><html class="margin-skin"><head></head><body></body></html>');
+    await page.route('https://i0.hdslb.com/bfs/emote/test.png', route => route.fulfill({
+      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="16"/></svg>',
+    }));
+    await page.addScriptTag({ path: 'public/comment-location.js' });
     await page.addScriptTag({ content: code });
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async checkQuotes => {
       const check = (value, message) => { if (!value) throw new Error(message); };
       const flush = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const host = tag => {
@@ -77,7 +83,13 @@ async function run(file, label) {
         list.append(reply);
         return reply;
       });
-      bc.shadowRoot.append(replies);
+      const thread = host('bili-comment-thread-renderer'), main = host('bili-comment-renderer');
+      const rootUser = host('bili-comment-user-info'), rootText = host('bili-rich-text');
+      rootUser.shadowRoot.innerHTML = '<span id="user-name">楼主</span>';
+      rootText.shadowRoot.innerHTML = '<span id="contents">主评论内容<a href="https://space.bilibili.com/123">@用户</a><img alt="[笑哭]" src="https://i0.hdslb.com/bfs/emote/test.png"></span>';
+      main.shadowRoot.append(rootUser, rootText);
+      thread.shadowRoot.append(main, replies);
+      bc.shadowRoot.append(thread);
       const oldList = document.createElement('div');
       oldList.className = 'sub-reply-list';
       const legacy = info.map(({ name, to }) => {
@@ -108,8 +120,46 @@ async function run(file, label) {
       await flush();
       check([...modern, ...legacy].every(r => !r.style.order && r.dataset.mDepth === undefined), 'disabled tree kept order or indentation');
       check(!oldList.classList.contains('m-tree'), 'disabled legacy tree kept class');
+      if (checkQuotes) {
+        const quote = row => (row.shadowRoot ?? row).querySelector('.margin-reply-quote')?.shadowRoot.querySelector('.quote');
+        check(quote(legacy[2])?.textContent === '@甲：正文', 'legacy unique author not resolved');
+        check(quote(legacy[3])?.disabled, 'ambiguous author was guessed');
+        check(quote(modern[5])?.disabled, 'missing author incorrectly linked');
+        const child = modern[3];
+        const parent = '90071992547409932';
+        child.data = { rpid_str: '90071992547409935', parent_str: parent, root_str: '1' };
+        child.dispatchEvent(new Event('margin:read-reply-ids', { bubbles: true, composed: true }));
+        await flush();
+        const before = modern.map(el => el.getBoundingClientRect().top);
+        const pending = quote(child);
+        check(pending.disabled, 'explicit missing ID fell back to name');
+        const lateParent = host('bili-comment-reply-renderer');
+        const user = host('bili-comment-user-info'), text = host('bili-rich-text');
+        user.shadowRoot.innerHTML = '<span id="user-name">甲</span>';
+        text.shadowRoot.innerHTML = '<span id="contents">跨页上文</span>';
+        lateParent.shadowRoot.append(user, text);
+        lateParent.data = { rpid_str: parent, parent_str: '1', root_str: '1' };
+        list.append(lateParent);
+        await flush();
+        check(quote(child) === pending && pending.textContent === '@甲：跨页上文' && !pending.disabled, 'cross-page parent not resolved in place');
+        check(modern.every((el, i) => list.children[i] === el && el.getBoundingClientRect().top === before[i]), 'late parent moved an existing reply');
+        const view = pending.getRootNode();
+        view.querySelector('.thread').click();
+        check([...view.querySelectorAll('article b')].map(b => b.textContent).join(',') === '楼主,甲,丙', 'native conversation missed its root');
+        const mention = view.querySelector('article p a.dy-mention');
+        check(mention?.href === 'https://space.bilibili.com/123' && getComputedStyle(mention).color !== getComputedStyle(mention.parentElement).color, 'native mention lost its link or color');
+        const emoji = view.querySelector('article p img[alt="[笑哭]"]');
+        await emoji.decode();
+        check(emoji.naturalWidth > 0 && emoji.getBoundingClientRect().height < 25, 'native inline emoji missing or oversized');
+        check(view.querySelector('article:last-child p a.dy-mention-search')?.textContent === '@甲', 'plain mention not highlighted');
+        view.querySelector('dialog').close();
+        lateParent.remove();
+        await flush();
+        check(pending.disabled, 'deleted parent remained clickable');
+      }
       commentFixture.settings(true);
       await flush();
+      check(!oldList.querySelector('.margin-reply-quote') && modern.every(el => !el.shadowRoot.querySelector('.margin-reply-quote')), 'tree mode retained quote bars');
       assertOrder(modern, 'modern re-enabled');
       assertOrder(legacy, 'legacy re-enabled');
       // Track querySelectorAll('*') traversal only, excluding fixture assertions.
@@ -167,7 +217,7 @@ async function run(file, label) {
         insertionScans, unchangedWrites, deepChain,
         coverage: ['modern replies', 'legacy replies', 'duplicate authors', 'self replies', 'missing parents', 'replyTree off/on', 'native node identity/order', 'nested shadow insertion', 'dynamic reply styles', 'late shadow root', 'no duplicate sheets'],
       };
-    });
+    }, label === 'optimized');
     return { label, ...result };
   } finally { await page.close(); }
 }

@@ -4,6 +4,7 @@
  */
 import { readModalMessage, readVideoPosition, VIDEO_ORIGIN, videoUrl, type VideoPosition } from '../../shared/video-modal';
 import { addWatchLater } from '../api/search';
+import { addTrackPosition } from '../listening-queue';
 import { findPrimaryVideo } from '../modal-media';
 import { fmtDuration, h, icon, ICONS } from '../dom';
 import { toast } from './controls';
@@ -37,6 +38,7 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
   const button = (cls: string, label: string, paths: string) =>
     h('button', { type: 'button', class: `vm-ctrl ${cls}`, title: label, 'aria-label': label }, icon(paths));
   const laterBtn = button('vm-ctrl-later', '加入稍后再看', ICONS.later);
+  const listenBtn = button('vm-ctrl-listen', '加入聆听列表', ICONS.plus);
   const copyBtn = button('vm-ctrl-copy', '复制当前进度链接', ICONS.link);
   const keepBtn = button('vm-ctrl-keep', '最小化时保持播放', ICONS.headphones);
   keepBtn.setAttribute('aria-pressed', 'false');
@@ -48,7 +50,7 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
   miniToggleBtn.hidden = true;
   const title = h('span', { class: 'vm-title-text vm-mini-title' });
   const controls = h('div', { class: 'vm-controls', role: 'group', 'aria-label': '窗口控制' },
-    restoreBtn, miniToggleBtn, laterBtn, copyBtn, keepBtn, min, max, shut);
+    restoreBtn, miniToggleBtn, laterBtn, listenBtn, copyBtn, keepBtn, min, max, shut);
   const topBar = h('div', { class: 'vm-top' }, title, controls);
   const statusText = h('span', { role: 'status' });
   const fallback = h('button', { type: 'button', class: 'ghost' }, '在新标签页打开');
@@ -159,6 +161,7 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
     restoreBtn.hidden = true;
     miniToggleBtn.hidden = true;
     laterBtn.hidden = false;
+    listenBtn.hidden = false;
     copyBtn.hidden = false;
     min.hidden = false;
     (document.head ?? document.documentElement).append(scrollLock);
@@ -176,6 +179,7 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
     panel.removeAttribute('aria-modal');
     min.hidden = true;
     laterBtn.hidden = true;
+    listenBtn.hidden = true;
     copyBtn.hidden = true;
     restoreBtn.hidden = false;
     miniToggleBtn.hidden = !ready;
@@ -262,6 +266,10 @@ export function mountVideoModal(root: ShadowRoot, app: HTMLElement, onOpenChange
       if (!position) return;
       const r = await addWatchLater(position.bvid).catch(() => ({ ok: false, msg: '没加上，稍后再试' }));
       toast(app, r.msg);
+    }, options);
+    listenBtn.addEventListener('click', async () => {
+      if (!position) return;
+      toast(app, await addTrackPosition(position));
     }, options);
     copyBtn.addEventListener('pointerenter', () => post('margin:modal-request'), options);
     copyBtn.addEventListener('focus', () => post('margin:modal-request'), options);

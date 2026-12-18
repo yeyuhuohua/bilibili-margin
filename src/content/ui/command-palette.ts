@@ -16,6 +16,7 @@ import { commandKeys } from './command-shortcut';
 import { parseDirectTarget, type DirectKind } from './command-direct';
 import { openVideoModal } from './video-modal';
 import { attachGlassInteraction } from './glass-interact';
+import { toast } from './controls';
 
 /**
  * 命令面板：21st「Command Palette」（rafa-porto，Raycast 风格）的原生移植。
@@ -36,8 +37,35 @@ export interface Palette { el: HTMLElement; open: (q?: string, origin?: HTMLElem
 
 import { draftBox } from './drafts';
 import { personalSearch } from './personal-search';
+const QUICK_TOGGLES: readonly { id: string; title: string; keys: string[]; icon: string; key: 'basicMode' | 'sponsorSkip' | 'commentLocation' | 'appFeed' | 'rerank'; onText: string; offText: string }[] = [
+  { id: 'toggle-basic-mode', title: '切换基础模式', keys: ['极简', '精简', 'basic'], icon: ICONS.sun, key: 'basicMode', onText: '已开启基础模式', offText: '已关闭基础模式' },
+  { id: 'toggle-sponsor-skip', title: '切换广告章节自动跳过', keys: ['恰饭', '跳过', 'sponsor'], icon: ICONS.forward, key: 'sponsorSkip', onText: '已开启广告章节跳过', offText: '已关闭广告章节跳过' },
+  { id: 'toggle-comment-location', title: '切换评论 IP 属地显示', keys: ['属地', 'ip', '评论'], icon: ICONS.comment, key: 'commentLocation', onText: '已显示评论 IP 属地', offText: '已隐藏评论 IP 属地' },
+  { id: 'toggle-app-feed', title: '切换 App 首页推荐流', keys: ['app', '个性化', '推荐'], icon: ICONS.moments, key: 'appFeed', onText: '已开启 App 推荐流', offText: '已切回网页端推荐' },
+  { id: 'toggle-rerank', title: '切换 X 式首页重排', keys: ['重排', 'rerank', '排序'], icon: ICONS.zone, key: 'rerank', onText: '已开启 X 式重排', offText: '已关闭 X 式重排' },
+];
+
 export function createCommandPalette(commands: Command[], available = () => true): Palette {
-  commands = [...commands, {id:'drafts',title:'本机草稿箱',cat:'操作',icon:ICONS.book,run:()=>void draftBox(el)}, { id:'personal-search', title:'搜索个人内容', cat:'操作', keys:['书签','历史','收藏','稍后再看'], icon:ICONS.search, run:()=>personalSearch(el) }];
+  const toggleToast = (text: string) => toast((el.closest('.app') as HTMLElement | null) ?? el.parentElement ?? document.body, text);
+  commands = [
+    ...commands,
+    { id: 'drafts', title: '本机草稿箱', cat: '操作', icon: ICONS.book, run: () => void draftBox(el) },
+    { id: 'personal-search', title: '搜索个人内容', cat: '操作', keys: ['书签', '历史', '收藏', '稍后再看'], icon: ICONS.search, run: () => personalSearch(el) },
+    ...QUICK_TOGGLES.map(item => ({
+      id: item.id,
+      title: item.title,
+      cat: '操作' as const,
+      keys: item.keys,
+      icon: item.icon,
+      run: () => void loadSettings()
+        .then(async st => {
+          const next = !st[item.key];
+          await saveSettings({ [item.key]: next });
+          toggleToast(next ? item.onText : item.offText);
+        })
+        .catch(() => toggleToast('设置更新失败')),
+    })),
+  ];
   const input = h('input', { type: 'text', placeholder: '搜索视频、UP 主', autocomplete: 'off', spellcheck: 'false', 'aria-label': '搜索', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cp-list' }) as HTMLInputElement;
   const list = h('div', { class: 'cp-list', id: 'cp-list', role: 'listbox', 'aria-label': '搜索' });
   const side = h('div', { class: 'cp-side', role: 'listbox', 'aria-label': '命令' });

@@ -27,6 +27,7 @@ import { createCityPicker } from './city-picker';
 import { askText } from './library-dialog';
 import { forgetSearch } from '../api/search-history';
 import { RELEASE_LATEST, RELEASE_MIRROR, newerRelease, releaseCheckMessage, requestReleaseCheck } from '../../shared/releases';
+import { LAST_BACKUP_AT_KEY } from '../../shared/backup';
 
 export interface SettingsPanel { sheet: SettingsPage; sync(s: Settings): void }
 
@@ -94,6 +95,23 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       diagnostics.textContent = 'v'+chrome.runtime.getManifest().version+' · '+(navigator.onLine?'在线':'离线')+' · 可清理 '+Math.ceil(size/1024)+' KB';
     } catch {diagnostics.textContent = '无法读取缓存信息';}
   }},'诊断');
+  const copyDiagnostics = h('button', { type: 'button', class: 'ghost small', onclick: async () => {
+    try {
+      const keys = await cacheKeys();
+      const size = await chrome.storage.local.getBytesInUse(keys);
+      const s = get();
+      const report = [
+        `MARGIN v${chrome.runtime.getManifest().version}`,
+        `页面：${location.hostname}`,
+        `网络：${navigator.onLine ? '在线' : '离线'}`,
+        `环境：${navigator.platform || 'unknown'} · ${navigator.userAgent}`,
+        `可清理缓存：${Math.ceil(size / 1024)} KB（${keys.length} 项）`,
+        `开关：enabled=${s.enabled} basicMode=${s.basicMode} watch=${s.watch} glass=${s.glass} bg=${s.bg.mode} appFeed=${s.appFeed} rerank=${s.rerank} sponsorSkip=${s.sponsorSkip} danmakuJump=${s.danmakuJump} privacyExternal=${s.privacyExternal} syncSettings=${s.syncSettings}`,
+      ].join('\n');
+      await navigator.clipboard.writeText(report);
+      say('已复制脱敏诊断报告');
+    } catch { say('复制诊断失败'); }
+  } }, '复制诊断');
   const clean = h('button',{type:'button', class:'ghost small', onclick:async()=>{
     if(!confirm('清理所有账号的推荐去重和收藏索引缓存？不影响实际收藏、草稿、书签与歌单。'))return;
     try {await chrome.storage.local.remove(await cacheKeys());inspect.click();say('缓存已清理，刷新后生效');}
@@ -421,7 +439,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const watchHdTabS = segmented<Settings['watchHdTab']>([['comments', '评论'], ['recommend', '相关推荐']], s0.watchHdTab, (v) => save({ watchHdTab: v }));
   const spdK = toggle(s0.speedKeys, '倍速快捷键', (v) => { save({ speedKeys: v }); paintDeps(); });
   const rememberSpeedT = toggle(s0.rememberSpeed, '跨视频记住倍速', (v) => save({ rememberSpeed: v }));
-  const treeT = toggle(s0.replyTree, '楼中楼对话树', (v) => save({ replyTree: v }));
+  const treeT = segmented<'quote' | 'tree'>([['quote', '引用'], ['tree', '树状']], s0.replyTree ? 'tree' : 'quote', v => save({ replyTree: v === 'tree' }));
   const commentLocT = toggle(s0.commentLocation, '显示评论 IP 属地', (v) => save({ commentLocation: v }));
   const commentSailingT = toggle(s0.commentSailing, '显示评论区粉丝装扮', (v) => save({ commentSailing: v }));
   const msgT = toggle(s0.msgRemind, '消息提醒', (v) => save({ msgRemind: v }));
@@ -741,6 +759,24 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
   const backupCenterBtn = h('button', { type: 'button', class: 'ghost small', onclick: () => {
     void chrome.runtime.sendMessage({ margin: 'open-backup' }).then(result => { if (!result?.ok) say('备份中心打开失败'); }).catch(() => say('备份中心打开失败'));
   } }, '完整备份与恢复');
+  const backupHintText = (ts: number): string => {
+    if (!ts) return '轻量 JSON 保留原导出方式；尚未在本机生成完整备份';
+    const days = Math.floor(Math.max(0, Date.now() - ts) / 86_400_000);
+    const when = days === 0 ? '今天' : days === 1 ? '昨天' : `${days} 天前`;
+    return `轻量 JSON 保留原导出方式；上次完整备份于 ${when}（${new Date(ts).toLocaleDateString('zh-CN')}）`;
+  };
+  const backupHint = h('small', {}, backupHintText(0));
+  const refreshBackupHint = () => void chrome.storage.local.get(LAST_BACKUP_AT_KEY)
+    .then(data => { backupHint.textContent = backupHintText(typeof data[LAST_BACKUP_AT_KEY] === 'number' ? data[LAST_BACKUP_AT_KEY] : 0); })
+    .catch(() => {});
+  refreshBackupHint();
+  const onBackupChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area !== 'local' || !(LAST_BACKUP_AT_KEY in changes)) return;
+    const next = changes[LAST_BACKUP_AT_KEY]?.newValue;
+    backupHint.textContent = backupHintText(typeof next === 'number' ? next : 0);
+  };
+  chrome.storage.onChanged?.addListener(onBackupChanged);
+  document.addEventListener('margin:page-dispose', () => chrome.storage.onChanged?.removeListener(onBackupChanged), { once: true });
 
   // ── 跨设备同步（chrome.storage.sync，仅同步轻量设置与屏蔽词） ──
   const syncT = toggle(s0.syncSettings, '浏览器账号同步', (v) => save({ syncSettings: v }));
@@ -1141,7 +1177,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     row('网页全屏时可滚动', '网页全屏下往下滚就能看评论，播放器跟着滚走', webS),
     row('倍速快捷键', 'X 减速、C 加速（每次 0.1×），Z 在当前倍速和 1× 之间切换', spdK),
     row('跨视频记住倍速', '切换分 P 或打开新视频时自动恢复上次通过 X / C 调整的倍速', rememberSpeedT),
-    row('楼中楼对话树', '展开的楼中楼按「谁回复谁」缩进排列，用细线连起来，最多缩进三层', treeT),
+    row('楼中楼显示方式', '引用保持原顺序，树状按回复关系分组缩进', treeT),
     row('显示评论 IP 属地', '在播放页与原生评论区的时间旁显示公开 IP 属地，默认开启', commentLocT),
     row('显示评论区粉丝装扮', '在播放页、动态流与个人空间的评论区显示粉丝装扮卡片、专属编号与大会员昵称色', commentSailingT),
     row('弹幕空降', h('span', {}, '默认关闭；点击带下划线的弹幕时间跳转，可撤销。只在本机解析。'), airT),
@@ -1170,11 +1206,11 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
     h('div', { class: 'row' },
       h('div', { class: 'row-label' },
         h('span', {}, '备份与迁移'),
-        h('small', {}, '轻量 JSON 保留原导出方式；完整备份可选背景、聆听数据、壁纸清单及媒体')),
+        backupHint),
       h('div', { class: 'data-acts' }, exportBtn, importBtn, backupCenterBtn), json),
     row('浏览器账号同步', '默认关闭。开启后将界面偏好与屏蔽词自动同步到浏览器账号（不含自定义背景图、足迹、搜索记录与 App 授权）', syncT),
     row('本页设置历史', '本次打开期间，保留最近 20 次常规设置修改', undo),
-    row('本机诊断', diagnostics, h('div',{class:'data-acts'}, inspect, clean)),
+    row('本机诊断', diagnostics, h('div',{class:'data-acts'}, inspect, copyDiagnostics, clean)),
     row('手动同步', syncStatus, h('div', { class: 'data-acts' }, syncPushBtn, syncPullBtn)));
 
   sheet.section('lab', '实验功能', '可能随版本调整的功能，默认关闭。',
@@ -1342,7 +1378,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       watchHdTabS.set(s.watchHdTab);
       spdK.setAttribute('aria-checked', String(s.speedKeys));
       rememberSpeedT.setAttribute('aria-checked', String(s.rememberSpeed));
-      treeT.setAttribute('aria-checked', String(s.replyTree));
+      treeT.set(s.replyTree ? 'tree' : 'quote');
       commentLocT.setAttribute('aria-checked', String(s.commentLocation));
       commentSailingT.setAttribute('aria-checked', String(s.commentSailing));
       msgT.setAttribute('aria-checked', String(s.msgRemind));
@@ -1388,6 +1424,7 @@ function buildSettingsPanel(sheet: SettingsPage, get: () => Settings, currentSha
       paintSwatches(s);
       paintDeps();
       paintModified(s);
+      refreshBackupHint();
     },
   };
   return panel;

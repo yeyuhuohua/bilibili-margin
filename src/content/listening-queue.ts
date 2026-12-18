@@ -88,12 +88,17 @@ export async function replaceQueue(items: VideoPosition[]): Promise<number> {
   return queue.length;
 }
 
+export async function addTrackPosition(target: VideoPosition): Promise<string> {
+  const item = readVideoPosition(target);
+  if (!item) return '请在普通视频页加入聆听列表';
+  return editQueue({ ...item, t: 0 }).catch(() => '保存聆听列表失败');
+}
+
 export async function addCurrentTrack(): Promise<string> {
   const item = parseVideoUrl(location.href);
   if (!item) return '请在普通视频页加入聆听列表';
   item.title = (document.querySelector('.video-title')?.textContent || document.title).trim().slice(0, 200);
-  item.t = 0;
-  return editQueue(item).catch(() => '保存聆听列表失败');
+  return addTrackPosition(item);
 }
 
 export async function saveQueueAsPlaylist(name: string): Promise<SavedPlaylist> {

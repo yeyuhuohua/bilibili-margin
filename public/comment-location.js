@@ -226,7 +226,23 @@
     }
     if (sailingActive()) syncSailingTarget(el, true);
   });
+  // 隔离世界读不到组件的 data；只传回复关系，不复制整条评论。
+  function syncReplyIds(el) {
+    const data = el.data;
+    const id = value => typeof value === 'string' && /^\d{1,24}$/.test(value) || Number.isSafeInteger(value) ? String(value) : '';
+    const rpid = id(data?.rpid_str) || id(data?.rpid);
+    const parent = id(data?.parent_str) || id(data?.parent);
+    const root = id(data?.root_str) || id(data?.root);
+    const value = rpid ? rpid + ':' + (root && root === parent ? '0' : parent) : '';
+    if (!value) el.removeAttribute('data-margin-reply-ids');
+    else if (el.dataset.marginReplyIds !== value) el.dataset.marginReplyIds = value;
+  }
+  document.addEventListener('margin:read-reply-ids', event => {
+    const el = event.composedPath()[0];
+    if (active() && el instanceof HTMLElement && el.localName === 'bili-comment-reply-renderer') syncReplyIds(el);
+  }, true);
   hookUpdated('bili-comment-reply-renderer', el => {
+    syncReplyIds(el);
     if (!locationActive()) return;
     const btn = el.actionButtons || el.shadowRoot?.querySelector('bili-comment-action-buttons-renderer');
     if (btn) syncTarget(btn, el, true);

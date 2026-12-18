@@ -1,7 +1,7 @@
 import { sanitizeActivity, type Activity } from '../shared/activity';
 import { BOOKMARKS_KEY, cleanBookmarks, loadBookmarks, type VideoBookmark } from '../shared/video-bookmarks';
 import { forgetRevisions, webdav } from './webdav';
-import { planBackup, ROLLBACK_KEY, sanitizeBackup, type BackupData } from '../shared/backup';
+import { isBackupLibraryKey, LAST_BACKUP_AT_KEY, planBackup, ROLLBACK_KEY, sanitizeBackup, type BackupData } from '../shared/backup';
 import { PRESETS_KEY, sanitizeCustomPresets, type CustomPreset } from '../shared/presets';
 import { BG_IMAGE_KEY, loadStoredSettings, replaceSettings, type Settings } from '../shared/settings';
 import { decodeZip, encodeZip, type ZipEntryInput } from '../shared/zip';
@@ -21,12 +21,43 @@ let busy = false;
 interface Snapshot {
   bookmarks?: VideoBookmark[];
   listening?: ListeningLibrary | null;
+  libraryExtras?: Record<string, unknown>;
   profile?: string;
   savedAt: number;
   settings: Settings;
   activity: Activity;
   backgroundImage?: string;
   presets: CustomPreset[];
+}
+
+async function allStorageKeys(): Promise<string[]> {
+  return chrome.storage.local.getKeys ? chrome.storage.local.getKeys() : Object.keys(await chrome.storage.local.get(null));
+}
+
+async function loadLibraryExtras(onlyKeys?: readonly string[]): Promise<Record<string, unknown>> {
+  const keys = (onlyKeys ?? (await allStorageKeys())).filter(isBackupLibraryKey);
+  if (!keys.length) return {};
+  const data = await chrome.storage.local.get(keys);
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (data[k] !== undefined) out[k] = data[k];
+  return out;
+}
+
+async function paintLastBackup(): Promise<void> {
+  const el = document.getElementById('lastBackup');
+  if (!el) return;
+  const ts = (await chrome.storage.local.get(LAST_BACKUP_AT_KEY))[LAST_BACKUP_AT_KEY];
+  if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+    const days = Math.floor((Date.now() - ts) / 86400_000);
+    el.textContent = `上次备份：${new Date(ts).toLocaleString()}${days > 0 ? `（${days} 天前）` : '（今天）'}`;
+  } else {
+    el.textContent = '尚未记录过本机导出或 WebDAV 上传。';
+  }
+}
+
+async function markBackedUp(): Promise<void> {
+  await chrome.storage.local.set({ [LAST_BACKUP_AT_KEY]: Date.now() }).catch(() => {});
+  await paintLastBackup();
 }
 
 function status(text: string): void {
@@ -55,13 +86,14 @@ async function currentActivity(): Promise<Activity> {
   return activity;
 }
 
-async function snapshot(includeListening = false): Promise<Snapshot> {
+async function snapshot(includeListening = false, includeExtrasKeys?: readonly string[]): Promise<Snapshot> {
   const stored = await chrome.storage.local.get([BG_IMAGE_KEY, PRESETS_KEY, LISTENING_KEY]);
   return {
     savedAt: Date.now(),
     bookmarks: await loadBookmarks(marksKey),
     profile: LISTENING_KEY,
     ...(includeListening ? { listening: stored[LISTENING_KEY] === undefined ? null : sanitizeListeningLibrary(stored[LISTENING_KEY]) } : {}),
+    ...(includeExtrasKeys ? { libraryExtras: await loadLibraryExtras(includeExtrasKeys) } : {}),
     settings: await loadStoredSettings(),
     activity: await currentActivity(),
     backgroundImage: typeof stored[BG_IMAGE_KEY] === 'string' ? stored[BG_IMAGE_KEY] : undefined,
@@ -74,6 +106,17 @@ async function restoreSnapshot(snapshot: Snapshot): Promise<void> {
   await replaceSettings(snapshot.settings);
   if (snapshot.listening === null) await chrome.storage.local.remove(LISTENING_KEY);
   else if (snapshot.listening) await chrome.storage.local.set({ [LISTENING_KEY]: snapshot.listening });
+  if (snapshot.libraryExtras) {
+    const allKeys = Object.keys(snapshot.libraryExtras).filter(isBackupLibraryKey);
+    const setEntries: Record<string, unknown> = {};
+    const removeKeys: string[] = [];
+    for (const k of allKeys) {
+      if (snapshot.libraryExtras[k] == null) removeKeys.push(k);
+      else setEntries[k] = snapshot.libraryExtras[k];
+    }
+    if (removeKeys.length) await chrome.storage.local.remove(removeKeys);
+    if (Object.keys(setEntries).length) await chrome.storage.local.set(setEntries);
+  }
   await restoreActivity(snapshot.activity);
   if (snapshot.bookmarks) await chrome.storage.local.set({ [marksKey]: snapshot.bookmarks });
   if (snapshot.backgroundImage === undefined) await chrome.storage.local.remove(BG_IMAGE_KEY);
@@ -103,7 +146,11 @@ async function exportBackup(): Promise<void> {
     const stored = await chrome.storage.local.get(LISTENING_KEY);
     if (stored[LISTENING_KEY] !== undefined) data.listening = stored[LISTENING_KEY];
   }
-  if (!data.settings && !data.activity && !data.bookmarks && data.backgroundImage === undefined && data.listening === undefined && !checkbox('exportWallpapers')) throw new Error('请至少选择一项导出内容');
+  if (checkbox('exportExtras')) {
+    const extras = await loadLibraryExtras();
+    if (Object.keys(extras).length) data.libraryExtras = extras;
+  }
+  if (!data.settings && !data.activity && !data.bookmarks && data.backgroundImage === undefined && data.listening === undefined && !data.libraryExtras && !checkbox('exportWallpapers')) throw new Error('请至少选择一项导出内容');
   const entries: ZipEntryInput[] = [];
   if (checkbox('exportWallpapers')) {
     const wallpapers = await listWallpapers();
@@ -142,9 +189,11 @@ async function exportBackup(): Promise<void> {
     entries.unshift({ name: 'manifest.json', data: manifest });
     const zip = encodeZip(entries);
     download(new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }), `margin-full-backup-${version}-${date}.zip`);
+    await markBackedUp();
     status(`已生成完整 ZIP 备份：${data.wallpapers?.length ?? 0} 项壁纸，${entries.length - 1} 个媒体文件。`);
   } else {
     download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `margin-backup-${version}-${date}.json`);
+    await markBackedUp();
     status('已生成 JSON 备份。');
   }
 }
@@ -165,6 +214,7 @@ function previewLines(data: BackupData, plan: ReturnType<typeof planBackup>): st
     data.media?.length ? `媒体：恢复 ${data.media.length} 个文件` : '',
     data.webFiles?.length ? `网页壁纸资源：恢复 ${data.webFiles.length} 个文件` : '',
     plan.hasListening ? '聆听数据：替换队列、歌单、最近播放与续播位置，支持回滚' : '',
+    plan.extraCount ? `扩展资料库：恢复 ${plan.extraCount} 项阅读/偏好/智能筛选记录，支持回滚` : '',
     data.bookmarks ? '时间点书签：合并 ' + data.bookmarks.length + ' 条，同一位置保留较新备注' : '',
   ];
   return lines.filter(Boolean);
@@ -207,7 +257,11 @@ async function selectBackup(file: File): Promise<void> {
 
 async function applyBackup(): Promise<void> {
   if (!pending) return;
-  const current = await snapshot(pending.data.listening !== undefined);
+  const extraKeys = pending.data.libraryExtras ? Object.keys(pending.data.libraryExtras).filter(isBackupLibraryKey) : undefined;
+  const current = await snapshot(pending.data.listening !== undefined, extraKeys);
+  if (extraKeys && current.libraryExtras) {
+    for (const k of extraKeys) if (!(k in current.libraryExtras)) current.libraryExtras[k] = null;
+  }
   await chrome.storage.local.set({ [ROLLBACK_KEY]: current });
   rollbackAvailable = true;
   const { data, files } = pending;
@@ -224,6 +278,11 @@ async function applyBackup(): Promise<void> {
     if (data.listening !== undefined) {
       if (!data.listening || typeof data.listening !== 'object' || JSON.stringify(data.listening).length > 5_000_000) throw new Error('聆听备份格式无效');
       await chrome.storage.local.set({ [LISTENING_KEY]: sanitizeListeningLibrary(data.listening) });
+    }
+    if (data.libraryExtras) {
+      const toSet: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(data.libraryExtras)) if (isBackupLibraryKey(k) && v != null) toSet[k] = v;
+      if (Object.keys(toSet).length) await chrome.storage.local.set(toSet);
     }
     const existing = await listWallpapers();
     const existingIds = new Set(existing.map(item => item.id));
@@ -281,8 +340,9 @@ profile.onchange = () => {
   LISTENING_KEY = LISTENING_LIBRARY_KEY + profile.value;
   pending = null; $('preview').hidden = true; setBusy(false);
 };
+void paintLastBackup();
 void chrome.storage.local.get('margin:split-library').then(data => { split.checked = data['margin:split-library'] === true; });
-void (chrome.storage.local.getKeys ? chrome.storage.local.getKeys() : chrome.storage.local.get(null).then(Object.keys)).then(keys => {
+void allStorageKeys().then(keys => {
   const ids = new Set(keys.map(k => k.match(/^margin:(?:video-bookmarks|listening-library):(\d+)$/)?.[1]));
   for (const id of ids) if (id) profile.add(new Option('UID ' + id, ':' + id));
 });
@@ -317,7 +377,7 @@ async function transfer(method: 'GET' | 'PUT', archive = false) {
           else release = revoke;
         } : undefined);
       if (file) await selectBackup(file);
-      else status('已上传到 WebDAV。');
+      else { await markBackedUp(); status('已上传到 WebDAV。'); }
     } catch (err) { if (archive) stopSchedule(); status('WebDAV：' + (err instanceof Error ? err.message : '连接失败')); }
     finally { setBusy(false); }
 }

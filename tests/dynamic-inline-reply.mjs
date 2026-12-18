@@ -36,7 +36,8 @@ try {
       const first = new URL(raw).searchParams.get('pn') === '1';
       return { code: 0, data: { replies: first ? [
         { ...row(child, '楼中楼作者', ''), action: 1, like: 2,
-          content: { message: '回复 @评论提及 : 楼中楼正文', members: [{ uname: '评论提及', mid: 712 }] } },
+          content: { message: '回复 @评论提及 : 楼中楼正文[吃瓜]', members: [{ uname: '评论提及', mid: 712 }],
+            emote: { '[吃瓜]': { url: '//i0.hdslb.com/bfs/emote/quote.gif' } } } },
         row('80', '其他人', '为什么没有@努力的Lorre[支持]'),
         { ...row('81', '对话', '回复楼中楼作者'), parent_str: child },
         { ...row('82', '跨页', '跨页子回复'), parent_str: '84' },
@@ -97,7 +98,7 @@ try {
   assert.equal(posts[0].root, root); assert.equal(posts[0].parent, root); assert.equal(posts[0].oid, '8101'); assert.equal(posts[0].type, '17');
   release(); await main.getByText('回复主评论', { exact: true }).waitFor();
   assert.equal(await input.inputValue(), ''); results.push('root reply preserves exact IDs and pending requests cannot submit twice');
-  const nested = main.locator('.dy-sublist > .dy-r').filter({ hasText: '楼中楼正文' });
+  const nested = main.locator('[data-reply-id="' + child + '"]');
   if (!await nested.count()) { await main.locator('.dy-replies-toggle').click(); }
   await checkMention(nested.locator('p a.dy-mention'), 712);
   const unresolved = main.getByText('@努力的Lorre', { exact: true });
@@ -106,10 +107,73 @@ try {
   await checkMention(unresolved, 713);
   const reply = id => main.locator(`[data-reply-id="${id}"]`);
   const left = id => reply(id).locator('.dy-r-face').evaluate(el => el.getBoundingClientRect().left);
+  const quote = id => reply(id).locator('.margin-reply-quote .quote');
+  const positions = () => main.locator('.dy-sublist > .dy-r').evaluateAll(nodes => nodes.map(el => {
+    const rect = el.getBoundingClientRect();
+    return [el.dataset.replyId, rect.top, rect.left, rect.height];
+  }));
+  const setTree = async replyTree => worker.evaluate(async replyTree => {
+    const saved = (await chrome.storage.local.get('margin:settings'))['margin:settings'];
+    await chrome.storage.local.set({ 'margin:settings': { ...saved, replyTree } });
+  }, replyTree);
   assert.equal(await left('82'), await left('83'));
   assert.equal(await reply('82').locator('.dy-context').isVisible(), false);
+  assert(await quote('82').isDisabled());
+  await main.locator('.dy-replies-more').scrollIntoViewIfNeeded();
+  const before = await positions();
   await main.locator('.dy-replies-more').click();
   await main.locator('[data-reply-id="84"]').waitFor();
+  const after = await positions();
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.deepEqual(after.map(r => r[0]).slice(-7), [child, '80', '81', '82', '83', '84', '85']);
+  assert(await quote('85').isDisabled());
+  assert.match(await quote('82').textContent(), /@上文：跨页父回复/);
+  results.push('loading more keeps previous rows, heights and viewport positions unchanged');
+  await quote('82').hover();
+  await reply('82').getByRole('tooltip').getByText('跨页父回复').waitFor();
+  await page.screenshot({ path: join(out, 'reply-preview.png') });
+  const original = await quote('82').boundingBox();
+  await quote('82').click();
+  await page.getByRole('button', { name: '返回原位置' }).click();
+  assert.deepEqual(await quote('82').boundingBox(), original);
+  const checkRichQuote = async container => {
+    const emoji = container.locator('p img[alt="[吃瓜]"]');
+    await emoji.waitFor();
+    await emoji.evaluate(img => img.decode());
+    assert(await emoji.evaluate(img => img.naturalWidth > 0 && img.getBoundingClientRect().height < 25));
+    assert.doesNotMatch(await container.textContent(), /\[吃瓜\]/);
+    const mention = container.getByRole('link', { name: '@评论提及' });
+    assert.equal(await mention.getAttribute('href'), 'https://space.bilibili.com/712');
+    assert(await mention.evaluate(a => getComputedStyle(a).color !== getComputedStyle(a.parentElement).color));
+    return mention;
+  };
+  await quote('81').hover();
+  await checkRichQuote(reply('81').getByRole('tooltip'));
+  await reply('81').getByRole('button', { name: '查看对话' }).click();
+  const dialog = page.getByRole('dialog', { name: '查看对话' });
+  assert.deepEqual(await dialog.locator('article b').allTextContents(), ['主评论作者', '楼中楼作者', '对话']);
+  const dialogMention = await checkRichQuote(dialog);
+  await page.screenshot({ path: join(out, 'conversation.png') });
+  const [profile] = await Promise.all([page.waitForEvent('popup'), dialogMention.click()]);
+  await profile.waitForURL('https://space.bilibili.com/712', { waitUntil: 'commit' });
+  await profile.close();
+  results.push('conversation and hover preview show inline emotes and highlighted profile links');
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 390, height: 812 });
+  await quote('81').scrollIntoViewIfNeeded();
+  const fits = await quote('81').evaluate(button => {
+    const bar = button.parentElement;
+    const thread = bar.querySelector('.thread').getBoundingClientRect();
+    return bar.scrollWidth <= bar.clientWidth && thread.right <= innerWidth && button.getBoundingClientRect().right <= thread.left;
+  });
+  assert(fits, 'quote and conversation button must fit the narrow layout');
+  await page.screenshot({ path: join(out, 'narrow-quotes.png') });
+  await page.setViewportSize({ width: 1200, height: 1000 });
+  results.push('hover, jump, back and conversation use the loaded parent chain');
+  await setTree(true);
+  await reply('82').locator('.dy-context').waitFor();
+  assert.equal(await main.locator('.margin-reply-quote').count(), 0);
   const ids = await main.locator('.dy-sublist > .dy-r').evaluateAll(nodes => nodes.map(n => n.dataset.replyId));
   assert.equal(ids[ids.indexOf(child) + 1], '81');
   assert.equal(ids[ids.indexOf('84') + 1], '82');
@@ -118,8 +182,11 @@ try {
   assert.equal(await left('85'), await left('84'));
   assert.equal(await reply('85').locator('.dy-context').isVisible(), false);
   assert.match(await reply('85').textContent(), /@已删除的作者/);
-  results.push('missing parents keep replies aligned until the actual parent loads');
-  results.push('plain mentions resolve on hover and subthreads stay together across pages');
+  await setTree(false);
+  await quote('82').waitFor();
+  assert.deepEqual((await positions()).map(r => r[0]), after.map(r => r[0]));
+  assert.equal(await left('82'), await left('84'));
+  results.push('switching to tree groups loaded replies, switching back restores page order');
   results.push('feed and nested reply mentions highlight, show the correct user card and open only their space');
   await nested.locator('.dy-r-reply').click(); await input.fill('失败草稿'); reject = true;
   await send(); assert.equal(posts[1].root, root); assert.equal(posts[1].parent, child);

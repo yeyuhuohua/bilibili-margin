@@ -4,6 +4,7 @@ dist
 tests/artifacts/
 /delivery/
 dist-firefox
+dist-safari
 .idea/
 .DS_Store
 .npm-cache/

@@ -113,6 +113,7 @@ export class PageShell {
       this.panel.sheet.el, fav.el, later.el, hist.el, palette.el, shortcuts.el, quick.el, cm.el,
     );
     this.app.toggleAttribute('data-hide-comment-sailing', !settings.commentSailing);
+    this.app.toggleAttribute('data-reply-tree', settings.replyTree);
     document.documentElement.classList.toggle('margin-hide-comment-sailing', !settings.commentSailing);
     // 标记抽屉状态；大面板使用实底，可见背景保持动态。
     const playback = mountCardPlayback(this.root, this.app, this.bg);
@@ -165,6 +166,10 @@ export class PageShell {
     document.documentElement.classList.toggle('margin-hide-comment-sailing', !s.commentSailing);
     const prev = this.settings;
     this.settings = s;
+    if (prev.replyTree !== s.replyTree) {
+      this.app.toggleAttribute('data-reply-tree', s.replyTree);
+      for (const list of this.app.querySelectorAll('.dy-sublist')) list.dispatchEvent(new Event('margin:reply-layout'));
+    }
     this.app.classList.toggle('header-static', this.settings.headerStatic);
     this.filter.update(s);
     if (prev.reduceMotion !== s.reduceMotion || prev.theme !== s.theme || JSON.stringify(prev.bg) !== JSON.stringify(s.bg)) this.applyTheme();

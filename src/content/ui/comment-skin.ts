@@ -8,6 +8,7 @@ import { every } from '../sched';
 import { loadSettings, onSettingsChange } from '../../shared/settings';
 import { decorateSendButton } from './send-button';
 import { decorateCommentMentions } from './mention';
+import { nativeQuoteText, syncQuote, type QuoteReply } from './reply-quote';
 // B 站原生评论（bili-comments，lit 组件，多层 open shadow root）外层 CSS 进不去：
 // 找到关键组件后往它们的 shadowRoot 里追加一张样式表，变量从 html 继承（--m-*）。
 const TAG_SKIN = `
@@ -268,6 +269,7 @@ function bindDetailPopup(el: Element): void {
 }
 
 function skinElement(el: Element, depth: number, pullLocation = true): void {
+  if (el.classList.contains('margin-reply-quote')) return;
   bindDetailPopup(el);
   const sr = el.shadowRoot;
   if (!sr) { queueShadowRetry(el, depth); return; }
@@ -421,12 +423,9 @@ export function skinComments(more: Record<string, string> = {}): void {
 }
 
 /**
- * 楼中楼对话树（v0.49，B 站评论建议，参考 BewlyCat 的回复美化；样式参考 21st klyv-ui Comment Thread：
- * 限深缩进 + 细引导线）。B 站展开后的楼中楼是按时间平铺的，每条 reply 的 data.parent 指向它回复的那条。
- * 不移动 DOM（lit 管着这些节点，挪了会乱）：容器改成 flex 列，用 CSS order 按深度优先排，
- * data-m-depth 控制缩进（最多 3 层），父评论不在当前页时按时间留在原位。
+ * 引用模式保留原生分页顺序。树状模式只设置 CSS order 和缩进，不移动 lit 管理的节点。
  */
-let treeOn = true;
+let treeOn = false;
 const TREE_CSS = `
   #expander-contents[hidden], #expander-contents[data-margin-replies-collapsed] { display: none !important; }
   #expander-contents { display: flex !important; flex-direction: column !important; }
@@ -441,33 +440,81 @@ const treeRoots = new Set<ShadowRoot>();
 const treeSeen = new WeakSet<ShadowRoot>();
 const retry = new WeakMap<ShadowRoot, number>();
 
+function nativeRootReply(first: HTMLElement, modern: boolean): QuoteReply | undefined {
+  let row: HTMLElement | null;
+  if (modern) {
+    const thread = (first.getRootNode() as ShadowRoot).host.getRootNode();
+    if (!(thread instanceof ShadowRoot) || thread.host.localName !== 'bili-comment-thread-renderer') return;
+    row = thread.querySelector('bili-comment-renderer');
+  } else {
+    row = first.closest('.reply-item')?.querySelector('.root-reply-container') ?? null;
+  }
+  if (!row) return;
+  const author = modern ? row.shadowRoot?.querySelector('bili-comment-user-info')?.shadowRoot?.querySelector('#user-name')
+    : row.querySelector('.user-name');
+  const content = modern ? row.shadowRoot?.querySelector('bili-rich-text')?.shadowRoot?.querySelector('#contents')
+    : row.querySelector('.reply-content');
+  const name = author?.textContent?.trim();
+  if (name && content) return { row, name, text: content.textContent?.trim() ?? '', renderText: () => nativeQuoteText(content) };
+}
+
+function renderNativeReplies(reps: HTMLElement[], modern: boolean): boolean {
+  if (!reps.length) return true;
+  const info = reps.map(row => {
+    const root = modern ? row.shadowRoot : row;
+    const user = modern ? root?.querySelector('bili-comment-user-info')?.shadowRoot?.querySelector('#user-name')
+      : row.querySelector('.sub-user-name');
+    const anchor = root?.querySelector(modern ? 'bili-rich-text' : '.reply-content');
+    const content = modern ? anchor?.shadowRoot?.querySelector('#contents') : anchor;
+    const text = content?.textContent?.trim() ?? '';
+    const name = user?.textContent?.trim() ?? '';
+    const to = /^回复\s*@(.+?)\s*[:：]/.exec(text)?.[1]?.trim() ?? '';
+    if (modern && !row.dataset.marginReplyIds && !treeOn) {
+      row.dispatchEvent(new Event('margin:read-reply-ids', { bubbles: true, composed: true }));
+    }
+    const [id, parentId] = modern ? (row.dataset.marginReplyIds ?? '').split(':')
+      : [row.dataset.rpid ?? row.dataset.id, row.dataset.parent];
+    const reply: QuoteReply = { row, name, text, renderText: content ? () => nativeQuoteText(content) : undefined };
+    return { name, to, anchor, id, parentId, reply, ready: !!name && !!content };
+  });
+  const complete = info.every(x => x.ready);
+  if (treeOn) {
+    for (const { anchor } of info) {
+      if (anchor?.previousElementSibling?.classList.contains('margin-reply-quote')) syncQuote(anchor);
+    }
+    if (reps.length > 1) {
+      if (complete) nest(reps, info);
+      return complete;
+    }
+  }
+  const ids = new Map(info.filter(x => x.id).map(x => [x.id, x.reply]));
+  const authors = new Map<string, QuoteReply | undefined>();
+  const root = !treeOn ? nativeRootReply(reps[0], modern) : undefined;
+  for (const { reply, anchor, name, parentId, to } of info) {
+    const row = reply.row;
+    if (row.style.order) row.style.removeProperty('order');
+    if (row.dataset.mDepth !== undefined) delete row.dataset.mDepth;
+    // 缺少 ID 时才回退到唯一前置作者，不能拿同名的其他回复顶替已删除的父评论。
+    const parent = parentId ? ids.get(parentId) : authors.get(to);
+    if (name) authors.set(name, authors.has(name) ? undefined : reply);
+    const nested = parentId ? parentId !== '0' : !!to;
+    if (!nested) reply.parent = root;
+    else if (parent !== reply) reply.parent = parent;
+    if (anchor) syncQuote(anchor, !treeOn && nested ? reply : undefined);
+  }
+  return complete;
+}
+
 function layout(sr: ShadowRoot): void {
   if (disposed() || !sr.host.isConnected) return;
-  const reps = [...sr.querySelectorAll<HTMLElement & { data?: any }>('#expander-contents > bili-comment-reply-renderer')];
-  if (!treeOn || reps.length < 2) {
-    for (const r of reps) {
-      if (r.style.order) r.style.removeProperty('order');
-      if (r.dataset.mDepth !== undefined) delete r.dataset.mDepth;
-    }
-    return;
-  }
-  // 内容脚本在隔离世界里拿不到 lit 的 .data，只能读 DOM：作者名 + 正文开头的「回复 @某人 :」。
-  // 父评论 = 在它之前、作者是「某人」的最近一条；没有前缀的是直接回复楼主（第 0 层）。
-  const info = reps.map((r) => {
-    const rs = r.shadowRoot;
-    const ui = rs?.querySelector('bili-comment-user-info')?.shadowRoot;
-    const name = (ui?.querySelector('#user-name')?.textContent ?? '').trim();
-    const text = (rs?.querySelector('bili-rich-text')?.shadowRoot?.querySelector('#contents')?.textContent ?? '').trim();
-    return { name, to: /^回复\s*@(.+?)\s*[:：]/.exec(text)?.[1]?.trim() ?? '' , ok: !!name && !!text };
-  });
-  if (info.some((x) => !x.ok)) {
+  const reps = [...sr.querySelectorAll<HTMLElement>('#expander-contents > bili-comment-reply-renderer')];
+  if (!renderNativeReplies(reps, true)) {
     const t = (retry.get(sr) ?? 0) + 1;
     retry.set(sr, t);
     if (t <= 20) setTimeout(() => layout(sr), 150);
     return;
   }
   retry.delete(sr);
-  nest(reps, info);
 }
 
 /** 按「回复 @名」把平铺的回复排成深度优先：CSS order + data-m-depth（最多 3 层），不动 DOM */
@@ -528,20 +575,8 @@ function treeOld(): void {
 const treeLists = new Set<HTMLElement>();
 function layoutOld(l: HTMLElement): void {
   const reps = [...l.querySelectorAll<HTMLElement>(':scope > .sub-reply-item')];
-  if (!treeOn || reps.length < 2) {
-    l.classList.remove('m-tree');
-    for (const r of reps) {
-      if (r.style.order) r.style.removeProperty('order');
-      if (r.dataset.mDepth !== undefined) delete r.dataset.mDepth;
-    }
-    return;
-  }
-  l.classList.add('m-tree');
-  nest(reps, reps.map((r) => {
-    const name = (r.querySelector('.sub-user-name')?.textContent ?? '').trim();
-    const text = (r.querySelector('.reply-content')?.textContent ?? '').trim();
-    return { name, to: /^回复\s*@(.+?)\s*[:：]/.exec(text)?.[1]?.trim() ?? '' };
-  }));
+  l.classList.toggle('m-tree', treeOn && reps.length > 1);
+  renderNativeReplies(reps, false);
 }
 
 function watchReplies(sr: ShadowRoot): void {
@@ -557,7 +592,7 @@ function watchReplies(sr: ShadowRoot): void {
     const contents = sr.querySelector<HTMLElement>('#expander-contents');
     if (contents) replyCollapse(contents);
   }); };
-  observeChild(kick).observe(sr, { childList: true, subtree: true });
+  observeChild(kick).observe(sr, { childList: true, subtree: true, attributeFilter: ['data-margin-reply-ids'] });
   kick();
 }
 

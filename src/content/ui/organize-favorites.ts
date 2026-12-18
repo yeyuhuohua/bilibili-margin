@@ -1,6 +1,7 @@
 import { allFolders, canManageFolder, folderEntries, removeFolderVideo, type Folder } from '../api/fav';
 import { h } from '../dom';
 import { askText, libraryDialog } from './library-dialog';
+import { exportFile } from './study';
 import type { BiliId } from '../../shared/json';
 
 interface Entry { folder: Folder; aid: BiliId; title: string; bvid?: string; author?: string; cover?: string; duration?: number }
@@ -42,6 +43,7 @@ export function organizeFavorites(root: HTMLElement, refresh: () => void) {
     const rows = [...entries].slice(0,4000);
     await chrome.storage.local.set({['margin:fav-index:'+owner]:{rows,done:rows.length===entries.size?[...completed]:[],time:Date.now()}}).catch(()=>{});
   }
+  let lastRows: [string, Entry][] = [];
   function render() {
     const counts = new Map<string, number>();
     for (const item of entries.values()) counts.set(String(item.aid), (counts.get(String(item.aid)) || 0) + 1);
@@ -54,9 +56,14 @@ export function organizeFavorites(root: HTMLElement, refresh: () => void) {
       return [item.title, item.author, item.bvid, item.folder.title].join(' ').toLowerCase().includes(q);
     });
     if (view.value === 'repeat') rows.sort((a,b) => String(a[1].aid).localeCompare(String(b[1].aid)));
+    lastRows = rows;
+    exportBtn.disabled = !rows.length;
     status.textContent = progress + ' · 匹配 ' + rows.length + ' 条';
     body.replaceChildren(...rows.slice(0, limit).map(([id, item]) => {
       const title = item.bvid ? h('a', { href: 'https://www.bilibili.com/video/' + item.bvid, target: '_blank' }, item.title) : h('span', {}, '已失效 · ' + item.title);
+      const searchHint = !item.bvid && item.title && item.title !== '已失效视频'
+        ? h('a', { class: 'ghost small', href: 'https://search.bilibili.com/all?keyword=' + encodeURIComponent([item.title, item.author].filter(Boolean).join(' ')), target: '_blank', rel: 'noopener' }, '搜补档')
+        : null;
       const action = (keep:boolean) => h('button',{disabled:scanning,onclick:async()=>{
         const targets = keep ? [...entries].filter(([k,v])=>k!==id && String(v.aid)===String(item.aid)) : [[id,item] as const];
         const names = targets.map(([,v])=>v.folder.title).join('、');
@@ -88,14 +95,34 @@ export function organizeFavorites(root: HTMLElement, refresh: () => void) {
         finally {scanning=false;render();if(!dialog.open && changed)refresh();}
       }},keep?'保留此夹':'移出此夹');
       return h('div',{class:'lib-row'},h('div',{},!item.bvid && item.cover ? h('img',{src:item.cover,width:64,alt:'',referrerpolicy:'no-referrer'}) : null,
-        title,h('small',{},item.folder.title+' · '+(item.author||'av'+item.aid))),view.value==='repeat' && item.bvid?action(true):null,action(false));
+        title,h('small',{},item.folder.title+' · '+(item.author||'av'+item.aid))),searchHint,view.value==='repeat' && item.bvid?action(true):null,action(false));
     }));
     if (limit < rows.length) body.append(h('button', { onclick: () => { limit += 60; render(); } }, '显示更多'));
   }
   duration.onchange = view.onchange = query.oninput = () => { limit = 60; render(); };
   dialog.addEventListener('close', () => { if (changed) refresh(); });
   const retry=h('button',{onclick:()=>void scan(true)},'重新扫描');
-  tools.append(query,view,duration,smart,add,discard,retry);
+  const exportBtn = h('button', {
+    type: 'button',
+    disabled: true,
+    onclick: () => {
+      if (!lastRows.length) return;
+      const esc = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+      const header = ['收藏夹', '状态', '标题', 'UP主', 'BV号', 'AV号', '时长(秒)', '封面'];
+      const csv = [header.join(','), ...lastRows.map(([, item]) => [
+        esc(item.folder.title),
+        esc(item.bvid ? '有效' : '已失效'),
+        esc(item.title),
+        esc(item.author || ''),
+        esc(item.bvid || ''),
+        esc('av' + item.aid),
+        esc(item.duration ?? ''),
+        esc(item.cover || ''),
+      ].join(','))].join('\r\n');
+      exportFile('favorites-' + view.value + '.csv', '\uFEFF' + csv, 'text/csv');
+    },
+  }, '导出清单') as HTMLButtonElement;
+  tools.append(query,view,duration,smart,add,discard,exportBtn,retry);
   async function scan(force=false) {
     if(scanning)return;
     scanning=retry.disabled=true;

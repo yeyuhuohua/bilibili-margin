@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSponsorChapters, sponsorRanges } from '../../src/shared/sponsor';
+import { parseSponsorChapters, sponsorNamedRanges, sponsorRanges } from '../../src/shared/sponsor';
 
 const chapter = (content: string, from = 10, to = 20) => ({ content, from, to });
 describe('Bilibili chapter skipping', () => {
@@ -17,5 +17,6 @@ describe('Bilibili chapter skipping', () => {
     expect(sponsorRanges(data, '102', 60)).toEqual([]);
     expect(sponsorRanges(data, '101', 90)).toEqual([]);
     expect(sponsorRanges(data, '101', 60)).toEqual([{ start: 10, end: 25 }]);
+    expect(sponsorNamedRanges(data, '101', 60)).toEqual([{ start: 10, end: 25, title: '恰饭 / 广告' }]);
   });
 });

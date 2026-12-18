@@ -128,7 +128,7 @@ export interface Settings {
   speedKeys: boolean;
   /** 跨视频 / 分 P 记住 X / C 调整的自定义倍速（默认关闭） */
   rememberSpeed: boolean;
-  /** v0.49：楼中楼按回复关系缩进成对话树（参考 BewlyCat，B 站评论建议） */
+  /** 楼中楼默认按原顺序显示引用；开启后按回复关系缩进成对话树。 */
   replyTree: boolean;
   /** 首页每行几个视频：0 = 按窗口宽度自动，4 / 5 = 固定 */
   cols: 0 | 4 | 5 | 6;
@@ -293,7 +293,7 @@ export const DEFAULTS: Settings = {
   headerStatic: false,
   speedKeys: true,
   rememberSpeed: false,
-  replyTree: true,
+  replyTree: false,
   cols: 0,
   homeDefaultTab: 'rcmd',
   classicSources: [...CLASSIC_SOURCES],

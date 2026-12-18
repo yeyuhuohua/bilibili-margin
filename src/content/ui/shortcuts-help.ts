@@ -66,6 +66,8 @@ const CUSTOM_ROWS: Record<string, (settings: Settings) => string[]> = {
   '切换 SDR → HDR 画面增强': settings => [settings.shortcuts.hdr],
   '切换原生画中画（播放页 / 直播）': settings => [settings.shortcuts.pip],
   '截取当前视频画面（播放页 / 直播）': settings => [settings.shortcuts.screenshot],
+  '设置 A-B 循环起点 / 终点 / 清除': settings => [settings.shortcuts.abStart, settings.shortcuts.abEnd, settings.shortcuts.abClear],
+  '暂停时向后 / 向前逐帧微调': settings => [settings.shortcuts.frameBack, settings.shortcuts.frameForward],
 };
 
 export interface ShortcutsHelp {

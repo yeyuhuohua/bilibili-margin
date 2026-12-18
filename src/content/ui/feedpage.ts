@@ -707,7 +707,12 @@ export class FeedApp {
       return;
     }
     const hiddenCount = this.list ? this.list.querySelectorAll(':scope > .dy:not(.sk)[data-margin-filtered]').length : 0;
-    this.filterCount.textContent = hiddenCount > 0 ? `已隐藏 ${hiddenCount} 条` : '已启用筛选';
+    const libTags = this.library.summary();
+    const parts = [
+      ...libTags,
+      hiddenCount > 0 ? `已隐藏 ${hiddenCount} 条` : '已启用筛选',
+    ];
+    this.filterCount.textContent = parts.join(' · ');
     this.filterMeta.hidden = false;
   }
 

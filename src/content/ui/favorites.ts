@@ -22,6 +22,7 @@ import { favoriteActions } from './favorite-actions';
 import { openVideoModal } from './video-modal';
 
 import { organizeFavorites } from './organize-favorites';
+import { personalSearch } from './personal-search';
 export type FavGroup = 'created' | 'collected' | 'bangumi' | 'cinema';
 const FOLLOW_FILTERS: [0 | 1 | 2 | 3, string][] = [[0, '全部'], [1, '想看'], [2, '在看'], [3, '看过']];
 
@@ -236,7 +237,10 @@ export function createFavorites(onRender: (grid: HTMLElement) => void, direct: (
   const organize = h('button', { type: 'button', class: 'ghost small', onclick: () => {
     if (!writing) organizeFavorites(sheet.body, () => void openContents());
   } }, icon(ICONS.search), '搜索与整理');
-  sheet.el.querySelector('.sheet')!.append(h('footer', { class: 'fav-footer' }, recovery, organize, toTop));
+  const searchPersonal = h('button', { type: 'button', class: 'ghost small', onclick: () => {
+    if (!writing) personalSearch(sheet.body);
+  } }, icon(ICONS.book), '个人全局搜索');
+  sheet.el.querySelector('.sheet')!.append(h('footer', { class: 'fav-footer' }, recovery, organize, searchPersonal, toTop));
   const setColumns = (columns:number) => shelf.style.setProperty('--fav-cols',String(columns));
   loadSettings().then((s) => setColumns(s.favColumns)).catch(() => {});
   const stopColumns = onSettingsChange((next,prev) => { if (next.favColumns !== prev.favColumns) setColumns(next.favColumns); });

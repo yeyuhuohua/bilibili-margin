@@ -5,6 +5,10 @@ import { sanitizeCustomPresets, type CustomPreset } from './presets';
 import { isWallpaperAccent, type WallpaperKind, type WallpaperMeta, type WallpaperSource } from './wallpaper';
 
 export const ROLLBACK_KEY = 'margin:backup-rollback';
+export const LAST_BACKUP_AT_KEY = 'margin:last-backup-at';
+
+const LIBRARY_EXTRA_KEY = /^margin:(?:feed-library:\d+|parts(?::\d+)?:BV[0-9A-Za-z]{10}|player:\d+|smart:\d+|conversations:\d+)$/;
+export const isBackupLibraryKey = (key: string): boolean => LIBRARY_EXTRA_KEY.test(key);
 
 export interface BackupMediaRecord {
   id: string;
@@ -31,6 +35,7 @@ export interface BackupData {
   backgroundImage?: string;
   presets?: CustomPreset[];
   listening?: unknown;
+  libraryExtras?: Record<string, unknown>;
   wallpapers?: WallpaperMeta[];
   media?: BackupMediaRecord[];
   webFiles?: BackupWebFile[];
@@ -86,6 +91,19 @@ export function sanitizeBackup(raw: unknown): BackupData | null {
   if (typeof value.backgroundImage === 'string' && (/^data:image\//.test(value.backgroundImage) || /^https:\/\//.test(value.backgroundImage))) out.backgroundImage = value.backgroundImage;
   if (value.presets !== undefined) out.presets = sanitizeCustomPresets(value.presets);
   if (value.listening !== undefined) out.listening = value.listening;
+  if (value.libraryExtras && typeof value.libraryExtras === 'object' && !Array.isArray(value.libraryExtras)) {
+    const extras: Record<string, unknown> = {};
+    let totalBytes = 0;
+    for (const [k, v] of Object.entries(value.libraryExtras)) {
+      if (!isBackupLibraryKey(k) || v === undefined) continue;
+      const encoded = JSON.stringify(v);
+      if (!encoded || totalBytes + encoded.length > 5_000_000) continue;
+      totalBytes += encoded.length;
+      extras[k] = JSON.parse(encoded);
+      if (Object.keys(extras).length >= 1000) break;
+    }
+    if (Object.keys(extras).length) out.libraryExtras = extras;
+  }
   if (Array.isArray(value.wallpapers)) out.wallpapers = value.wallpapers.map(wallpaperMeta).filter((item): item is WallpaperMeta => !!item).slice(0, 2000);
   if (Array.isArray(value.media)) out.media = value.media.flatMap(item => {
     if (!item || typeof item !== 'object') return [];
@@ -120,6 +138,7 @@ export interface BackupPlan {
   newPresets: number;
   existingPresets: number;
   hasListening: boolean;
+  extraCount: number;
 }
 
 export function planBackup(data: BackupData, current: { settings: Settings; activity: Activity; wallpaperIds: readonly string[]; backgroundImage?: string; presets?: readonly CustomPreset[] }): BackupPlan {
@@ -144,5 +163,6 @@ export function planBackup(data: BackupData, current: { settings: Settings; acti
     newPresets: (data.presets ?? []).filter(item => !presetIds.has(item.id)).length,
     existingPresets: (data.presets ?? []).filter(item => presetIds.has(item.id)).length,
     hasListening: data.listening !== undefined,
+    extraCount: Object.keys(data.libraryExtras ?? {}).length,
   };
 }
