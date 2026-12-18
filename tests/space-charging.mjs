@@ -26,6 +26,8 @@ const row = (v, paid) => ({ bvid: v.bvid, title: v.title, pic: v.pic, length: mm
 try {
   await installMocks(context, async url => {
     const u = new URL(url);
+    if (['/x/space/like/video', '/x/space/coin/video'].includes(u.pathname))
+      return { code: 0, data: [videos[0]] };
     if (!u.pathname.includes('/arc/search')) return;
     const mid = u.searchParams.get('mid');
     const special = u.searchParams.get('special_type');
@@ -85,13 +87,26 @@ try {
   assert.equal(await kind.isVisible(), true);
   results.push('filter only shows on the video tab');
 
-  for (const width of [1920, 1280, 1100]) {
+  const bar = page.locator('#margin-root .sp-bar');
+  await bar.locator('[data-tab=like]').waitFor();
+  await bar.locator('[data-tab=coin]').waitFor();
+  await bar.locator('.sp-q-in').focus();
+  for (const width of [1920, 1440, 1280, 1100, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    const overflow = await page.locator('#margin-root .sp-bar').evaluate(el => el.scrollWidth - el.clientWidth);
-    assert(overflow < 2, `space toolbar overflow ${overflow}px at ${width}`);
+    const metrics = await bar.evaluate(el => {
+      const tabs = el.querySelector('.tabs'), tools = el.querySelector('.sp-tools');
+      const center = node => { const r = node.getBoundingClientRect(); return r.y + r.height / 2; };
+      const aligned = group => [...group.querySelectorAll(':scope > :is(.tab, .sp-sort, .sp-q)')].filter(c => !c.hidden)
+        .every(c => Math.abs(center(c) - center(group)) < 1);
+      return { sameRow: Math.abs(center(tabs) - center(tools)) < 1, aligned: aligned(tabs) && aligned(tools),
+        overflow: el.scrollWidth - el.clientWidth, clipped: tabs.scrollWidth - tabs.clientWidth + tools.scrollWidth - tools.clientWidth };
+    });
+    assert(metrics.overflow < 2 && metrics.aligned, `toolbar wrap at ${width}: ${JSON.stringify(metrics)}`);
+    if (width >= 1100) assert(metrics.sameRow && metrics.clipped < 2, `desktop toolbar at ${width}: ${JSON.stringify(metrics)}`);
   }
+  await bar.locator('.sp-q-in').blur();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  results.push('toolbar fits at 1100–1920px');
+  results.push('recent activity and grid/list controls stay on one line per group at 390–1920px');
 
   await page.goto('https://space.bilibili.com/3');
   await cards.nth(2).waitFor();
