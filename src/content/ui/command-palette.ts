@@ -11,6 +11,7 @@ import { isSearchHistoryEnabled } from '../api/search-history';
 import { highlight } from './highlight';
 import { h, icon, ICONS } from '../dom';
 import { acceptTextDrop } from './text-drop';
+import { completeSuggestion } from './search-completion';
 import { WATCH_SEARCH_KEY } from '../watch-search-keys';
 import { commandKeys } from './command-shortcut';
 import { parseDirectTarget, type DirectKind } from './command-direct';
@@ -69,6 +70,7 @@ export function createCommandPalette(commands: Command[], available = () => true
   const input = h('input', { type: 'text', placeholder: '搜索视频、UP 主', autocomplete: 'off', spellcheck: 'false', 'aria-label': '搜索', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cp-list' }) as HTMLInputElement;
   const list = h('div', { class: 'cp-list', id: 'cp-list', role: 'listbox', 'aria-label': '搜索' });
   const side = h('div', { class: 'cp-side', role: 'listbox', 'aria-label': '命令' });
+  const tabHint = h('span', {}, '切换搜索 / 命令');
   const keyHint = h('span', { class: 'cp-hint' });
   const syncKeyHint = (enabled: boolean, binding?: string, secondary?: string) => {
     keyHint.replaceChildren(...commandKeys(enabled, navigator.platform, binding, secondary).flatMap((key, i) => i ? [h('i', {}, '+'), h('kbd', {}, key)] : [h('kbd', {}, key)]), h('span', {}, '随时唤出'));
@@ -79,7 +81,7 @@ export function createCommandPalette(commands: Command[], available = () => true
     h('div', { class: 'cp-body' }, list, side),
     h('div', { class: 'cp-foot' },
       keyHint,
-      h('span', { class: 'cp-hint' }, h('span', {}, '选择'), h('kbd', {}, '↑'), h('kbd', {}, '↓'), h('b', {}, '|'), h('span', {}, '切换搜索 / 命令'), h('kbd', {}, 'Tab'), h('b', {}, '|'), h('span', {}, '执行'), h('kbd', {}, '↵')),
+      h('span', { class: 'cp-hint' }, h('span', {}, '选择'), h('kbd', {}, '↑'), h('kbd', {}, '↓'), h('b', {}, '|'), tabHint, h('kbd', {}, 'Tab'), h('b', {}, '|'), h('span', {}, '执行'), h('kbd', {}, '↵')),
     ),
   );
   // 形变期间贴着裁剪边缘显示按键：展开时是 Esc（搜索框的 / 当帧就消失了），
@@ -254,7 +256,10 @@ export function createCommandPalette(commands: Command[], available = () => true
     if (top < container.scrollTop) container.scrollTop = top;
     else if (bottom > container.scrollTop + container.clientHeight) container.scrollTop = bottom - container.clientHeight;
   }
-  function mark(): void {
+  let completion: string | undefined;
+  function mark(keyboard = false): void {
+    completion = keyboard && pane === 'l' && rows[sel]?.id.startsWith('sugg:') ? rows[sel].title : undefined;
+    tabHint.textContent = completion ? '补全搜索词' : '切换搜索 / 命令';
     if (list.dataset.active !== String(pane === 'l')) {
       list.dataset.active = String(pane === 'l'); side.dataset.active = String(pane === 'r');
     }
@@ -291,10 +296,11 @@ export function createCommandPalette(commands: Command[], available = () => true
   }
   const isCommandShortcut = (e: KeyboardEvent) => cmdK && matchesShortcut(e, 'command');
   const handleInputKey = (e: KeyboardEvent) => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (completeSuggestion(e, input, completion)) return;
     if (isCommandShortcut(e)) { e.preventDefault(); close(); return; }
     const n = pane === 'l' ? rows.length : cmds.length;
-    const step = (d: number) => { if (!n) return; if (pane === 'l') sel = (sel + d + n) % n; else csel = (csel + d + n) % n; mark(); };
+    const step = (d: number) => { if (!n) return; if (pane === 'l') sel = (sel + d + n) % n; else csel = (csel + d + n) % n; mark(true); };
     if (e.key === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
     else if (e.key === 'Enter') { e.preventDefault(); (pane === 'l' ? rows[sel] : cmds[csel])?.run(); }

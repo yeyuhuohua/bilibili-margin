@@ -123,6 +123,14 @@ try {
   });
   await context.route('https://live.bilibili.com/**', route => {
     const { pathname } = new URL(route.request().url());
+    if (pathname === '/904') return route.fulfill({contentType:'text/html', body:
+      '<iframe id="other" src="/blanc/905"></iframe><iframe width="1340" height="700" id="room" src="/blanc/904?liteVersion=true"></iframe>'});
+    if (pathname.startsWith('/blanc/')) {
+      const body = html(Number(pathname.split('/')[2]), oldStart)
+        .replace('<div class="chat-history-panel">', '<div style="display:flex;flex-direction:column;flex:1;min-height:0"><div class="chat-history-panel" style="flex:none;height:100%">')
+        .replace('</aside>', '</div></aside>');
+      return route.fulfill({contentType:'text/html; charset=utf-8',body});
+    }
     const room = Number(pathname.slice(1));
     if (![901, 902, 903].includes(room) && pathname !== '/p/fixture') return route.fallback();
     return route.fulfill({
@@ -231,6 +239,12 @@ try {
     page.locator('.chat-history-panel').boundingBox(), input.boundingBox(),
   ]);
   assert.deepEqual(panelBox, chatBox);
+  await page.locator('.chat-history-panel').evaluate(el => el.style.flex = 'none');
+  const bounds = await page.locator('#aside-area-vm').boundingBox();
+  const box = await input.boundingBox();
+  assert(box.y + box.height <= bounds.y + bounds.height, 'native chat input clipped');
+  await input.click({ trial: true, timeout: 2000 });
+  await page.locator('.chat-history-panel').evaluate(el => el.style.removeProperty('flex'));
   assert(panelBox.x >= playerBox.x + playerBox.width && panelBox.y + panelBox.height <= controlsBox.y);
   await page.screenshot({ path: join(out, 'expanded-dark.png') });
 
@@ -432,6 +446,46 @@ try {
     savedIds: await savedIds(),
   }, { writes: 0, visiblePanel: 0, savedIds: beforeDispose }, 'permanent disposal stops archival and removes the review panel');
 
+  await page.goto('https://live.bilibili.com/904');
+  const room = page.frameLocator('#room');
+  const embedded = room.locator('#margin-live-sc');
+  await expect(embedded).toBeVisible({timeout:5000});
+  await expect(page.frameLocator('#other').locator('#margin-live-sc')).toHaveCount(0);
+  await expect(page.locator('#margin-live-sc')).toHaveCount(0);
+  await expect(room.locator('#margin-watch-top')).toHaveCount(0);
+  await expect(page.locator('body')).toHaveCSS('padding-top','0px');
+  await expect.poll(() => room.locator('body').evaluate(n => n.ownerDocument.defaultView.scFixture.counts())).toEqual([1, 1]);
+  await room.locator('body').evaluate((n, message) => n.ownerDocument.defaultView.scFixture.receive([message]), item(501,'活动房间留言'));
+  await expect(embedded.locator('.toggle')).toHaveText('SC 记录（1）');
+  await embedded.locator('.toggle').click();
+  await expect(embedded.locator('.row')).toContainText('活动房间留言');
+  const fits = () => room.locator('textarea').evaluate(el => el.getBoundingClientRect().bottom <= el.closest('aside').getBoundingClientRect().bottom + 1);
+  assert(await fits(), 'nested activity chat input fits');
+  const surface = () => embedded.evaluate(el => getComputedStyle(el).getPropertyValue('--m-surface').trim());
+  const lightSurface = await surface();
+  assert(lightSurface);
+  await worker.evaluate(async () => {
+    const key = 'margin:settings';
+    const old = await chrome.storage.local.get(key);
+    await chrome.storage.local.set({ [key]: { ...old[key], theme: 'dark' } });
+  });
+  await expect.poll(surface).not.toBe(lightSurface);
+  await room.locator('#aside-area-vm').screenshot({path:join(out,'activity-room.png')});
+  await expect.poll(() => worker.evaluate(async () => (await chrome.storage.local.get('margin:live-sc:904'))['margin:live-sc:904']?.items?.length)).toBe(1);
+  await page.locator('#room').evaluate(f => f.src = '/blanc/904?liteVersion=true&reload=1');
+  await page.waitForFunction(() => document.querySelector('#room').contentDocument?.URL.endsWith('reload=1'));
+  await expect(embedded.locator('.toggle')).toHaveText('SC 记录（1）');
+  await expect(embedded).toHaveCount(1);
+  await expect.poll(() => room.locator('body').evaluate(n => n.ownerDocument.defaultView.scFixture.counts())).toEqual([1, 1]);
+  await room.locator('body').evaluate(n => n.ownerDocument.defaultView.scFixture.moderated([501]));
+  await expect(embedded.locator('.toggle')).toHaveText('SC 记录（0）');
+  await page.locator('#room').evaluate(f => f.src = '/blanc/904?margin=off');
+  await page.waitForFunction(() => document.querySelector('#room').contentDocument?.URL.endsWith('margin=off'));
+  await expect(page.locator('html[data-margin-sc-frame]')).toHaveCount(0);
+  await expect(room.locator('#margin-live-sc')).toHaveCount(0);
+  await page.goto('https://live.bilibili.com/904?margin=off');
+  await expect(page.frameLocator('#room').locator('#margin-live-sc')).toHaveCount(0);
+  console.log('PASS 339 nested SC, same-room only, storage, reload, chat bounds and opt-out');
   await page.goto('https://live.bilibili.com/901?margin=off');
   await expect(button()).toHaveCount(0);
   await page.goto('https://live.bilibili.com/p/fixture');

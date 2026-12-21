@@ -2,6 +2,22 @@
  * MARGIN · Live room SC (SuperChat) protocol: event names, DOM selectors, and message types, plus strict validation at the entry (scId / scMessage).
  * Producer live-sc-source broadcasts margin:live-sc-update; consumers live-sc-receiver / shared/live-sc-archive parse per this contract.
  */
+import { isLive, offByUrl } from './routes';
+
+// The top-level room remains the only archive owner. Use the loaded document,
+// never an iframe's declared src, to identify an activity room.
+export function scDocument(): Document {
+  if (!isLive() || document.querySelector(SC_CHAT_ASIDE)) return document;
+  const path = '/blanc' + location.pathname.replace(/\/$/, '');
+  for (const frame of document.querySelectorAll('iframe')) {
+    const doc = frame.contentDocument;
+    // Chromium may expose the new URL before it creates <html>.
+    if (doc?.documentElement && doc.location.origin === location.origin && doc.location.pathname.replace(/\/$/, '') === path
+      && !offByUrl(doc.location)) return doc;
+  }
+  return document;
+}
+
 export const SC_START = 'margin:live-sc-start';
 export const SC_UPDATE = 'margin:live-sc-update';
 export const SC_CHAT_ASIDE = '#aside-area-vm';

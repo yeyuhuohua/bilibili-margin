@@ -4,6 +4,7 @@
  * Also assembles watch-page-specific features: HDR enhancement, HD split view, Listening Mode, the triple animation, Watch Later resume, and more.
  */
 import { addCurrentTrack } from '../listening-queue';
+import { attachVideoGlow } from './video-glow';
 import { hasUpPlayerPreference, installStudy } from './study';
 import { openBookmarks } from './bookmarks';
 import { matchesShortcut } from '../shortcuts';
@@ -49,6 +50,7 @@ import type { BinaryTheme, SunMoon } from './sun-moon';
 import { WatchHdrController } from './watch-hdr';
 import { isCompactWatchViewport } from './watch-compact';
 import { HD_MIN_VIEWPORT_WIDTH, WatchHdController } from './watch-hd';
+import type { VideoProgressController } from './video-progress';
 import { installRightDragGuard, isGestureContextMenu } from './gesture-guard';
 import { openLightbox } from './lightbox';
 import { bindShortcutsHelpKey, createShortcutsHelp } from './shortcuts-help';
@@ -86,8 +88,10 @@ export class WatchSkin {
   private wideDone = '';
   private media = matchMedia('(prefers-color-scheme: dark)');
   private themeWriter = new ThemeWriter();
+  private syncGlow?: () => void;
   private hdr?: WatchHdrController;
   private hd?: WatchHdController;
+  private videoProgress?: VideoProgressController;
   private abLoop: {
     start: number | null;
     end: number | null;
@@ -106,19 +110,23 @@ export class WatchSkin {
   constructor(private settings: Settings, private kind: SkinKind | 'course' = 'watch') {
     const de = document.documentElement;
     const isWatch = kind === 'watch';
+    const isFestival = kind === 'festival';
+    const hasPlayer = isWatch || isFestival;
     if (isWatch && /^\/list\/watchlater\/?$/.test(location.pathname)) void resumeWatchLater();
     if (isWatch) this.bg.cap(30);
     // 全局换皮样式（watch.css + pages.css）由入口脚本在 document_start 挂上（见 main.ts skinStyle），这里只补类名
-    de.classList.add('margin-skin', `margin-${kind}`);
-    if (isWatch) this.syncPlayerCompatibility();
+    if (!isFestival) de.classList.add('margin-skin');
+    de.classList.add(`margin-${kind}`);
+    if (hasPlayer) this.syncPlayerCompatibility();
 
-    // Shader 背景：独立宿主，fixed 铺满、z-index -1，在 B 站内容之下、画布底色之上
+    // Shader 背景：独立宿主，fixed 铺满、z-index -1，在 B 站内容之下、画布底色之上；活动页只改顶栏和播放器，不铺背景
     const bgHost = this.bgHost = h('div', { id: 'margin-bg' });
     const bgRoot = bgHost.attachShadow({ mode: 'open' });
     bgRoot.append(h('style', {}, css));
     this.bgApp = h('div', { class: 'app bgwrap' }, this.bg.el);
     bgRoot.append(this.bgApp);
-    de.append(bgHost);
+    if (!isFestival) de.append(bgHost);
+    else bgHost.hidden = true;
 
     this.host = h('div', { id: 'margin-watch-top' });
     const root = this.host.attachShadow({ mode: 'open' });
@@ -154,17 +162,27 @@ export class WatchSkin {
       event.preventDefault();
       enqueue();
     });
-    const watchCmds: Command[] = isWatch ? [
-      { id: 'w-bookmarks', title: '时间点书签', cat: '操作', icon: ICONS.book, keys: ['备注', '标记'], run: bookmarks },
+    const playerCmds: Command[] = hasPlayer ? [
       { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
+      { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
+      { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
+      { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: settings.shortcuts.hdr, run: () => this.hdr?.toggle() },
+    ] : kind === 'live' ? [
+      { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
+      { id: 'l-web', title: '直播网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏', '剧场'], run: () => clickSel('.bilibili-live-player-video-controller-web-fullscreen-btn button, [data-title="网页全屏"], .live-player-mounter [title*="网页全屏"]') },
+      { id: 'l-mute', title: '直播静音 / 取消静音', cat: '操作', icon: LISTEN_ICON, keys: ['静音', '声音', 'mute'], run: () => { const v = playerVideo(true); if (v) { v.muted = !v.muted; toast(this.app, v.muted ? '已静音' : '已取消静音'); } } },
+      { id: 'l-pip', title: '切换直播画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: settings.shortcuts.pip, run: () => { void this.togglePip(); } },
+      { id: 'l-shot', title: '截取直播画面', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: settings.shortcuts.screenshot, run: () => { void this.captureVideoFrame(); } },
+      { id: 'l-copy', title: '复制直播间链接', cat: '操作', icon: ICONS.link, keys: ['分享', '直播'], run: () => navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast(this.app, '直播间链接已复制'), () => toast(this.app, '复制失败')) },
+    ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop }];
+    const watchCmds: Command[] = isWatch ? [
+      ...playerCmds,
+      { id: 'w-bookmarks', title: '时间点书签', cat: '操作', icon: ICONS.book, keys: ['备注', '标记'], run: bookmarks },
       { id: 'w-comments', title: '看评论', cat: '跳转', icon: ICONS.message, keys: ['评论'], run: () => { if (!this.hd?.showComments()) scrollWindowToElement(document.querySelector('#commentapp, bili-comments, .comment-container'), { offset: 80, smooth: true }); } },
       { id: 'w-hd', title: '切换 HD 分栏布局', cat: '操作', icon: ICONS.zone, keys: ['hd', '分栏', '布局'], shortcut: settings.shortcuts.hd, run: () => { void this.toggleHdLayout(); } },
       { id: 'w-hd-tab', title: '切换 HD 右栏（评论 / 相关推荐）', cat: '操作', icon: ICONS.message, keys: ['hd', '评论', '推荐', '分栏', 'tab'], shortcut: settings.shortcuts.hdTab, run: () => { const next = this.hd?.toggleTab(); toast(this.app, next ? (next === 'comments' ? 'HD 右栏：评论' : 'HD 右栏：相关推荐') : `请先开启 HD 分栏布局 (${settings.shortcuts.hd})`); } },
-      { id: 'w-web', title: '网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏'], run: () => clickSel('.bpx-player-ctrl-web') },
       { id: 'w-listen-add', title: '加入聆听列表', cat: '操作', icon: ICONS.later, shortcut: settings.shortcuts.listenAdd, run: enqueue },
       { id: 'w-music', title: '听歌模式', cat: '操作', icon: LISTEN_ICON, keys: ['音乐', '歌词'], run: () => { void this.openMusic(); } },
-      { id: 'w-wide', title: '宽屏模式', cat: '操作', icon: ICONS.image, keys: ['宽屏'], run: () => clickSel('.bpx-player-ctrl-wide') },
-      { id: 'w-hdr', title: '切换 SDR 转 HDR 增强', cat: '操作', icon: ICONS.sun, keys: ['hdr', '画质', 'sdr'], shortcut: settings.shortcuts.hdr, run: () => this.hdr?.toggle() },
       { id: 'w-later', title: '把这个视频加入稍后再看', cat: '操作', icon: ICONS.later, keys: ['稍后'], run: async () => { const bv = location.href.match(/BV\w+/)?.[0]; if (!bv) return; const r = await addWatchLater(bv); toast(this.app, r.msg, r.ok ? { label: '查看', run: () => later.open() } : undefined); } },
       { id: 'w-copy', title: '复制视频链接', cat: '操作', icon: ICONS.link, keys: ['分享'], run: () => navigator.clipboard.writeText(buildWatchShareUrl(location.href)).then(() => toast(this.app, '链接已复制'), () => toast(this.app, '复制失败')) },
       { id: 'w-copy-time', title: '复制当前进度链接', cat: '操作', icon: ICONS.history, keys: ['时间', '进度', '空降', '分享'], run: () => { void this.copyCurrentTimeLink(); } },
@@ -174,14 +192,7 @@ export class WatchSkin {
       { id: 'w-ab-a', title: '设置 A-B 循环起点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '起点'], shortcut: settings.shortcuts.abStart, run: () => { this.setAbPoint('a'); } },
       { id: 'w-ab-b', title: '设置 A-B 循环终点', cat: '操作', icon: ICONS.history, keys: ['ab', '循环', '复读', '终点'], shortcut: settings.shortcuts.abEnd, run: () => { this.setAbPoint('b'); } },
       { id: 'w-ab-clear', title: '清除 A-B 循环', cat: '操作', icon: ICONS.close, keys: ['ab', '循环', '清除'], shortcut: settings.shortcuts.abClear, run: () => { this.setAbPoint('clear'); } },
-    ] : kind === 'live' ? [
-      { id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop },
-      { id: 'l-web', title: '直播网页全屏', cat: '操作', icon: ICONS.image, keys: ['全屏', '剧场'], run: () => clickSel('.bilibili-live-player-video-controller-web-fullscreen-btn button, [data-title="网页全屏"], .live-player-mounter [title*="网页全屏"]') },
-      { id: 'l-mute', title: '直播静音 / 取消静音', cat: '操作', icon: LISTEN_ICON, keys: ['静音', '声音', 'mute'], run: () => { const v = playerVideo(true); if (v) { v.muted = !v.muted; toast(this.app, v.muted ? '已静音' : '已取消静音'); } } },
-      { id: 'l-pip', title: '切换直播画中画', cat: '操作', icon: ICONS.live, keys: ['pip', '画中画', '小窗'], shortcut: 'Alt+P', run: () => { void this.togglePip(); } },
-      { id: 'l-shot', title: '截取直播画面', cat: '操作', icon: ICONS.image, keys: ['截图', '截屏', 'screenshot'], shortcut: 'Shift+S', run: () => { void this.captureVideoFrame(); } },
-      { id: 'l-copy', title: '复制直播间链接', cat: '操作', icon: ICONS.link, keys: ['分享', '直播'], run: () => navigator.clipboard.writeText(location.origin + location.pathname).then(() => toast(this.app, '直播间链接已复制'), () => toast(this.app, '复制失败')) },
-    ] : [{ id: 'w-top', title: '回到顶部', cat: '操作', icon: ICONS.top, run: scrollToTop }];
+    ] : playerCmds;
     const shortcuts = createShortcutsHelp();
     const palette = createCommandPalette([
       ...watchCmds,
@@ -303,10 +314,14 @@ export class WatchSkin {
     this.media.addEventListener('change', () => this.applyTheme());
     // 搜索页没有播放器；普通视频、番剧、列表等换皮页都运行播放器相关设置
     if (kind !== 'search' && kind !== 'course') this.watchScreen();
-    if (isWatch || kind === 'live') this.watchHeaderAutoHide();
+    if (isWatch || kind === 'live' || isFestival) this.watchHeaderAutoHide();
     if (isWatch) {
       this.hd = new WatchHdController(settings);
-      this.ensureReplySeek(); startTriple(); watchPod(); startWatchCard();
+      if (settings.videoProgress) void this.syncVideoProgress();
+      this.ensureReplySeek();
+      startTriple();
+      watchPod();
+      startWatchCard();
     }
     if (isWatch || kind === 'live') {
       document.addEventListener('keydown', (e) => {
@@ -378,10 +393,13 @@ export class WatchSkin {
     this.settings = s;
     document.documentElement.classList.toggle('margin-header-static', this.settings.headerStatic);
     this.app.classList.toggle('header-static', this.settings.headerStatic);
-    if (this.kind === 'watch') {
+    if (this.kind === 'watch' || this.kind === 'festival') {
       this.syncPlayerCompatibility();
+      if (prev.videoGlow !== s.videoGlow) this.syncGlow?.();
       this.hdr?.update(s);
       this.hd?.update(s);
+      if (this.kind === 'watch' && (s.videoProgress !== prev.videoProgress || s.videoProgressMode !== prev.videoProgressMode ||
+          s.reduceMotion !== prev.reduceMotion || s.uiEffects !== prev.uiEffects)) void this.syncVideoProgress();
     }
     this.filter.update(s);
     if (prev.reduceMotion !== s.reduceMotion || prev.theme !== s.theme || JSON.stringify(prev.bg) !== JSON.stringify(s.bg)) this.applyTheme();
@@ -395,10 +413,26 @@ export class WatchSkin {
     this.panel.sync(s);
   }
 
+  private async syncVideoProgress(): Promise<void> {
+    if (!this.videoProgress && this.settings.videoProgress) {
+      try {
+        const { VideoProgressController } = await import('./video-progress');
+        if (!this.settings.videoProgress || !this.app.isConnected) return;
+        this.videoProgress ??= new VideoProgressController(this.app);
+      } catch {
+        if (this.settings.videoProgress) toast(this.app, '进度卡片加载失败，请刷新页面后重试。');
+        return;
+      }
+    }
+    const s = this.settings;
+    this.videoProgress?.update(s.videoProgress, s.videoProgressMode, s.reduceMotion || !s.uiEffects);
+  }
+
   private async openMusic(): Promise<void> {
     try {
       this.music ??= import('./music-mode').then(module => {
         const mode = module.createMusicMode(active => {
+          this.syncGlow?.();
           this.bg.cap(active ? 24 : 30);
           this.screenSync?.();
         }, t => this.selectTheme(t, mode.theme), fade => this.revealTheme(fade, mode.theme), opaque => this.bg.hold('record', opaque));
@@ -680,12 +714,16 @@ export class WatchSkin {
     document.documentElement.classList.toggle('margin-header-static', this.settings.headerStatic);
     this.app.classList.toggle('header-static', this.settings.headerStatic);
     this.bgApp.classList.toggle('margin-reduce', this.settings.reduceMotion);
-    const mode = this.settings.bg.mode;
-    document.documentElement.classList.toggle('margin-has-bg', mode !== 'off');
-    this.bg.apply(this.settings.bg, t, fade).catch(() => console.warn('[MARGIN] 背景暂时不可用')).then(() => {
-      if (this.kind !== 'course' || !this.host.hidden) document.documentElement.classList.toggle('margin-has-bg', this.bg.el.dataset.mode !== 'off');
+    if (this.kind !== 'festival') {
+      const mode = this.settings.bg.mode;
+      document.documentElement.classList.toggle('margin-has-bg', mode !== 'off');
+      this.bg.apply(this.settings.bg, t, fade).catch(() => console.warn('[MARGIN] 背景暂时不可用')).then(() => {
+        if (this.kind !== 'course' || !this.host.hidden) document.documentElement.classList.toggle('margin-has-bg', this.bg.el.dataset.mode !== 'off');
+        this.panel.sync(this.settings);
+      });
+    } else {
       this.panel.sync(this.settings);
-    });
+    }
   }
 
   private revealTheme(fade: number, source: SunMoon): void {
@@ -736,6 +774,7 @@ export class WatchSkin {
   private syncPlayerCompatibility(): void {
     const de = document.documentElement;
     de.classList.toggle('margin-rtx-compat', this.settings.rtxCompat);
+    de.classList.toggle('margin-hide-end-recs', this.settings.hideEndRecs);
     de.classList.toggle('margin-player-square', !this.settings.playerCorners);
   }
 
@@ -746,6 +785,21 @@ export class WatchSkin {
     let video: HTMLVideoElement | null = null;
     let area: HTMLElement | null = null;
     let events: AbortController | undefined;
+    let glowVideo: HTMLVideoElement | null = null;
+    let stopGlow: (() => void) | undefined;
+    this.syncGlow = () => {
+      const next = this.settings.videoGlow && video instanceof HTMLVideoElement &&
+        !de.classList.contains('margin-listening-bg') ? video : null;
+      if (next === glowVideo) return;
+      stopGlow?.();
+      stopGlow = undefined;
+      glowVideo = null;
+      const player = next?.closest<HTMLElement>('.bpx-player-container');
+      if (next && player) {
+        glowVideo = next;
+        stopGlow = attachVideoGlow(next, player);
+      }
+    };
     const syncPlaying = () => {
       if (disposed) return;
       const playing = !!video && !video.paused && !video.ended && video.readyState >= 2
@@ -784,6 +838,7 @@ export class WatchSkin {
       }
       syncVideoFit();
       syncPlaying();
+      this.syncGlow?.();
       hdr.sync(video);
     };
     const playerNodes = 'video, bwp-video, .bpx-player-video-area, .bpx-player-control-bottom-right, .bpx-player-ctrl-wide, .bpx-player-ctrl-web';
@@ -814,6 +869,9 @@ export class WatchSkin {
       disposed = true;
       stopSync();
       cancelAnimationFrame(videoSyncFrame);
+      stopGlow?.();
+      this.syncGlow = undefined;
+      de.classList.remove("margin-hide-end-recs");
       playerObserver.disconnect();
       resize.disconnect();
       events?.abort();
@@ -843,6 +901,23 @@ export class WatchSkin {
     };
     const lifetime = new AbortController();
     const { signal } = lifetime;
+    // Native title links can point back to the current part. Preserve timestamps and other parts.
+    const titleLink = (e: Event) => {
+      if (!(e.target instanceof Element)) return;
+      const link = e.target.closest<HTMLAnchorElement>('a[href]');
+      if (!link || !(link.matches('.video-title') || link.closest('h1.video-title')
+          || link.querySelector('h1.video-title, .video-info-title .video-title'))) return;
+      const here = new URL(location.href), dest = new URL(link.href, here);
+      if (dest.origin !== here.origin || !/^\/video\//.test(here.pathname)
+          || dest.pathname.replace(/\/$/, '') !== here.pathname.replace(/\/$/, '')
+          || (dest.searchParams.get('p') || '1') !== (here.searchParams.get('p') || '1')
+          || dest.hash || [...dest.searchParams.keys()].some(k => !['p','spm_id_from','vd_source'].includes(k))) return;
+      if (e instanceof MouseEvent && (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    document.addEventListener('click', titleLink, { capture: true, signal });
+    document.addEventListener('dragstart', titleLink, { capture: true, signal });
     let lastState = '';
     let syncVideo: (() => void) | undefined;
     let bgmEl: HTMLElement | null = null;
@@ -868,7 +943,7 @@ export class WatchSkin {
       const bgmRaised = !!bgm && (bgm.getAttribute('style') ?? '').includes('z-index');
       lc.classList.toggle('margin-left-raise', screen === 'mini' || bgmRaised);
     };
-    const syncLights = this.kind === 'watch' ? watchLights() : null;
+    const syncLights = this.kind === 'watch' || this.kind === 'festival' ? watchLights() : null;
     const sync = (force = false) => {
       if (signal.aborted) return;
       syncLights?.();
@@ -1115,7 +1190,7 @@ export class WatchSkin {
       v.addEventListener('loadstart', checkShortcut);
       volTip(`${n.toFixed(1)}×`);
     }, { capture: true, signal });
-    if (this.kind === 'watch') syncVideo = this.watchVideo(volTip);
+    if (this.kind === 'watch' || this.kind === 'festival') syncVideo = this.watchVideo(volTip);
     this.screenSync = () => sync(true);
     addEventListener('resize', () => { if (de.classList.contains('margin-webscroll')) webScroll(true); }, { signal });
     const screenObserver = new MutationObserver(() => sync());
@@ -1219,7 +1294,7 @@ export class WatchSkin {
     let hovering = false;
     let lastY = scrollY;
     let travel = 0;
-    const scrollHideEnabled = () => isWatch && this.settings.watchHeaderHide && !this.settings.headerStatic;
+    const scrollHideEnabled = () => (isWatch || this.kind === 'festival') && this.settings.watchHeaderHide && !this.settings.headerStatic;
     const canAutoHide = () => compact || scrollHideEnabled();
     const pinned = () =>
       hovering
@@ -1287,12 +1362,12 @@ export class WatchSkin {
       if (!canAutoHide() || scrollFrame) return;
       scrollFrame = requestAnimationFrame(onScroll);
     }, listen);
-    // HD 分栏布局下整页不滚，改由左右独立滚动栏驱动顶栏下滚自动隐藏。
+    // 仅左栏滚动控制 HD 顶栏，右栏滚动不能改变播放器的可用高度。
     const panePosition = new WeakMap<Element, { y: number; height: number }>();
     document.addEventListener('scroll', (e) => {
       if (!de.classList.contains('margin-watch-hd-active') || compact || !scrollHideEnabled()) return;
       const target = e.target;
-      if (!(target instanceof HTMLElement) || !target.matches('.left-container, .right-container-inner, .right-container')) return;
+      if (!(target instanceof HTMLElement) || !target.matches('.video-container-v1 > .left-container, .playlist-container > .playlist-container--left')) return;
       const y = target.scrollTop;
       const height = target.clientHeight;
       const previous = panePosition.get(target);

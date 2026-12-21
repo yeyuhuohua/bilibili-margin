@@ -21,7 +21,7 @@ const charging = videos.slice(0, 4);
 const requests = [], results = [], errors = [];
 const page = context.pages()[0];
 page.on('pageerror', error => errors.push(error.message));
-const row = (v, paid) => ({ bvid: v.bvid, title: v.title, pic: v.pic, length: mmss(v.dur), author: '映间编辑部', mid: 2, play: v.play, video_review: 1, created: v.pub,
+const row = (v, paid) => ({ bvid: v.bvid, title: v.title, pic: v.pic, length: mmss(v.dur), progress: v === videos[0] ? Math.floor(v.dur / 2) : v === videos[1] ? -1 : undefined, author: '映间编辑部', mid: 2, play: v.play, video_review: 1, created: v.pub,
   elec_arc_badge: paid ? '充电专属' : '', is_charging_arc: paid });
 try {
   await installMocks(context, async url => {
@@ -47,6 +47,9 @@ try {
 
   await page.goto('https://space.bilibili.com/2');
   await cards.nth(11).waitFor();
+  assert.equal(await cards.locator('.watch-progress').count(), 2);
+  assert.equal(await cards.nth(1).locator('.watch-progress').evaluate(el => el.style.width), '100%');
+  assert.ok(Math.abs(await cards.first().locator('.watch-progress').evaluate(el => parseFloat(el.style.width)) - 50) < 2);
   await kind.waitFor({ state: 'visible' });
   assert.match(await kind.locator('[data-v=charging]').textContent(), /充电视频\s*4/);
   assert.equal(await kind.locator('[data-v=all]').getAttribute('aria-checked'), 'true');

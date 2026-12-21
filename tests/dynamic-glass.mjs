@@ -19,20 +19,57 @@ const item = (id, text) => ({ id_str: id, type: 'DYNAMIC_TYPE_WORD', basic: { co
   module_dynamic: { desc: { text } }, module_stat: { comment: { count: 1 }, like: { count: 2 }, forward: { count: 0 } },
 } });
 try {
+  const repost = item('8004', '转发配图查看图片(2)');
+  repost.type = 'DYNAMIC_TYPE_FORWARD';
+  repost.orig = item('8003', '原始内容\n'.repeat(55));
+  repost.modules.module_dynamic.desc.rich_text_nodes = [{ text: '转发配图' },
+    { text: '查看图片(2)', pics: [{ url: '//i0.hdslb.com/a.jpg' }, { url: 'https://i1.hdslb.com/b.jpg' }, { url: 'https://i0.hdslb.com.invalid/fake.jpg' }] }];
+  const video = item('8006', '已看视频');
+  video.type = 'DYNAMIC_TYPE_AV';
+  video.modules.module_dynamic.major = { archive: { bvid: 'BV11Bxi6VExj', title: '视频', cover: '//i0.hdslb.com/c.jpg', duration_text: '02:00', progress: 30 } };
   await installMocks(ctx, async url => {
     const p = new URL(url).pathname;
-    if (p.endsWith('/feed/all')) return { code: 0, data: { items: [item('8001', '动态玻璃验证'), { ...item('8002', '转发玻璃验证'), orig: item('8003', '原始内容\n'.repeat(55)) }], has_more: false, offset: '' } };
+    if (p.endsWith('/feed/all')) return { code: 0, data: { items: [item('8001', '动态玻璃验证'), repost, video], has_more: false, offset: '' } };
     if (p === '/x/v2/reply') return { code: 0, data: { replies: [{ rpid: 1, member: { uname: '读者', mid: 2, avatar: 'https://i0.hdslb.com/bfs/mock/avatar.jpg' }, content: { message: '正文、姓名和按钮沿用原配色。' }, ctime: Math.floor(Date.now() / 1000) }], page: { count: 1, size: 8 } } };
   });
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   await worker.evaluate(async () => { await globalThis.marginLocalGlassReady; await chrome.storage.local.set({ 'margin:settings': { intro: false, theme: 'dark', glass: 'liquid', bg: { mode: 'off' } } }); });
   const page = await ctx.newPage(); page.on('pageerror', error => errors.push(error.message));
   await page.goto('https://t.bilibili.com/');
-  await page.locator('.fd-list > .dy').nth(1).waitFor();
+  await page.locator('.fd-list > .dy:not(.sk)').nth(2).waitFor();
+  await check('repost picture link and existing progress', async () => {
+    const link = page.getByText('查看图片(2)', { exact: true });
+    assert.equal(await link.count(), 1);
+    await link.click({ timeout: 2500 });
+    assert.equal(await page.locator('.lb-th').count(), 2);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.dy-vcover .watch-progress').evaluate(el => el.style.width), '25%');
+  });
   const card = page.locator('.fd-list > .dy').first();
   await card.locator('.dy-stat').getByRole('button', { name: /^评论 / }).click();
   const panel = card.locator('.dy-cbox'); await panel.locator('.dy-r').waitFor();
   await page.waitForFunction(() => document.querySelector('#margin-root').shadowRoot.querySelector('.dy-cbox').classList.contains('dy-refract'));
+  await check('大屏动态加宽，长评论收起后回到当前动态', async () => {
+    const widths = [];
+    for (const width of [1440, 1920, 2560]) {
+      await page.setViewportSize({ width, height: 850 });
+      widths.push(Math.round((await page.locator('.fd-main').boundingBox()).width));
+    }
+    console.log('Feed widths', widths);
+    assert(widths[0] < widths[1] && widths[1] < widths[2] && widths[2] <= 920);
+    const toggle = card.locator('.dy-stat').getByRole('button', { name: /^评论 / });
+    await panel.locator('.dy-rlist').evaluate(el => el.style.minHeight = '2500px');
+    const fold = panel.locator('.dy-comment-collapse');
+    await fold.evaluate(el => el.scrollIntoView({block:'center'}));
+    assert((await toggle.boundingBox()).y < 0);
+    await fold.click();
+    const y = (await toggle.boundingBox()).y;
+    assert(y > 80 && y < 820, String(y));
+    await panel.locator('.dy-rlist').evaluate(el => el.style.minHeight = '');
+    await toggle.click();
+    await page.setViewportSize({ width:1440, height:1100 });
+    await card.locator('.dy-cbox.dy-refract').waitFor();
+  });
   const styles = () => card.evaluate(el => ['.dy-r-name', '.dy-r p', '.dy-r-meta', '.dy-in', '.dy-send', '.dy-comment-collapse'].map(selector => { const css = getComputedStyle(el.querySelector(selector)); return { color: css.color, ...(selector === '.dy-send' ? {} : { background: css.backgroundColor }), font: css.font, radius: css.borderRadius }; }));
   const mode = async value => {
     await worker.evaluate(async value => { const s = (await chrome.storage.local.get('margin:settings'))['margin:settings']; await chrome.storage.local.set({ 'margin:settings': { ...s, glass: value } }); }, value);

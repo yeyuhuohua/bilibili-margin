@@ -5,6 +5,7 @@
  */
 import { attachGlass, glassFilters } from './liquid-glass';
 import { forgetSearch, isSearchHistoryEnabled, rememberSearch, searchHistory } from '../api/search-history';
+import { completeSuggestion } from './search-completion';
 import { searchUrl } from '../api/search';
 
 const SELECTOR = '.search-input-wrap, .search-tabs .vui_tabs--nav, .search-conditions .search-condition-row, .search-conditions .i_button_more';
@@ -70,6 +71,8 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   glass.append(hl, foot);
   let mounted = false;
   let activePanel: HTMLElement | null = null;
+  let keyboardSelection = false;
+  const resetSelection = () => { keyboardSelection = false; };
   let hoveredItem: HTMLElement | null = null;
   let composingField: EventTarget | null = null;
   let hlReady = false;
@@ -181,6 +184,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     syncHistory(panel);
     if (panel !== activePanel) {
       if (activePanel) panelRo.unobserve(activePanel);
+      resetSelection();
       activePanel = panel;
       if (panel) panelRo.observe(panel);
       hoveredItem = null;
@@ -196,6 +200,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     const ph = panel.offsetHeight;
     const visible = pw > 20 && ph > 20 && getComputedStyle(panel).display !== 'none';
     if (!visible) {
+      resetSelection();
       glass.dataset.open = 'false';
       wrap.removeAttribute('data-ms-panel-open');
       hideHighlight();
@@ -227,6 +232,7 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     const target = e.target;
     if (!(target instanceof Element)) return;
     const row = target.closest<HTMLElement>(ROW_SEL);
+    if (row) resetSelection();
     hoveredItem = row && activePanel?.contains(row) ? row : null;
     schedule();
   };
@@ -261,12 +267,21 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     if (!(target instanceof HTMLElement)) return;
     const fromField = target instanceof HTMLInputElement && target.matches('.search-input-el');
     if (!fromField && (e.key !== 'Escape' || !activePanel?.contains(target))) return;
+    if (e.key === 'Tab' && fromField) {
+      const row = keyboardSelection && composingField !== target && activePanel?.querySelector<HTMLElement>(ACTIVE_ROW_SEL);
+      if (row && row.matches('.suggest-item') && row.getClientRects().length) {
+        completeSuggestion(e, target, row.textContent?.trim());
+      }
+      resetSelection();
+      return;
+    }
     if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(e.key)) return;
     if (e.isComposing || e.keyCode === 229 || composingField === target) {
       // 原生搜索栏在祖先节点上处理这些键，组字时留给输入法。
       e.stopPropagation();
       return;
     }
+    keyboardSelection = (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.defaultPrevented;
     if (e.key !== 'Escape') {
       if (e.key === 'Enter' && !e.repeat && !e.defaultPrevented)
         record(e, glass.dataset.open === 'true' ? activePanel?.querySelector(ACTIVE_ROW_SEL) : null);
@@ -291,6 +306,8 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
   wrap.addEventListener('focusin', onFocusIn);
   wrap.addEventListener('compositionstart', onCompositionStart);
   wrap.addEventListener('compositionend', onCompositionEnd);
+  wrap.addEventListener('input', resetSelection);
+  wrap.addEventListener('focusout', resetSelection);
   wrap.addEventListener('focusout', onCompositionEnd);
   wrap.addEventListener('keydown', onKeyDown, true);
   wrap.addEventListener('click', onClick, true);
@@ -309,6 +326,8 @@ function attachSearchPanelGlass(wrap: HTMLElement): () => void {
     wrap.removeEventListener('focusin', onFocusIn);
     wrap.removeEventListener('compositionstart', onCompositionStart);
     wrap.removeEventListener('compositionend', onCompositionEnd);
+    wrap.removeEventListener('input', resetSelection);
+    wrap.removeEventListener('focusout', resetSelection);
     wrap.removeEventListener('focusout', onCompositionEnd);
     wrap.removeEventListener('keydown', onKeyDown, true);
     wrap.removeEventListener('click', onClick, true);

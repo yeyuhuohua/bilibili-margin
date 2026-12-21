@@ -2,6 +2,8 @@
  * Renders dynamic cards and their like, repost, and comment actions for the feed and personal space.
  * The author avatar and name share the destination resolved by the dynamic API adapter.
  */
+import { watchProgress } from './card';
+import { parseDurationText } from '../../shared/parse';
 import { positiveId, type BiliId } from '../../shared/json';
 import { castVote, dynCommentTarget, dynLike, dynPreview, dynReplies, dynReply, dynReplyLike, dynRepost, dynReserve, dynSubReplies, inlineParts, voteInfo, type Dyn, type DynText, type Reply, type VoteInfo } from '../api/dyn';
 import { nav } from '../api/http';
@@ -157,21 +159,32 @@ function mentionLink(text: string, mid: BiliId): HTMLAnchorElement | string {
   return id ? h('a', { class: 'dy-mention', href: `https://space.bilibili.com/${id}`, ...ext }, text) : text;
 }
 
-function richText(text: string, parts?: DynText[], video?: string): (Node | string)[] {
+function richText(text: string, parts?: DynText[], fallback?: string, video?: string): (Node | string)[] {
   return parts?.length ? parts.flatMap<Node | string>((part) => {
-    if (part.mentionMid) return mentionLink(part.text, part.mentionMid);
+    if (part.pictures && fallback) {
+      const pics = part.pictures;
+      const link = h('a', { class: 'dy-picture-link', href: pics[0] || part.jump || fallback, ...ext }, part.text);
+      link.addEventListener('click', e => {
+        e.stopPropagation();
+        if (!pics.length || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        openLightbox(pics, 0, link.getRootNode());
+      });
+      return [link];
+    }
+    if (part.mentionMid) return [mentionLink(part.text, part.mentionMid)];
     if (!part.emoji) return linkedText(part.text, video);
     const emoji = h('img', { class: 'dy-emoji dy-rem', src: part.emoji, alt: part.text, title: part.text,
       loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer',
       onerror: () => emoji.replaceWith(document.createTextNode(part.text)),
     });
-    return emoji;
+    return [emoji];
   }) : [text];
 }
 
 function dynamicCopy(d: Dyn): HTMLElement[] {
   const long = !!d.text && (d.text.length > 240 || d.text.split('\n').length > 8);
-  const text = d.text ? h('p', { class: long ? 'dy-text fold' : 'dy-text' }, ...(d.richText ? richText(d.text, d.richText) : replyText(d.text, d.emotes))) : null;
+  const text = d.text ? h('p', { class: long ? 'dy-text fold' : 'dy-text' }, ...(d.richText ? richText(d.text, d.richText, d.url) : replyText(d.text, d.emotes))) : null;
   const more = long ? h('button', { type: 'button', class: 'dy-more', 'aria-expanded': 'false', onclick: (e: Event) => {
     e.stopPropagation();
     const on = text!.classList.toggle('fold');
@@ -213,6 +226,7 @@ export function dynCard(d: Dyn, nested = false, withAuthor = false, onPreview?: 
     const link = h('a', { class: 'dy-video', href: `https://www.bilibili.com/video/${d.video.bvid}`, ...ext },
       h('span', { class: 'dy-vcover', 'data-bvid': d.video.bvid },
         img(d.video.cover, 480, 270),
+        watchProgress(d.video.progress, parseDurationText(d.video.dur) ?? 0),
         d.badge ? h('span', { class: 'tag-charge' }, d.badge) : null,
         d.video.dur ? h('span', { class: 'dur' }, d.video.dur) : null),
       h('span', { class: 'dy-vbody' },
@@ -754,7 +768,14 @@ function actions(d: Dyn): HTMLElement {
     send.addEventListener('click', post);
     ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) { ev.preventDefault(); post(); } });
     const more = h('button', { type: 'button', class: 'dy-comment-more', hidden: '' }, '加载更多评论') as HTMLButtonElement;
-    const collapse = h('button', { type: 'button', class: 'dy-comment-collapse', onclick: () => { closeCmt(); cmt.focus({ preventScroll: true }); } }, icon(ICONS.top), '收起评论');
+    const collapse = h('button', { type: 'button', class: 'dy-comment-collapse', onclick: () => {
+      closeCmt();
+      cmt.focus({ preventScroll: true });
+      const rect = cmt.getBoundingClientRect();
+      if (rect.top < 88 || rect.bottom > window.innerHeight) {
+        cmt.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+    } }, icon(ICONS.top), '收起评论');
     cmtBox = h('div', { class: 'dy-box dy-cbox', id: `dy-comments-${d.id}`, role: 'region', 'aria-label': `${d.author} 的动态评论` },
       replyContext, h('div', { class: 'dy-box-row' }, ta, send), tools.el, list, status, h('div', { class: 'dy-comment-footer' }, more, collapse));
     cmt.setAttribute('aria-controls', cmtBox.id);

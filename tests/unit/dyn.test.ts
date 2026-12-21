@@ -134,6 +134,34 @@ describe('充电专属动态', () => {
   });
 });
 
+it('动态缺失字段不影响后续视频，空商业信息不标为广告', async () => {
+  const video = (meta: object) => item({ major: { archive: { bvid: 'BV1234567890', title: '片段', ...meta } } });
+  get.mockResolvedValueOnce({ items: [{id_str:'11'}, item({ desc: {text: 1,rich_text_nodes:[null]} }),
+    video({ business_info: {}, ad_info: {} }), video({is_ad: 1}), video({ad_info:{id:2}})], offset:'9', has_more: true });
+  const page = await followFeed('all','');
+  expect(page.more).toBe(true);
+  expect(page.list[0].blocked?.action).toBe('查看详情');
+  expect(page.list.slice(-3).map(d=>d.video?.ad)).toEqual([undefined, true, true]);
+});
+
+describe('转发图片', () => {
+  it('保留表情和无直链的图片入口，普通正文不转换', () => {
+    const desc = { text: '[开心]查看图片(2)', rich_text_nodes: [emoji, { text: '查看图片(2)', type: 'RICH_TEXT_NODE_TYPE_TEXT' }] };
+    const d = toDyn({ ...item({ desc }), orig: item({ desc: { text: '原文' } }) });
+    expect(d?.richText?.[0].emoji).toContain('happy.gif');
+    expect(d?.richText?.at(-1)).toMatchObject({ text: '查看图片(2)', pictures: [] });
+    expect(toDyn(item({ desc: { text: '查看图片(2)' } }))?.richText).toBeUndefined();
+  });
+  it('只接受可信图源或原站跳转', () => {
+    const text = '查看图片';
+    const parse = (jump_url: string) => toDyn(item({ desc: { text, rich_text_nodes: [{ text, jump_url }] } }))?.richText?.[0];
+    expect(parse('//i0.hdslb.com/a.png')?.pictures).toEqual(['https://i0.hdslb.com/a.png']);
+    expect(parse('//t.bilibili.com/123')?.jump).toBe('https://t.bilibili.com/123');
+    expect(parse('https://t.bilibili.com.invalid/a')?.jump).toBeUndefined();
+    expect(parse('javascript:void(0)')?.pictures).toEqual([]);
+  });
+});
+
 describe('直播预约操作', () => {
   it('按服务器状态更新预约按钮、说明和人数，保留字符串 ID', async () => {
     const reserve: DynReserve = { rid: '900001234567890123', title: '直播', state: 0, jump_url: '', reserve_total: 10,

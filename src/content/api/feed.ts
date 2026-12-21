@@ -11,6 +11,7 @@ export interface Video {
   title: string;
   cover: string;
   duration: number;
+  progress?: number;
   author: string;
   mid: BiliId;
   face: string;

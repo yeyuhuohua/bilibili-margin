@@ -18,10 +18,19 @@ export interface CardOpts {
   inlineTime?: boolean;
 }
 
+export function watchProgress(progress: number | undefined, duration: number) {
+  if (typeof progress !== 'number') return null;
+  const ratio = progress === -1 ? 1 : duration > 0 ? progress / duration : 0;
+  if (!Number.isFinite(ratio) || ratio <= 0) return null;
+  const pct = Math.min(100, ratio * 100);
+  return h('span', { class: 'watch-progress', style: `width:${pct}%`, title: `已观看 ${Math.round(pct)}%` });
+}
+
 export function videoCard(v: Video, index: number, opts: CardOpts = {}): HTMLElement {
   const href = `https://www.bilibili.com/video/${v.bvid}`;
   const cover = h('a', { class: 'cover', href, target: '_blank', rel: 'noopener', 'aria-label': v.title },
     h('img', { src: thumb(v.cover), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' }),
+    watchProgress(v.progress, v.duration),
     v.duration && !opts.hide?.has('dur') ? h('span', { class: 'dur' }, fmtDuration(v.duration)) : null,
     v.coop ? h('span', { class: 'coop', title: '多位 UP 主联合投稿' }, '合作') : null,
     // v0.51：充电专属等角标（右上角，避开左上角的「合作」）
@@ -62,11 +71,16 @@ function insertFollowedBadge(author: HTMLElement): void {
   else author.prepend(badge);
 }
 
-/** 发布时间独占一行，有时间戳时显示日期时间，否则沿用接口的原生日期文字。 */
+/** 首页优先简短日期，完整时间保留在悬停提示中。无时间戳时沿用原生文案。 */
 function pubTime(v: Video, opts: CardOpts): HTMLElement | null {
   if (opts.compact || opts.hide?.has('ago')) return null;
   const text = v.pubdate ? fmtDateTime(v.pubdate) : v.publishText;
-  return text ? h('time', { class: 'pubtime', datetime: v.pubdate ? new Date(v.pubdate * 1000).toISOString() : undefined }, text) : null;
+  if (!text) return null;
+  const short = opts.inlineTime && v.pubdate;
+  return h('time', {
+    class: 'pubtime', datetime: v.pubdate ? new Date(v.pubdate * 1000).toISOString() : undefined,
+    title: short ? text : undefined,
+  }, short ? text.slice(0, 10) : text);
 }
 
 /** 卡片信息行：只放没关掉的项，分隔点跟在前一项后面，不会出现打头的「·」 */

@@ -2,6 +2,7 @@
  * Home Hero main search: rotating trending-search placeholder, focus dimming, a suggestion panel that grows downward from the input
  * (history chips + trending + suggestions), text dissolving into canvas particles on Enter; references 21st "Placeholders And Vanish Input" and "Morphing Search".
  */
+import { completeSuggestion } from './search-completion';
 import { every } from '../sched';
 import { openBili } from '../navigation';
 import { forgetSearch, hotSearch, rememberSearch, searchHistory, searchUrl, suggest, type Hot } from '../api/search';
@@ -129,7 +130,9 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
     o.addEventListener('pointermove', () => setSel(opts.indexOf(o)));
     return o;
   };
-  function setSel(i: number) {
+  let completion: string | undefined;
+  function setSel(i: number, keyboard = false) {
+    completion = keyboard ? opts[i]?.dataset.term : undefined;
     sel = i;
     opts.forEach((o, j) => o.setAttribute('aria-selected', String(j === i)));
     if (i >= 0) { revealInContainer(opts[i], list, { block: 'nearest', pad: 4 }); input.setAttribute('aria-activedescendant', `hs-o${i}`); }
@@ -181,7 +184,9 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
         const t = h('span', { class: 'hs-t' });
         highlight(t, s.html);
         if (!t.textContent) t.textContent = strip(s.term);
-        rows.append(stag(opt('hs-row-i', () => go(s.term), icon(ICONS.search), t, icon(ICONS.arrow))));
+        const row = stag(opt('hs-row-i', () => go(s.term), icon(ICONS.search), t, icon(ICONS.arrow)));
+        row.dataset.term = s.term;
+        rows.append(row);
       }
       list.append(rows);
     }
@@ -237,13 +242,14 @@ export function createHeroSearch(app: () => HTMLElement, _onPalette?: () => void
   });
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (isOpen() && completeSuggestion(e, input, completion)) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (!isOpen()) open();
       if (!opts.length) return;
       e.preventDefault();
       const d = e.key === 'ArrowDown' ? 1 : -1;
-      setSel(sel < 0 ? (d > 0 ? 0 : opts.length - 1) : (sel + d + opts.length) % opts.length);
+      setSel(sel < 0 ? (d > 0 ? 0 : opts.length - 1) : (sel + d + opts.length) % opts.length, true);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (isOpen() && sel >= 0 && opts[sel]) { opts[sel].click(); return; }

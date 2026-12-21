@@ -8,7 +8,8 @@ const ctx = await chromium.launchPersistentContext('', { channel: 'chromium', he
   args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext] });
 ctx.setDefaultTimeout(10000);
 try {
-  await installMocks(ctx);
+  await installMocks(ctx, url => url.startsWith('https://s.search.bilibili.com/main/suggest?')
+    ? { code: 0, result: { tag: [{ value: '你好世界', name: '<em>你好</em>世界' }] } } : null);
   const url = 'https://search.bilibili.com/all?keyword=initial';
   await ctx.route(url, r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html>
     <style>.search-input-wrap{display:flex;width:600px;position:relative}</style>
@@ -43,6 +44,22 @@ try {
   await chip.locator('button').click();
   await recent.waitFor({state:'hidden'});
   assert.deepEqual(await saved(), []);
+  await hero.fill('你好');
+  const suggestion = home.locator('.hs-row-i:not(.hs-go)').first();
+  await suggestion.waitFor();
+  await suggestion.hover();
+  await hero.press('Tab');
+  assert.equal(await hero.inputValue(), '你好', 'hover alone cannot complete');
+  await hero.click();
+  await hero.fill('你好');
+  await suggestion.waitFor();
+  await hero.press('ArrowDown');
+  await hero.press('Tab');
+  assert.equal(await hero.inputValue(), '你好世界');
+  assert(await hero.evaluate(el => el.matches(':focus') && el.selectionStart === el.value.length));
+  await home.keyboard.insertText('电影解析');
+  assert.equal(await hero.inputValue(), '你好世界电影解析');
+  assert.deepEqual(await saved(), [], 'completing does not record a search');
   await hero.fill('from home');
   await hero.press('Enter');
   await p.bringToFront();

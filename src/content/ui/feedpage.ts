@@ -69,6 +69,8 @@ export class FeedApp {
   private meMid: BiliId = 0;
   private offset = '';
   private done = false;
+  private readonly seen = new Set<string>();
+  private emptyPages = 0;
   private loading = false;
   private gen = 0;
   private baseline = '';
@@ -622,7 +624,7 @@ export class FeedApp {
     this.updateRequest = null;
     this.baseline = '';
     this.setPending(0);
-    this.offset = ''; this.done = false; this.loading = false;
+    this.seen.clear(); this.emptyPages = 0; this.offset = ''; this.done = false; this.loading = false;
     this.list.replaceChildren();
     this.status.textContent = '';
     this.load();
@@ -646,8 +648,10 @@ export class FeedApp {
       if (gen !== this.gen) return;
       sk.forEach((n) => n.remove());
       const keep = compileDynFilter(this.shell.settings.filters, cachedTags);
-      const shown = items.filter(keep);
+      const shown = items.filter(d => (!d.id || !this.seen.has(d.id)) && keep(d)
+        && this.shell.filter.allows(targetOfDyn(d)));
       shown.forEach((d) => {
+        if (d.id && this.seen.has(d.id)) return;
         const card = dynCard(d, false, true, () => {
           card.toggleAttribute('data-margin-filtered', !keep(d) || !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
           this.syncFilterMeta();
@@ -655,17 +659,19 @@ export class FeedApp {
         card.toggleAttribute('data-margin-filtered', !this.shell.filter.allows(targetOfDyn(d)) || !this.matchesLocalFilter(d));
         card.dataset.feedId = d.id;
         this.library.attach(card, d);
-        if (!this.offset && this.library.star(d) && d.ts*1000 > Date.now()-86400000 && !card.hasAttribute('data-margin-filtered')) {
-          this.library.notify(this.shell.app,d,this.shell.settings);
+        if (!this.offset && this.library.star(d) && d.ts * 1000 > Date.now() - 86400000 && !card.hasAttribute('data-margin-filtered')) {
+          this.library.notify(this.shell.app, d, this.shell.settings);
         }
         this.list.append(card);
+        if (d.id) this.seen.add(d.id);
       });
       this.syncFilterMeta();
       this.markRead();
       this.done = !r.more || !r.offset || r.offset === this.offset;
       this.offset = r.offset;
-      if (clientFilter && !shown.length && !this.done) {
-        this.status.replaceChildren(h('button', { type: 'button', class: 'ghost', onclick: () => { this.status.replaceChildren(); void this.load(); } }, `继续查找${TAB_LABEL[this.type]}`));
+      this.emptyPages = shown.length ? 0 : this.emptyPages + 1;
+      if (!shown.length && !this.done && (clientFilter || this.emptyPages >= 3)) {
+        this.status.replaceChildren(h('button', { type: 'button', class: 'ghost', onclick: () => { this.status.replaceChildren(); void this.load(); } }, clientFilter ? `继续查找${TAB_LABEL[this.type]}` : '继续加载'));
         return;
       }
       if (this.done && !this.list.children.length) this.list.append(h('div', { class: 'ms-empty' }, h('p', {}, '这里还空着')));
@@ -673,8 +679,10 @@ export class FeedApp {
     } catch (e) {
       if (gen !== this.gen) return;
       sk.forEach((n) => n.remove());
-      this.done = true;
-      this.status.textContent = `加载失败：${(e as Error).message}`;
+      this.status.replaceChildren(`加载失败：${(e as Error).message} `,
+        h('button', { type: 'button', class: 'ghost', onclick: () => {
+          this.status.replaceChildren(); void this.load();
+        } }, '重试'));
     } finally {
       if (gen === this.gen) this.loading = false;
     }

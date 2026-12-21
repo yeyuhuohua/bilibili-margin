@@ -7,7 +7,7 @@ import { saveSettings, type Settings } from '../../shared/settings';
 import { invalidateFollowStatus } from '../api/follow-status';
 import { block, follow, followTags, normQuery, setUserTags, userTags, spaceInfo, spaceLive, spaceRecent, spaceVideos, spaceCollections, spaceCollectionVideos, createSpaceSearch, type SpaceCollection, type SpaceInfo, type SpaceMedal, type VideoKind, type VideoOrder } from '../api/space';
 import { deleteSpaceDynamic, spaceDynamics, type Dyn } from '../api/dyn';
-import { videoCard, skeleton } from './card';
+import { videoCard, skeleton, watchProgress } from './card';
 import { dynCard, dynData } from './dyn';
 import { segmented, toast } from './controls';
 import { fmtAgo, fmtCount, fmtDuration, h, icon, ICONS } from '../dom';
@@ -452,6 +452,7 @@ export class SpaceApp {
       h('span', { class: 'vr-no' }, String(n).padStart(2, '0')),
       h('div', { class: 'card-cover-wrap' }, h('a', { class: 'cover', href, ...ext, title: v.title },
         h('img', { src: v.cover ? `${v.cover}@320w_180h_1c.webp` : '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
+        watchProgress(v.progress, v.duration),
         v.duration ? h('span', { class: 'dur' }, fmtDuration(v.duration)) : null,
         v.badge ? h('span', { class: 'tag-charge', title: v.badge }, v.badge) : null), cardPlayButton(v), laterButton(v.bvid, v.aid)),
       h('a', { class: 'vr-title', href, ...ext }, v.title),

@@ -193,6 +193,8 @@ html.margin-reduce .sp-menu { animation: none; }
 .dy-open svg { width: 15px; height: 15px; }
 .dy-body { display: flex; flex-direction: column; gap: 16px; }
 .dy-title { margin: 0; font: 600 calc(var(--margin-dfs, 16px) + 6px)/1.38 var(--serif); overflow-wrap: anywhere; }
+.dy-text .dy-picture-link { color: var(--accent); margin-inline: .25em; }
+.dy-text .dy-picture-link:hover { text-decoration: underline; }
 .dy-text { margin: 0; font-size: var(--margin-dfs, 16px); line-height: 1.8; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
 .dy-emoji { display: inline-block; width: 1.35em; height: 1.35em; object-fit: contain; vertical-align: -.25em; }
 .dy-video { display: grid; grid-template-columns: 240px 1fr; gap: 20px; padding: 10px; border-radius: 20px; background: color-mix(in srgb, var(--surface) 80%, transparent); border: 1px solid var(--line); transition: transform .35s var(--ease-out), box-shadow .35s var(--ease-out); }
@@ -599,7 +601,8 @@ a.dy-by-name:hover { color: var(--accent); }
 
 /* ── 动态首页：左名片 · 中单栏 · 右热搜 ── */
 .tk-feed { padding-top: 24px; }
-.fd { display: grid; grid-template-columns: 248px minmax(0, 680px) 264px; justify-content: center; gap: 44px; align-items: start; }
+@media (min-width: 1241px) { .main.tk-feed { padding-inline: max(32px, (100% - 1496px) / 2); } }
+.fd { display: grid; grid-template-columns: 248px minmax(0, clamp(680px, 25vw + 360px, 920px)) 264px; justify-content: center; gap: 32px; align-items: start; }
 .fd-side { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .app.header-static .fd-side { top: 24px; max-height: calc(100vh - 40px); }
 .fd-card { padding: 20px; border-radius: 20px; background: color-mix(in srgb, var(--surface) 84%, transparent); box-shadow: var(--ring), var(--sh-xs); }

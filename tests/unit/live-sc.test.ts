@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SC_UPDATE, type LiveSc } from '../../src/content/live-sc-protocol';
+import { scDocument, SC_UPDATE, type LiveSc } from '../../src/content/live-sc-protocol';
 import { receiveLiveSc, retainChanges } from '../../src/content/pages/live-sc-receiver';
 import {
   applyChanges, emptyArchive, keyForRoom, plausibleStart, storeLiveSc,
@@ -78,6 +78,19 @@ describe('P1: live SC room/session isolation and untrusted input defense', () =>
   const nowSec = () => Math.floor(Date.now() / 1000);
 
   beforeEach(() => { createStorageMock(); });
+
+  it('waits for a same-room iframe root before attaching styles during navigation', () => {
+    stubLiveWindow('/904');
+    vi.stubGlobal('location', new URL('https://live.bilibili.com/904'));
+    const child = { location: new URL('https://live.bilibili.com/blanc/904?liteVersion=true'), documentElement: null as object | null };
+    const shell = { querySelector: () => null, querySelectorAll: () => [{ contentDocument: child }] };
+    vi.stubGlobal('document', shell);
+    expect(scDocument()).toBe(shell);
+    child.documentElement = {};
+    expect(scDocument()).toBe(child);
+    child.location.pathname = '/blanc/905';
+    expect(scDocument()).toBe(shell);
+  });
 
   it('rejects implausible future or ancient broadcast start times', () => {
     const now = nowSec();

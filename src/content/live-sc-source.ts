@@ -4,7 +4,7 @@
  * deliberately does not hook WebSocket, sanitizes entries, then broadcasts them outward via the margin:live-sc-update event.
  */
 import { isLive } from './routes';
-import { SC_CHAT_CONTROL, SC_START, SC_UPDATE, scId, scMessage, type ScUpdate } from './live-sc-protocol';
+import { SC_CHAT_CONTROL, SC_START, SC_UPDATE, scDocument, scId, scMessage, type ScUpdate } from './live-sc-protocol';
 
 type Room = { roomID?: number; shortRoomID?: number; liveTime?: number; liveStatus?: string };
 type NativeSc = {
@@ -33,10 +33,10 @@ type DeleteBus = {
 };
 type Runtime = ((id: string) => DeleteBus) & { m?: Record<string, Function> };
 
-function nativeStore(): Store | undefined {
+function nativeStore(doc: Document): Store | undefined {
   // These native Vue roots share the live-room store, including when the player changes layouts.
   for (const selector of [SC_CHAT_CONTROL, '#chat-msg-bubble-vm']) {
-    const root = document.querySelector(selector);
+    const root = doc.querySelector(selector);
     for (const node of [root, root?.firstElementChild]) {
       const store = (node as (Element & { __vue__?: { $store?: Store } }) | null)?.__vue__?.$store;
       if (store?.state.superChat && typeof store.watch === 'function' && typeof store.subscribe === 'function') return store;
@@ -44,10 +44,10 @@ function nativeStore(): Store | undefined {
   }
 }
 
-function watchDeletes(handler: DeleteHandler): void {
+function watchDeletes(view: Window, handler: DeleteHandler): void {
   // Only the site's SC bus can distinguish DELETE from the countdown and queue eviction.
   // Ask the initialized runtime for the existing module. Do not hook WebSocket or native handlers.
-  const chunks = (window as unknown as {
+  const chunks = (view as unknown as {
     webpackChunklive_room?: Array<[unknown[], Record<string, never>, (runtime: Runtime) => void]>;
   }).webpackChunklive_room;
   if (!chunks || chunks.push === Array.prototype.push) return;
@@ -68,12 +68,15 @@ function watchDeletes(handler: DeleteHandler): void {
   }]);
 }
 
-function connect(store: Store): void {
+function connect(store: Store, doc: Document): void {
+  const view = doc.defaultView!;
+  const frame = view.frameElement as HTMLIFrameElement | null;
   let room = '';
   let start = 0;
   let live = false;
   let minimumStart = 0;
   const matchesAddress = () => {
+    if (doc !== document && (!frame?.isConnected || frame.contentDocument !== doc)) return false;
     const path = location.pathname.split('/')[1];
     return isLive() && (path === room || path === scId(store.state.baseInfoRoom?.shortRoomID));
   };
@@ -143,7 +146,7 @@ function connect(store: Store): void {
     if (type === 'superChat/SET_SUPER_CHAT_LIST_BATCH' && Array.isArray(payload?.items)) accept(payload.items);
   });
   try {
-    watchDeletes(event => {
+    watchDeletes(view, event => {
       const eventRoom = scId(event?.roomid);
       if (!matchesAddress() || (eventRoom && eventRoom !== room
         && eventRoom !== scId(store.state.baseInfoRoom?.shortRoomID))) return;
@@ -152,14 +155,14 @@ function connect(store: Store): void {
       emit({ type: 'delete', room, start, ids });
     });
   } catch { /* The SC bus is private to the site; the Vue feed can still be read. */ }
-  const navigation = (window as unknown as { navigation?: EventTarget }).navigation;
+  const navigation = (view as unknown as { navigation?: EventTarget }).navigation;
   navigation?.addEventListener('navigatesuccess', announce);
-  window.addEventListener('popstate', announce);
-  window.addEventListener('pageshow', announce);
+  view.addEventListener('popstate', announce);
+  view.addEventListener('pageshow', announce);
   syncRoom();
   // Recover live arrivals during the short interval before the native Vue roots expose the store.
   // Both clocks must be from this document's visit, so the room's preloaded list is excluded.
-  const enteredAt = Math.floor(performance.timeOrigin / 1000);
+  const enteredAt = Math.floor(view.performance.timeOrigin / 1000);
   const chat = store.state.superChat;
   const early = [...(chat?.superChatList ?? []), chat?.currentSuperChat].filter((item): item is NativeSc =>
     !!item && (item.startTime ?? 0) >= enteredAt && (item.startCountingTime ?? 0) >= enteredAt);
@@ -168,13 +171,19 @@ function connect(store: Store): void {
 }
 
 if (isLive()) {
+  const connected = new WeakSet<Store>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   window.addEventListener(SC_START, () => {
+    clearTimeout(timer);
     const deadline = Date.now() + 45000;
     const ready = () => {
-      const store = nativeStore();
-      if (store) connect(store);
-      else if (isLive() && Date.now() < deadline) setTimeout(ready, 150);
+      const doc = scDocument();
+      const store = nativeStore(doc);
+      if (store && !connected.has(store)) {
+        connected.add(store);
+        connect(store, doc);
+      } else if (!store && isLive() && Date.now() < deadline) timer = setTimeout(ready, 150);
     };
     ready();
-  }, { once: true });
+  });
 }

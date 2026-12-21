@@ -1,6 +1,6 @@
 // Live room module: mounts a "this-stream SC review" panel above the chat area, keeps the latest 200 entries per stream locally, and supports filtering by "5s and under" (dist/pages/live-sc.js)
 // Persistence writes go through chrome.runtime; if local saving fails, this page remains viewable and can retry.
-import { SC_CHAT_ASIDE, SC_CHAT_CONTROL, SC_START, type LiveSc } from '../live-sc-protocol';
+import { SC_CHAT_ASIDE, SC_CHAT_CONTROL, SC_START, scDocument, type LiveSc } from '../live-sc-protocol';
 import { isLive } from '../routes';
 import { applyChanges, archiveAt, emptyArchive, keyForRoom, type Archive, type Change, type ScArchiveWrite, type Scope } from '../../shared/live-sc-archive';
 import { receiveLiveSc, retainChanges } from './live-sc-receiver';
@@ -216,11 +216,44 @@ export function mountLiveSc(signal: AbortSignal): void {
     if (entry) host.style.setProperty('--margin-sc-height', `${entry.contentRect.height}px`);
   });
   let mountedHistory: Element | undefined;
+  let activeDoc = document;
+  let roomStyle: HTMLStyleElement | undefined;
+  const syncTheme = () => {
+    const vars = getComputedStyle(document.documentElement);
+    for (const name of ['--m-ink', '--m-muted', '--m-chip', '--m-line', '--m-accent', '--m-surface', '--m-sans']) {
+      if (activeDoc === document) host.style.removeProperty(name);
+      else host.style.setProperty(name, vars.getPropertyValue(name));
+    }
+  };
+  const theme = new MutationObserver(syncTheme);
+  const selectRoom = (doc: Document) => {
+    if (activeDoc === doc) return;
+    observer.disconnect();
+    size.disconnect();
+    mountedHistory = undefined;
+    theme.disconnect();
+    host.remove();
+    roomStyle?.remove();
+    activeDoc = doc;
+    document.documentElement.toggleAttribute('data-margin-sc-frame', doc !== document);
+    if (doc !== document) {
+      roomStyle = doc.createElement('style');
+      roomStyle.textContent = `
+        #aside-area-vm:has(#margin-live-sc) .chat-history-panel { flex:1 1 0% !important; height:auto !important; min-height:0 !important; }
+        #aside-area-vm:has(#margin-live-sc) #chat-control-panel-vm { flex-shrink:0 !important; }
+      `;
+      doc.documentElement.append(roomStyle);
+      theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-margin-theme', 'style'] });
+    }
+    syncTheme();
+    window.dispatchEvent(new Event(SC_START));
+  };
   const mount = () => {
     if (signal.aborted) return false;
-    const aside = document.querySelector(SC_CHAT_ASIDE);
-    const control = aside?.querySelector(`:scope > ${SC_CHAT_CONTROL}`);
-    const history = aside?.querySelector(':scope > .chat-history-panel');
+    selectRoom(scDocument());
+    const aside = activeDoc.querySelector(SC_CHAT_ASIDE);
+    const control = aside?.querySelector(SC_CHAT_CONTROL);
+    const history = aside?.querySelector('.chat-history-panel');
     if (!aside || !control || !history) return false;
     if (mountedHistory !== history) {
       size.disconnect();
@@ -229,6 +262,14 @@ export function mountLiveSc(signal: AbortSignal): void {
     }
     if (control.previousElementSibling !== host) control.before(host);
     observer.disconnect();
+    // Watch structural wrappers only. Chat messages themselves can change every frame.
+    for (const part of [control, history]) {
+      for (let node = part.parentElement; node && node !== aside; node = node.parentElement) {
+        observer.observe(node, { childList: true });
+      }
+    }
+    const frame = activeDoc.defaultView?.frameElement;
+    if (frame?.parentElement) observer.observe(frame.parentElement, { childList: true });
     observer.observe(aside, { childList: true });
     if (aside.parentElement) observer.observe(aside.parentElement, { childList: true });
     return true;
@@ -243,7 +284,13 @@ export function mountLiveSc(signal: AbortSignal): void {
     clearTimeout(mountTimer);
     if (!signal.aborted && !mount() && isLive() && Date.now() < deadline) mountTimer = setTimeout(() => retryMount(deadline), 250);
   }
+  document.addEventListener('load', event => {
+    if (event.target instanceof HTMLIFrameElement && scDocument() !== activeDoc) retryMount(Date.now() + 15000);
+  }, { capture: true, signal });
   signal.addEventListener('abort', () => {
+    theme.disconnect();
+    roomStyle?.remove();
+    document.documentElement.removeAttribute('data-margin-sc-frame');
     clearTimeout(current?.retry);
     clearTimeout(mountTimer);
     current = undefined;
@@ -252,12 +299,12 @@ export function mountLiveSc(signal: AbortSignal): void {
     chrome.storage.onChanged.removeListener(onStorage);
     host.remove();
   }, { once: true });
-  retryMount(Date.now() + 45000);
   receiveLiveSc(switchScope, change => {
     if (!current) return;
     current.pending = retainChanges([...current.pending, change]);
     if (current.failed) refresh(current);
     if (!current.retry && current.failures < 3) void flush(current);
   }, signal);
-  window.dispatchEvent(new Event(SC_START));
+  retryMount(Date.now() + 45000);
+  if (activeDoc === document) window.dispatchEvent(new Event(SC_START));
 }

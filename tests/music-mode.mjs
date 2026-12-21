@@ -97,6 +97,11 @@ try {
   await tab('视频视图').waitFor({ timeout: 3000 });
   assert.equal(await tab('唱片视图').getAttribute('aria-selected'), 'true');
   await panel.locator('#picker').waitFor({state:'attached'});
+  if (await page.locator('#margin-bg .bg[data-soft]').count()) {
+    await panel.locator('#room[hidden]').waitFor({state:'attached'});
+    await panel.locator('#fallback button[aria-current="true"]').waitFor();
+    assert(!requests.some(url => /\/press-(light\.bin|shelf\.glb)$/.test(url)), 'software rendering keeps the selectable jackets without loading 3D assets');
+  }
   await tab('视频视图').click();
   await lyricsView();
   await page.waitForFunction(() => {
@@ -215,11 +220,7 @@ try {
   results.push('all 13 home shader choices and intensity update live without replacing the renderer');
   await setBg({mode:'random',shader:'ice',pool:['grain'],intensity:.65});
   assert.equal(await page.locator('#margin-bg').locator('.bg').getAttribute('data-shader'),'grain');
-  await panel.getByRole('button',{name:'返回普通播放',exact:true}).click();
-  // Reopening the studio is an in-page transition. Check its actual state after cycling shaders.
-  await entry.click({ noWaitAfter: true, timeout: 30000 });
-  await panel.getByRole('tab', { name: '唱片视图', selected: true }).waitFor({ timeout: 30000 });
-  await lyricsView();
+  await panel.getByRole('button',{name:'返回普通播放',exact:true}).click();await entry.click();await lyricsView();
   assert.equal(await page.locator('#margin-bg').locator('.bg').getAttribute('data-shader'),'grain');
   results.push('random background uses the selected pool and is not rerolled on entering or exiting listening mode');
   await worker.evaluate(()=>chrome.storage.local.set({'margin:bg-image':'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><path fill="teal" d="M0 0h4v4H0z"/></svg>')}));

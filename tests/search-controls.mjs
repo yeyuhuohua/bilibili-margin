@@ -67,6 +67,10 @@ try{
  for(const key of ['ArrowDown','Enter','Escape'])await field.dispatchEvent('keydown',{key,isComposing:key==='Escape',bubbles:true,cancelable:true});
  check('composition keeps the query, selection and open panel without submitting',await field.inputValue()==='新的关键词'&&await page.locator('.search-panel').isVisible()&&await page.locator('.suggest-item.active').textContent()==='第一条建议'&&await page.evaluate(()=>window.submits===1));
  await field.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+ await field.press('Tab');
+ check('Tab accepts an arrow-selected native result without submitting',await field.inputValue()==='第一条建议'&&await field.evaluate(el=>el===document.activeElement&&el.selectionStart===el.value.length&&window.submits===1));
+ await field.press('ArrowDown');
+ await field.press('ArrowUp');
  await field.press('Enter');
  check('Enter submits the active native suggestion after composition',await field.inputValue()==='第一条建议'&&await page.evaluate(()=>window.submits===2));
  await field.evaluate(input=>{const next=document.createElement('button');next.id='after-search';input.form.after(next);});

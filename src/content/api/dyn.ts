@@ -7,7 +7,7 @@ import { parseCountText, parseDurationText } from '../../shared/parse';
 import type { Video } from './feed';
 
 /** 一条动态，抽成渲染需要的最小结构 */
-export interface DynText { text: string; emoji?: string; mentionMid?: BiliId }
+export interface DynText { text: string; emoji?: string; mentionMid?: BiliId; pictures?: string[]; jump?: string }
 interface ReserveStyle {
   text?: string; disable?: number; toast?: string;
   interactive?: { popups?: string; desc?: string; confirm?: string; cancel?: string };
@@ -24,7 +24,7 @@ export interface Dyn {
   /** 点头像 / 名字去哪：普通 UP 是个人空间；剧集、合集等作者不是普通账号，取接口的 module_author.jump_url */
   authorUrl: string;
   text: string; emotes?: Record<string, string>; richText?: DynText[]; title?: string;
-  video?: { bvid: string; title: string; cover: string; dur: string; play: string; danmaku?: string; desc: string; ad?: boolean };
+  video?: { bvid: string; title: string; cover: string; dur: string; progress?: number; play: string; danmaku?: string; desc: string; ad?: boolean };
   pics: string[];
   article?: { title: string; cover: string; desc: string; url: string };
   /** 直播（开播提醒 LIVE_RCMD / 直播间分享 LIVE），#4 */
@@ -49,6 +49,12 @@ export interface Dyn {
 }
 
 export const DYN_FEATURES = 'itemOpusStyle,listOnlyfans,onlyfansVote,onlyfansAssetsV2';
+function pictureUrls(pics: unknown): string[] {
+  if (!Array.isArray(pics)) return [];
+  return pics.map(p => https(typeof p === 'string' ? p : p?.img_src ?? p?.url ?? p?.src))
+    .filter(url => /^https:\/\/([a-z0-9-]+\.)*(hdslb\.com|biliimg\.com)\//i.test(url));
+}
+
 const https = (u: unknown) => httpUrl(u)?.replace(/^http:/, 'https:') ?? '';
 const cleanText = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const nodeText = (node: any): string => String(node.text ?? node.orig_text ?? node.emoji?.text ?? '');
@@ -105,15 +111,31 @@ export function toDyn(it: any): Dyn | null {
   ]) };
   const desc = [opus?.summary, d.desc, content].find(value => descText(value));
   const text = descText(desc);
-  const nodes: DynText[] = (desc?.rich_text_nodes ?? []).map((n: any) => {
+  const pictureLabel = /查看图片(?:[(（]\d+[)）])?$/;
+  const nodes: DynText[] = (Array.isArray(desc?.rich_text_nodes) ? desc.rich_text_nodes : []).filter(Boolean).map((n: any) => {
     const emoji = https(n.emoji?.icon_url);
+    const label = nodeText(n);
+    if (label.match(pictureLabel)?.[0] === label && (it.orig || n.jump_url || n.pics || n.pictures || n.album)) {
+      const jump = https(n.jump_url);
+      const pictures = pictureUrls(n.pics?.pics ?? n.pics ?? n.pictures ?? n.album?.pics ?? n.album?.items);
+      if (!pictures.length) pictures.push(...pictureUrls([jump]));
+      return { text: label, pictures, jump: /^https:\/\/([\w-]+\.)*bilibili\.com\//i.test(jump) ? jump : undefined };
+    }
     const mentionMid = mentionId(n);
-    return { text: nodeText(n), ...(mentionMid ? { mentionMid } : {}),
+    return { text: label, ...(mentionMid ? { mentionMid } : {}),
       ...(n.type === 'RICH_TEXT_NODE_TYPE_EMOJI' && /^https:\/\//.test(emoji) ? { emoji } : {}) };
   });
-  const emotes = Object.fromEntries((desc?.rich_text_nodes ?? []).filter((n: any) => n?.emoji?.icon_url)
+  const emotes = Object.fromEntries((Array.isArray(desc?.rich_text_nodes) ? desc.rich_text_nodes : []).filter((n: any) => n?.emoji?.icon_url)
     .map((n: any): [string, string] => [n.orig_text || n.text || n.emoji.text, https(n.emoji.icon_url)]).filter(([token]: [string, string]) => token));
   let richText = nodes.length && nodes.map(n => n.text).join('').trim() === text ? nodes : undefined;
+  // Some forwards only include the picture marker. Preserve the original body and link to the post.
+  const marker = it.orig && text.match(pictureLabel)?.[0];
+  if (marker && !richText?.some(n => n.pictures)) {
+    const parts = richText && richText[richText.length - 1].text.endsWith(marker) ? [...richText] : [{ text }];
+    const prefix = parts.pop()!.text.slice(0, -marker.length);
+    if (prefix) parts.push({ text: prefix });
+    richText = [...parts, nodes.find(n => n.text === marker && n.pictures) ?? { text: marker, pictures: [] }];
+  }
   if (!richText && nodes.some(n => n.mentionMid)) {
     const mentions = Object.fromEntries(nodes.filter(n => n.mentionMid).map(n => [n.text.trim().replace(/^@/, ''), n.mentionMid!]));
     richText = inlineParts(text, mentions, emotes);
@@ -136,13 +158,15 @@ export function toDyn(it: any): Dyn | null {
   }
   if (major.archive) {
     const v = major.archive;
-    const ad = v.is_ad === true || Boolean(v.ad_info) || Boolean(v.business_info) || undefined;
-    out.video = { bvid: v.bvid, title: v.title, cover: https(v.cover), dur: v.duration_text ?? '', play: String(v.stat?.play ?? ''), danmaku: v.stat?.danmaku == null ? undefined : String(v.stat.danmaku), desc: v.desc ?? '', ad };
+    // Empty business metadata is also present on ordinary uploads.
+    const ad = v.is_ad === true || v.is_ad === 1 || v.is_ad === '1'
+      || [v.ad_info, v.business_info].some(x => x && typeof x === 'object' && Object.keys(x).length > 0) || undefined;
+    out.video = { bvid: v.bvid, title: v.title, cover: https(v.cover), progress: v.progress ?? v.history?.progress, dur: v.duration_text ?? '', play: String(v.stat?.play ?? ''), danmaku: v.stat?.danmaku == null ? undefined : String(v.stat.danmaku), desc: v.desc ?? '', ad };
     out.url = `https://www.bilibili.com/video/${v.bvid}`;
     if (!out.cmtType && !out.cmtOid && positiveId(v.aid)) { out.cmtType = 1; out.cmtOid = decimalId(v.aid); }
   }
-  if (opus?.pics) out.pics = opus.pics.map((p: any) => https(p.url));
-  else if (major.draw?.items) out.pics = major.draw.items.map((p: any) => https(p.src));
+  if (Array.isArray(opus?.pics)) out.pics = opus.pics.map((p: any) => https(p?.url)).filter(Boolean);
+  else if (Array.isArray(major.draw?.items)) out.pics = major.draw.items.map((p: any) => https(p?.src)).filter(Boolean);
   if (major.article) {
     const r = major.article;
     out.article = { title: r.title, cover: https(r.covers?.[0]), desc: r.desc ?? '', url: https(r.jump_url) };
@@ -242,7 +266,7 @@ export function toDyn(it: any): Dyn | null {
     }
   }
   if (it.orig) out.orig = toDyn(it.orig);
-  const vote = major.vote ?? (desc?.rich_text_nodes ?? []).find((n: any) => n.type === 'RICH_TEXT_NODE_TYPE_VOTE');
+  const vote = major.vote ?? (Array.isArray(desc?.rich_text_nodes) ? desc.rich_text_nodes : []).find((n: any) => n?.type === 'RICH_TEXT_NODE_TYPE_VOTE');
   if (vote && !out.blocked) {
     const link = httpUrl(vote.jump_url, 'https://www.bilibili.com');
     const id = positiveId(vote.vote_id) ?? positiveId(vote.rid) ?? (link && positiveId(new URL(link).searchParams.get('vote_id')));
@@ -385,9 +409,25 @@ export async function deleteSpaceDynamic(d: Dyn): Promise<void> {
   await postJSON('/x/dynamic/feed/operate/remove', { ...d.deleteParams, dyn_id_str: d.id }, { platform: 'web' });
 }
 
+function parseDynamicPage(items: unknown): Dyn[] {
+  if (!Array.isArray(items)) throw new Error('动态列表格式异常');
+  const list: Dyn[] = [];
+  for (const item of items) {
+    try {
+      const card = toDyn(item);
+      if (card) { list.push(card); continue; }
+    } catch { /* A partial card must not hide the remaining page. */ }
+    const id = decimalId(item?.id_str);
+    if (id) list.push(toDyn({ id_str: id, type: 'DYNAMIC_TYPE_NONE', modules: {
+      module_dynamic: { major: { type: 'MAJOR_TYPE_UNKNOWN' } },
+    } })!);
+  }
+  return list;
+}
+
 export async function spaceDynamics(mid: BiliId, offset: string): Promise<{ list: Dyn[]; offset: string; more: boolean }> {
   const d = await getJSON<any>('/x/polymer/web-dynamic/v1/feed/space', { host_mid: mid, offset, timezone_offset: -480, features: DYN_FEATURES });
-  return { list: (d.items ?? []).map(toDyn).filter(Boolean) as Dyn[], offset: d.offset ?? '', more: !!d.has_more };
+  return { list: parseDynamicPage(d.items ?? []), offset: d.offset ?? '', more: !!d.has_more };
 }
 
 export type FeedType = 'all' | 'video' | 'pgc' | 'article';
@@ -396,7 +436,7 @@ export async function followFeed(type: FeedType, offset: string, hostMid: BiliId
   const p: Record<string, string | number> = { type, offset, timezone_offset: -480, features: DYN_FEATURES };
   if (hostMid) p.host_mid = hostMid;
   const d = await getJSON<any>('/x/polymer/web-dynamic/v1/feed/all', p, signal);
-  return { list: (d.items ?? []).map(toDyn).filter(Boolean) as Dyn[], offset: d.offset ?? '', more: !!d.has_more, baseline: d.update_baseline ?? '' };
+  return { list: parseDynamicPage(d.items ?? []), offset: d.offset ?? '', more: !!d.has_more, baseline: d.update_baseline ?? '' };
 }
 
 export async function followFeedUpdates(type: FeedType, baseline: string, signal?: AbortSignal): Promise<number> {
@@ -412,7 +452,7 @@ export async function followedVideos(offset: string, signal: AbortSignal): Promi
     if (d.type !== 'DYNAMIC_TYPE_AV' || !v?.bvid || !v.title || v.ad) return [];
     return [{
       bvid: v.bvid, cid: 0, title: v.title, cover: v.cover, author: d.author, mid: d.mid, face: d.face,
-      duration: parseDurationText(v.dur) ?? 0, views: parseCountText(v.play) ?? NaN,
+      progress: v.progress, duration: parseDurationText(v.dur) ?? 0, views: parseCountText(v.play) ?? NaN,
       danmaku: parseCountText(v.danmaku) ?? NaN, pubdate: d.ts,
     }];
   });
@@ -420,16 +460,19 @@ export async function followedVideos(offset: string, signal: AbortSignal): Promi
 }
 
 export interface Up { mid: BiliId; name: string; face: string; fresh: boolean }
-export interface LiveUp { mid: BiliId; name: string; face: string; title: string; url: string }
-/** The native followed-live list is read only after the user asks for more. */
-export async function followingLive(): Promise<LiveUp[]> {
-  const response = await fetch('https://api.live.bilibili.com/xlive/web-ucenter/v1/xfetter/GetWebList?hit_ab=true', { credentials: 'include', signal: AbortSignal.timeout(8000) });
+export interface LiveUp { mid: BiliId; name: string; face: string; title: string; url: string; cover?: string }
+/** Only fetched on demand, never as part of the default home feed. */
+export async function followingLive(cancel?: AbortSignal): Promise<LiveUp[]> {
+  const timeout = AbortSignal.timeout(8000);
+  const signal = cancel && AbortSignal.any ? AbortSignal.any([cancel, timeout]) : timeout;
+  const response = await fetch('https://api.live.bilibili.com/xlive/web-ucenter/v1/xfetter/GetWebList?hit_ab=true', { credentials: 'include', signal });
   if (!response.ok) throw new Error('直播列表暂时不可用');
   const body = await readJson(response);
   if (body.code !== 0) throw new Error(body.message || body.msg || '直播列表暂时不可用');
   return (body.data?.rooms ?? body.data?.list ?? []).flatMap((u: any) => {
     const room = positiveId(u.room_id ?? u.roomid);
-    return room ? [{ mid: positiveId(u.uid ?? u.mid) ?? 0, name: String(u.uname || ''), face: https(u.face), title: String(u.title || ''), url: `https://live.bilibili.com/${room}` }] : [];
+    const cover = https(u.cover_from_user || u.keyframe || u.room_cover || u.cover);
+    return room ? [{ mid: positiveId(u.uid ?? u.mid) ?? 0, name: String(u.uname || ''), face: https(u.face), cover, title: String(u.title || ''), url: `https://live.bilibili.com/${room}` }] : [];
   });
 }
 /** 顶部「最常访问」头像条 + 正在直播 */

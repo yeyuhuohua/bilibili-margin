@@ -138,7 +138,7 @@ export async function spaceCollectionVideos(mid: BiliId, collection: SpaceCollec
     ? await getJSON<any>('/x/polymer/web-space/seasons_archives_list', { mid, season_id: collection.id, page_num: page, page_size: 30, sort_reverse: String(reverse) }, signal)
     : await getJSON<any>('/x/series/archives', { mid, series_id: collection.id, pn: page, ps: 30, only_normal: 'true', sort: reverse ? 'asc' : 'desc' }, signal);
   const list: Video[] = (d.archives ?? []).map((v: any) => ({
-    bvid: v.bvid || `av${v.aid}`, cid: 0, title: v.title, cover: https(v.pic), duration: Number(v.duration) || 0,
+    bvid: v.bvid || `av${v.aid}`, cid: 0, title: v.title, cover: https(v.pic), progress: v.progress ?? v.history?.progress, duration: Number(v.duration) || 0,
     author: v.owner?.name ?? '', mid: v.owner?.mid ?? v.upMid ?? mid, face: https(v.owner?.face),
     views: v.stat?.view ?? 0, danmaku: v.stat?.danmaku ?? 0, pubdate: v.pubdate ?? v.ctime ?? 0,
   }));
@@ -235,7 +235,7 @@ export async function spaceVideos(mid: BiliId, pn: number, order: VideoOrder, ke
   if (kind === 'charging') params.special_type = 'charging';
   const d = await getWbi<any>('/x/space/wbi/arc/search', params, signal);
   const list: Video[] = (d.list?.vlist ?? []).map((v: any) => ({
-    bvid: v.bvid, cid: 0, title: v.title, cover: https(v.pic), duration: parseClock(v.length),
+    bvid: v.bvid, cid: 0, title: v.title, cover: https(v.pic), progress: v.progress ?? v.history?.progress, duration: parseClock(v.length),
     author: v.author, mid: v.mid, face: '', views: Number(v.play) || 0, danmaku: v.video_review ?? 0, pubdate: v.created ?? 0,
     coop: v.is_union_video === 1 || undefined,
     // v0.51：充电专属等封面角标（B 站评论：插件页看不到充电专属标记）——接口给 elec_arc_badge 文案，
@@ -257,7 +257,7 @@ export async function spaceRecent(mid: BiliId, kind: Recent, signal?: AbortSigna
   if (!j || j.code !== 0) return null;
   const arr: any[] = Array.isArray(j.data) ? j.data : (j.data?.list ?? []);
   return arr.filter((v) => v && (v.bvid || v.aid)).map((v) => ({
-    bvid: v.bvid || `av${v.aid}`, cid: v.cid ?? 0, title: v.title ?? '', cover: https(v.pic), duration: Number(v.duration) || 0,
+    bvid: v.bvid || `av${v.aid}`, cid: v.cid ?? 0, title: v.title ?? '', cover: https(v.pic), progress: v.progress ?? v.history?.progress, duration: Number(v.duration) || 0,
     author: v.owner?.name ?? '', mid: v.owner?.mid ?? 0, face: https(v.owner?.face), views: v.stat?.view ?? 0, danmaku: v.stat?.danmaku ?? 0, pubdate: v.pubdate ?? 0,
   }));
 }

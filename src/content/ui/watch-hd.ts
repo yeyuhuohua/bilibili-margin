@@ -6,6 +6,13 @@
 import type { Settings } from '../../shared/settings';
 import { every } from '../sched';
 
+// Preserve focus, the draft and connected web components when switching layouts.
+function moveComments(parent: Element & { moveBefore?: (child: Node, ref: Node | null) => void }, node: HTMLElement, before: Node | null = null): void {
+  if (parent.isConnected && node.isConnected && typeof parent.moveBefore === 'function') {
+    parent.moveBefore(node, before);
+  } else parent.insertBefore(node, before);
+}
+
 export type HdTab = Settings['watchHdTab'];
 export const HD_MIN_VIEWPORT_WIDTH = 1024;
 
@@ -218,7 +225,8 @@ export class WatchHdController {
       if (!this.anchorEl.isConnected && commentApp.parentElement) {
         commentApp.before(this.anchorEl);
       }
-      this.slotEl.append(commentApp);
+      moveComments(this.slotEl, commentApp);
+      document.dispatchEvent(new Event('margin:hd-comments'));
     }
     this.paintTabs();
   }
@@ -228,7 +236,7 @@ export class WatchHdController {
     const commentApp = this.commentApp();
     if (commentApp && this.slotEl && commentApp.parentElement === this.slotEl) {
       if (this.anchorEl?.isConnected) {
-        this.anchorEl.before(commentApp);
+        moveComments(this.anchorEl.parentElement!, commentApp, this.anchorEl);
       } else {
         document.querySelector('.video-container-v1 .left-container, .playlist-container--left')?.append(commentApp);
       }
@@ -243,7 +251,10 @@ export class WatchHdController {
     de.classList.remove('margin-watch-hd-active');
     delete de.dataset.marginHdTab;
     de.style.removeProperty('--m-hd-width');
-    if (wasActive) this.notifyPlayerResize();
+    if (wasActive) {
+      document.dispatchEvent(new Event('margin:hd-comments'));
+      this.notifyPlayerResize();
+    }
   }
 
   sync(): void {

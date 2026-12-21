@@ -205,6 +205,9 @@ try {
     const name = `palette-${theme}-${glass}`;
     results.push({ name, ok, palette, panelBackdrop }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify({ ...palette, panelBackdrop })}`);
     await input.press('Tab');
+    assert.equal(await input.inputValue(), '摄影入门');
+    assert(await input.evaluate(el => el.matches(':focus') && el.selectionStart === el.value.length));
+    await input.press('Tab');
     assert(await dialog.getByRole('listbox', { name: '命令' }).getByRole('option', { selected: true }).isVisible());
     await input.press('Escape'); await dialog.waitFor({ state: 'hidden' });
     const sidebar = await frameDeltas(page, {
